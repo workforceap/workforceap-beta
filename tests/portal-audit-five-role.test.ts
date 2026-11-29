@@ -1410,6 +1410,36 @@ describe('read-only portal action contracts', () => {
     ).toBe(false);
   });
 
+  it('ignores only the returnTo back-link when matching a discovered record link', () => {
+    const contract = { targetPattern: '/employer/jobs/[id]' };
+    const discovered = '/employer/jobs/job-a';
+    // (1) PortalRecordLink adds ?returnTo=; discovery from /employer does not.
+    expect(
+      navigationTargetMatches('/employer/jobs/job-a?returnTo=%2Femployer%2Fjobs', contract, discovered),
+    ).toBe(true);
+    // (2) A different record id never matches.
+    expect(
+      navigationTargetMatches('/employer/jobs/job-b?returnTo=%2Femployer%2Fjobs', contract, discovered),
+    ).toBe(false);
+    expect(navigationTargetMatches('/employer/jobs/job-b', contract, discovered)).toBe(false);
+    // (3) Any other query parameter must still match exactly.
+    expect(
+      navigationTargetMatches('/employer/jobs/job-a?returnTo=%2Femployer%2Fjobs&page=2', contract, discovered),
+    ).toBe(false);
+    expect(navigationTargetMatches('/employer/jobs/job-a?page=2', contract, discovered)).toBe(false);
+    expect(
+      navigationTargetMatches('/employer/jobs/job-a?tab=notes', contract, '/employer/jobs/job-a?tab=notes'),
+    ).toBe(true);
+    expect(
+      navigationTargetMatches('/employer/jobs/job-a?tab=notes', contract, '/employer/jobs/job-a?tab=files'),
+    ).toBe(false);
+    // (4) Exact path targets are unchanged: returnTo is not ignored there.
+    expect(navigationTargetMatches('/employer/jobs', { targetPath: '/employer/jobs' })).toBe(true);
+    expect(
+      navigationTargetMatches('/employer/jobs?returnTo=%2Femployer', { targetPath: '/employer/jobs' }),
+    ).toBe(false);
+  });
+
   it('resolves dynamic redirect aliases and verifies exact internal targets', () => {
     const resolved = resolveRedirectAuditEntry(
       {
