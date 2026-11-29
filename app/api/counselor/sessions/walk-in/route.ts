@@ -35,8 +35,11 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
  *      the row found in (1) might have been seeded into another org
  *      historically; we still want to free the email slot.
  *   3. Create the new `User` row + `Profile` + (optional)
- *      `CounselorAssignment` inside `withTenantScope` so the new member
- *      is stamped with the actor's `organizationId`.
+ *      `CounselorAssignment` in one transaction. `User.create` goes through
+ *      `withTenantScope` on that transaction so the member is stamped with
+ *      the actor's `organizationId`. Splitting `User.create` from the
+ *      profile write left a committed User that a concurrent walk-in could
+ *      409 on, then this request's failure cleanup deleted that Auth id.
  *
  * Belt-and-braces: catch P2002 on the email field if the global
  * pre-check loses a race with a concurrent insert.
@@ -312,29 +315,34 @@ export const POST = withApiGuc(async (request: Request) => {
     }
   
     try {
-      // Step 1: User.create goes through withTenantScope so the new row
-      // is stamped with the active org and any explicit `organizationId`
-      // that doesn't match would fail loudly. Profile + CounselorAssignment
-      // inherit tenancy via FK to User and stay on raw tx.
-      await withTenantScope(organizationId, (db) =>
-        db.user.create({
-          data: {
-            id: authUser.id,
-            organizationId,
-            email,
-            fullName,
-            phone: phone || null,
-          },
-        }),
-      );
-  
+      // User + profile + assignment commit together. A committed User without
+      // a profile is visible to a concurrent walk-in (P2002 409 with
+      // existingMemberId). If this request then failed the second write and
+      // deleted Auth, that counselor would be pointed at a login that no
+      // longer exists. Profile + CounselorAssignment inherit tenancy via FK
+      // to User and stay on the raw transaction client.
       await prisma.$transaction(async (tx) => {
+        await withTenantScope(
+          organizationId,
+          (db) =>
+            db.user.create({
+              data: {
+                id: authUser.id,
+                organizationId,
+                email,
+                fullName,
+                phone: phone || null,
+              },
+            }),
+          tx,
+        );
+
         await tx.profile.create({
           data: {
             userId: authUser.id,
           },
         });
-  
+
         // Counselor (not admin) → assign self to the new member so the
         // resolveActOnBehalf check passes when the run page POSTs AI tools.
         if (counselorRole && !adminRole && !superAdminRole) {

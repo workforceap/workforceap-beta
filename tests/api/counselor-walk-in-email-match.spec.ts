@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   update: vi.fn(),
   create: vi.fn(),
+  deleteMany: vi.fn(),
   profileCreate: vi.fn(),
   counselorFind: vi.fn(),
   assignmentCreate: vi.fn(),
@@ -23,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   track: vi.fn(),
   audit: vi.fn(),
   event: vi.fn(),
+  inProvisionTransaction: { value: false },
 }));
 
 vi.mock('@/lib/db/withRequestGuc', () => ({ withApiGuc: (handler: unknown) => handler }));
@@ -40,12 +42,24 @@ vi.mock('@/lib/tenant/withTenantScope', () => ({
 }));
 vi.mock('@/lib/db/prisma', () => ({
   prisma: {
-    user: { findMany: mocks.findMany, findUnique: mocks.findUnique, update: mocks.update },
-    $transaction: async (fn: (tx: unknown) => unknown) => fn({
-      profile: { create: mocks.profileCreate },
-      counselor: { findUnique: mocks.counselorFind },
-      counselorAssignment: { create: mocks.assignmentCreate },
-    }),
+    user: {
+      findMany: mocks.findMany,
+      findUnique: mocks.findUnique,
+      update: mocks.update,
+      deleteMany: mocks.deleteMany,
+    },
+    $transaction: async (fn: (tx: unknown) => unknown) => {
+      mocks.inProvisionTransaction.value = true;
+      try {
+        return await fn({
+          profile: { create: mocks.profileCreate },
+          counselor: { findUnique: mocks.counselorFind },
+          counselorAssignment: { create: mocks.assignmentCreate },
+        });
+      } finally {
+        mocks.inProvisionTransaction.value = false;
+      }
+    },
   },
 }));
 vi.mock('@/lib/supabase-admin', () => ({
@@ -90,6 +104,7 @@ beforeEach(() => {
   mocks.findUnique.mockResolvedValue(null);
   mocks.update.mockResolvedValue({});
   mocks.create.mockResolvedValue({ id: 'walk-in-new' });
+  mocks.deleteMany.mockResolvedValue({ count: 0 });
   mocks.profileCreate.mockResolvedValue({});
   mocks.counselorFind.mockResolvedValue({ id: 'counselor-row-a' });
   mocks.assignmentCreate.mockResolvedValue({});
@@ -281,5 +296,32 @@ describe('walk-in email identity matching', () => {
       existingMemberId: 'walk-in-new',
     });
     expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('creates the User row inside the same transaction as the profile', async () => {
+    mocks.create.mockImplementation(async () => {
+      expect(mocks.inProvisionTransaction.value).toBe(true);
+      return { id: 'walk-in-new' };
+    });
+    mocks.profileCreate.mockImplementation(async () => {
+      expect(mocks.inProvisionTransaction.value).toBe(true);
+      return {};
+    });
+
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect(mocks.create).toHaveBeenCalled();
+    expect(mocks.profileCreate).toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('releases Auth when the provision transaction fails after invite', async () => {
+    mocks.profileCreate.mockRejectedValueOnce(new Error('connection reset'));
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Failed to provision member account' });
+    expect(mocks.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { id: 'walk-in-new' } });
+    expect(mocks.deleteUser).toHaveBeenCalledExactlyOnceWith('walk-in-new');
   });
 });
