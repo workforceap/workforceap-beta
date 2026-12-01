@@ -135,9 +135,34 @@ export function navigationTargetMatches(actualPath, contract, resolvedDynamicPat
   const resolved = parsePath(resolvedDynamicPath);
   return Boolean(
     resolved &&
-      actual.pathWithSearch === resolved.pathWithSearch &&
+      recordPathWithoutReturnTo(actualPath) === recordPathWithoutReturnTo(resolvedDynamicPath) &&
       dynamicRoutePatternMatches(contract.targetPattern, actual.pathname)
   );
+}
+
+/**
+ * Record links carry a `returnTo` back-link (PortalRecordLink); discovery does not.
+ * Drop only that parameter; the path, record id and every other parameter stay exact.
+ * @param {string} value
+ */
+function recordPathWithoutReturnTo(value) {
+  const parsed = parsePath(value);
+  if (!parsed) return null;
+  const { search } = new URL(String(value), 'https://portal-audit.invalid');
+  const kept = search
+    .slice(1)
+    .split('&')
+    .filter((pair) => pair && queryKey(pair) !== 'returnTo');
+  return kept.length ? `${parsed.pathname}?${kept.join('&')}` : parsed.pathname;
+}
+
+function queryKey(pair) {
+  const rawKey = pair.split('=', 1)[0].replace(/\+/g, ' ');
+  try {
+    return decodeURIComponent(rawKey);
+  } catch {
+    return rawKey;
+  }
 }
 
 function dynamicTemplateParts(pathname) {
