@@ -19,7 +19,7 @@ import {
   deleteSupabaseAuthUser,
   isSupabaseAuthUserMissing,
 } from '@/lib/gdpr/deleteAuthUser';
-import { buildAnonymizedEmail } from '@/lib/member/deletedEmail';
+import { buildAnonymizedEmail, isAnonymizedEmail } from '@/lib/member/deletedEmail';
 import {
   ACCOUNT_STORAGE_DELETE_FAILED,
   MEMBER_FILES_BUCKET,
@@ -86,6 +86,16 @@ export const POST = withApiGuc(async (
       return NextResponse.json({ error: 'Member not found' }, { status: 404 });
     }
     if (hasAdminAccess(existing.profile?.role ?? 'member', existing.userRoles.map((entry) => entry.role.name))) return NextResponse.json({ error: 'Administrator accounts cannot be erased from member management.' }, { status: 403 });
+
+    // A completed anonymize rewrites email to `@anonymized.invalid` and sets
+    // deletedAt. A later POST (audit failure after commit, double-submit, or
+    // "retry this action") must not fall through to hard delete — that
+    // cascades enrollments this path is meant to keep. Super-admin force
+    // still hard-deletes. Soft-deleted `@deleted.invalid` rows stay on the
+    // legal-hold hard-delete path.
+    if (!force && isAnonymizedEmail(existing.email)) {
+      return NextResponse.json({ ok: true, action: 'anonymize', memberId: id });
+    }
 
     const extraPaths = [
       existing.profile?.resumeOriginalPath
@@ -180,7 +190,7 @@ export const POST = withApiGuc(async (
         targetType: 'user',
         targetId: id,
         metadata: { orgId, action: 'anonymize' },
-      });
+      }).catch((err) => console.error('[audit] member anonymize:', err));
       const actorRole = (await isSuperAdmin(user.id)) ? 'super_admin' : 'admin';
       await logAuditEvent({
         user: { id: user.id, role: actorRole },
@@ -225,7 +235,7 @@ export const POST = withApiGuc(async (
       targetType: 'user',
       targetId: id,
       metadata: { orgId, action: 'hard_delete', force },
-    });
+    }).catch((err) => console.error('[audit] member hard_delete:', err));
     const actorRole = (await isSuperAdmin(user.id)) ? 'super_admin' : 'admin';
     await logAuditEvent({
       user: { id: user.id, role: actorRole },
