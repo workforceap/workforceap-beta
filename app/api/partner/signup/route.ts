@@ -9,6 +9,7 @@ import { plainTextEmailHtml } from '@/lib/email/plainTextEmail';
 import { sendBrandedEmailOrThrowOnSkip } from '@/lib/email/send';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { stampCreatedAuthUserProvisionIntent } from '@/lib/auth/provisionIntent';
+import { classifyFailedSignupProvision } from '@/lib/auth/signupAuthCleanup';
 import { resolveProvisionOrganizationId } from '@/lib/tenant/resolveProvisionOrg';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 
@@ -270,14 +271,34 @@ export const POST = withApiGuc(async (request: NextRequest) => {
       });
     } catch (dbErr) {
       console.error('Partner signup DB error:', dbErr);
-      // Attempt to clean up auth user so they can retry
-      await supabaseAdmin.auth.admin.deleteUser(authUser.id).catch((e) => {
-        console.error('Failed to clean up auth user after DB error:', e);
-      });
-      return NextResponse.json(
-        { error: 'Account creation failed. Please try again.' },
-        { status: 500 }
-      );
+      const classification = await classifyFailedSignupProvision(authUser.id, 'partner');
+      switch (classification.kind) {
+        case 'continue':
+          // Lost commit ack: User + PartnerUser are already there. Keep Auth.
+          break;
+        case 'conflict':
+          return NextResponse.json(
+            { error: 'An account with this email already exists. Try logging in or resetting your password.' },
+            { status: 400 }
+          );
+        case 'lookup_failed':
+          return NextResponse.json(
+            { error: 'Account creation failed. Please try again.' },
+            { status: 500 }
+          );
+        case 'unclaimed':
+          await supabaseAdmin.auth.admin.deleteUser(authUser.id).catch((e) => {
+            console.error('Failed to clean up auth user after DB error:', e);
+          });
+          return NextResponse.json(
+            { error: 'Account creation failed. Please try again.' },
+            { status: 500 }
+          );
+        default: {
+          const _exhaustive: never = classification;
+          return _exhaustive;
+        }
+      }
     }
 
     // Verification email is load-bearing: the unconfirmed account cannot log
