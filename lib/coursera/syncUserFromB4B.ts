@@ -12,11 +12,14 @@ import {
 } from './b4bClient';
 import {
   computeCourseProgressUpdate,
+  courseraSyncEnrollmentIsPrimary,
+  courseraSyncMayMovePrimary,
   decideEnrolledProgramSync,
   mergeB4BProgressSignals,
 } from './b4bSync';
 import { upsertMergedCourseProgress } from '@/lib/coursera/upsertMergedCourseProgress';
 import { DISCOVERED_COURSERA_PROGRAMS } from '@/lib/content/courseraDiscoveredCatalog';
+import { programSlugsEquivalent } from '@/lib/content/programSlug';
 import { prisma } from '@/lib/db/prisma';
 import { MEMBER_PROGRESS_CAP } from '@/lib/db/scanCaps';
 import {
@@ -483,27 +486,41 @@ export async function syncUserFromB4B(args: {
 
     // Prefer the user's already-set enrolledProgram if it matches one of the
     // Coursera program signals (don't accidentally flip a learner from the
-    // program they registered for to whatever Coursera saw most of).
-    const existingMatch = candidates.find(
-      ([slug]) => slug === args.existingEnrolledProgram,
+    // program they registered for to whatever Coursera saw most of). Retired
+    // aliases of the same program count as a match.
+    const existingMatch = candidates.find(([slug]) =>
+      args.existingEnrolledProgram != null
+      && programSlugsEquivalent(slug, args.existingEnrolledProgram),
     );
     chosenProgramSlug = (existingMatch ?? candidates[0])![0];
 
     const enrolledAt = new Date();
+    const enrolledProgramDecision = decideEnrolledProgramSync({
+      existingEnrolledProgram: args.existingEnrolledProgram,
+      chosenProgramSlug,
+    });
+    const movePrimary = courseraSyncMayMovePrimary(enrolledProgramDecision);
 
-    // Clear is_primary on every existing row for this user up front. The
-    // partial unique index would reject a second is_primary=true without
-    // this, and we may be moving primary to a different slug.
-    await withTenantScope(args.orgId, (db) =>
-      db.courseEnrollment.updateMany({
-        where: { userId: args.wapUserId, isPrimary: true },
-        data: { isPrimary: false },
-      }),
-    );
+    // Clear is_primary only when this run is allowed to move it. A mismatch
+    // against a staff-assigned program must leave the existing primary
+    // intact: dashboard and xAPI credit `CourseEnrollment.isPrimary`, not
+    // the leftover `User.enrolledProgram` pointer the audit already protects.
+    if (movePrimary) {
+      await withTenantScope(args.orgId, (db) =>
+        db.courseEnrollment.updateMany({
+          where: { userId: args.wapUserId, isPrimary: true },
+          data: { isPrimary: false },
+        }),
+      );
+    }
 
     for (const [slug] of candidates) {
       enrolledProgramSlugs.push(slug);
-      const isPrimary = slug === chosenProgramSlug;
+      const isPrimary = courseraSyncEnrollmentIsPrimary({
+        programSlug: slug,
+        chosenProgramSlug,
+        decision: enrolledProgramDecision,
+      });
       // WAP-174: the canonical writer resolves retired-alias rows, pins the
       // immutable curriculumVersion and is the only module allowed to create
       // CourseEnrollment rows. A raw provider course signal cannot prove which
@@ -536,22 +553,11 @@ export async function syncUserFromB4B(args: {
       }
     }
 
-    // Pin User.enrolledProgram too — the xAPI pipeline reads this field
-    // (not CourseEnrollment) when deciding whether to credit a statement.
-    //
-    // AUDIT fix: this used to overwrite `enrolledProgram` whenever it
-    // differed from the strongest Coursera activity group, even when the
-    // member already had a non-null program on file (e.g. counselor
-    // enrolled them in Program A, but their old Coursera activity was in
-    // Program B). A passive dashboard render would then silently flip them
-    // back to Program B. `decideEnrolledProgramSync` only allows a write
-    // when the field is currently null; a divergence against a non-null
-    // value is recorded (diagnostic + audit log) instead of applied so
-    // staff can see the signal without the data being silently changed.
-    const enrolledProgramDecision = decideEnrolledProgramSync({
-      existingEnrolledProgram: args.existingEnrolledProgram,
-      chosenProgramSlug: chosenProgramSlug!,
-    });
+    // Pin User.enrolledProgram too when it is still null. Dashboard, xAPI,
+    // and training already prefer `CourseEnrollment.isPrimary`; this leftover
+    // pointer is only filled when unset. A non-null mismatch is recorded
+    // (diagnostic + audit log) instead of applied so staff can see the
+    // Coursera signal without the assignment being silently changed.
 
     if (enrolledProgramDecision.action === 'set') {
       await withTenantScope(args.orgId, (db) =>

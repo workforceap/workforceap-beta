@@ -13,6 +13,7 @@ import { CourseProgressStatus } from '@prisma/client';
 import {
   canonicalizeProgramSlug,
   programSlugReadCandidates,
+  programSlugsEquivalent,
 } from '@/lib/content/programSlug';
 import { prisma } from '@/lib/db/prisma';
 import { COURSERA_B4B_REPORT_CAP, COURSERA_B4B_USER_LOOKUP_CAP } from '@/lib/db/scanCaps';
@@ -609,7 +610,8 @@ export type EnrolledProgramSyncDecision =
   | { action: 'mismatch'; existingEnrolledProgram: string; suggestedProgramSlug: string };
 
 /**
- * Decide whether `syncUserFromB4B` may write `User.enrolledProgram`.
+ * Decide whether `syncUserFromB4B` may write `User.enrolledProgram` **or**
+ * move `CourseEnrollment.isPrimary`.
  *
  * AUDIT fix: the sync used to pick the Coursera program group with the most
  * activity and stamp it onto `User.enrolledProgram` whenever it differed
@@ -619,11 +621,17 @@ export type EnrolledProgramSyncDecision =
  * passive dashboard render, even after being deliberately re-enrolled in
  * Program A.
  *
- * Rule: auto-sync may only SET `enrolledProgram` when it is currently
- * `null`. It must never overwrite a non-null value — if the Coursera
- * signal disagrees with a non-null existing value, that's a `mismatch` for
- * staff to see (via `recordWorkflowDiagnostic` + an `auditLog` entry in the
- * caller), not a silent write.
+ * Protecting only the leftover pointer is not enough. Dashboard training,
+ * xAPI inbound credit, and `getActiveProgramForDashboard` all prefer
+ * `CourseEnrollment.isPrimary`. The caller must also refuse to demote the
+ * staff primary when this returns `mismatch`.
+ *
+ * Rule: auto-sync may only SET `enrolledProgram` / move primary when the
+ * pointer is currently `null`. It must never overwrite a non-null value —
+ * if the Coursera signal disagrees with a non-null existing value, that's
+ * a `mismatch` for staff to see (via `recordWorkflowDiagnostic` + an
+ * `auditLog` entry in the caller), not a silent write. Retired aliases of
+ * the same program count as a match.
  */
 export function decideEnrolledProgramSync(args: {
   existingEnrolledProgram: string | null;
@@ -633,7 +641,7 @@ export function decideEnrolledProgramSync(args: {
   if (existingEnrolledProgram === null) {
     return { action: 'set', programSlug: chosenProgramSlug };
   }
-  if (existingEnrolledProgram === chosenProgramSlug) {
+  if (programSlugsEquivalent(existingEnrolledProgram, chosenProgramSlug)) {
     return { action: 'none' };
   }
   return {
@@ -641,6 +649,20 @@ export function decideEnrolledProgramSync(args: {
     existingEnrolledProgram,
     suggestedProgramSlug: chosenProgramSlug,
   };
+}
+
+/** Coursera activity must not steal primary from a staff-assigned program. */
+export function courseraSyncMayMovePrimary(decision: EnrolledProgramSyncDecision): boolean {
+  return decision.action !== 'mismatch';
+}
+
+export function courseraSyncEnrollmentIsPrimary(args: {
+  programSlug: string;
+  chosenProgramSlug: string;
+  decision: EnrolledProgramSyncDecision;
+}): boolean {
+  return courseraSyncMayMovePrimary(args.decision)
+    && args.programSlug === args.chosenProgramSlug;
 }
 
 /* ------------------------------------------------------------------ */

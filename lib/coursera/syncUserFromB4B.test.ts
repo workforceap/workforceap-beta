@@ -5,6 +5,8 @@ import { CourseProgressStatus } from '@prisma/client';
 
 import {
   computeCourseProgressUpdate,
+  courseraSyncEnrollmentIsPrimary,
+  courseraSyncMayMovePrimary,
   decideEnrolledProgramSync,
   mergeB4BProgressSignals,
   type ExistingCourseProgress,
@@ -205,17 +207,19 @@ test('enrollment ahead of gradebook → keeps enrollment pct (max wins)', () => 
 
 /**
  * Unit tests for `decideEnrolledProgramSync` — the gate that stops
- * auto-sync from silently switching a member's `User.enrolledProgram`.
+ * auto-sync from silently switching a member's program.
  *
  * `syncUserFromB4B` itself imports 'server-only' and can't run under
  * `node --test`, so (matching the pattern above) the decision logic is
  * a pure function in `b4bSync.ts` that the sync function composes.
  *
  * Regression this locks in: a counselor enrolls a member in Program A;
- * the member has old Coursera activity only in Program B. Before this fix,
- * the next dashboard auto-sync would silently overwrite
- * `User.enrolledProgram` from "Program A" to "Program B". Now a non-null
- * existing value is never overwritten — the divergence is only reported.
+ * the member has old Coursera activity only in Program B. Before the
+ * enrolledProgram audit, the next dashboard auto-sync would overwrite
+ * `User.enrolledProgram` from A to B. After that audit, auto-sync still
+ * demoted `CourseEnrollment.isPrimary` onto B — and dashboard / xAPI
+ * credit the primary enrollment, not the leftover pointer. A non-null
+ * mismatch must leave both stores alone.
  */
 
 test('existingEnrolledProgram is null → action "set" to the Coursera-suggested program', () => {
@@ -249,4 +253,54 @@ test('existingEnrolledProgram is non-null and diverges → action "mismatch", ne
   // Explicitly assert the decision is NOT a "set" — this is the load-bearing
   // assertion for the audit fix.
   assert.notEqual(decision.action, 'set');
+  assert.equal(courseraSyncMayMovePrimary(decision), false);
+  assert.equal(
+    courseraSyncEnrollmentIsPrimary({
+      programSlug: 'program-b',
+      chosenProgramSlug: 'program-b',
+      decision,
+    }),
+    false,
+  );
+});
+
+test('retired alias of the staff program is a match, not a mismatch', () => {
+  const decision = decideEnrolledProgramSync({
+    existingEnrolledProgram: 'comptia-a-plus',
+    chosenProgramSlug: 'comptia-a-professional-certificate',
+  });
+  assert.deepEqual(decision, { action: 'none' });
+  assert.equal(courseraSyncMayMovePrimary(decision), true);
+  assert.equal(
+    courseraSyncEnrollmentIsPrimary({
+      programSlug: 'comptia-a-professional-certificate',
+      chosenProgramSlug: 'comptia-a-professional-certificate',
+      decision,
+    }),
+    true,
+  );
+});
+
+test('null enrolledProgram lets Coursera activity become primary', () => {
+  const decision = decideEnrolledProgramSync({
+    existingEnrolledProgram: null,
+    chosenProgramSlug: 'program-b',
+  });
+  assert.equal(courseraSyncMayMovePrimary(decision), true);
+  assert.equal(
+    courseraSyncEnrollmentIsPrimary({
+      programSlug: 'program-b',
+      chosenProgramSlug: 'program-b',
+      decision,
+    }),
+    true,
+  );
+  assert.equal(
+    courseraSyncEnrollmentIsPrimary({
+      programSlug: 'program-a',
+      chosenProgramSlug: 'program-b',
+      decision,
+    }),
+    false,
+  );
 });
