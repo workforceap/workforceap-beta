@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {
   buildInviteAcceptExistingUserUpdate,
   chooseInviteAcceptOrganizationId,
+  decideInviteAcceptExistingCounselorLink,
+  decideInviteAcceptExistingPartnerLink,
+  decideInviteAcceptExistingProfileRole,
+  decideInviteAcceptExistingProgram,
 } from './resolveInviteAcceptOrg';
 
 const INVITER_ORG = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -38,6 +42,86 @@ test('invite-accept uses default org only as last resort', () => {
   );
 });
 
+test('invite-accept assigns a partner link only when the existing user has none', () => {
+  assert.equal(
+    decideInviteAcceptExistingPartnerLink({
+      invitationRole: 'partner',
+      targetPartnerId: 'partner-b',
+      existingPartnerId: null,
+    }),
+    'assign',
+  );
+});
+
+test('invite-accept keeps an existing same-partner link instead of rewriting it', () => {
+  assert.equal(
+    decideInviteAcceptExistingPartnerLink({
+      invitationRole: 'partner',
+      targetPartnerId: 'partner-a',
+      existingPartnerId: 'partner-a',
+    }),
+    'keep',
+  );
+});
+
+test('invite-accept refuses to move an existing partner user onto another partner', () => {
+  assert.equal(
+    decideInviteAcceptExistingPartnerLink({
+      invitationRole: 'partner',
+      targetPartnerId: 'partner-b',
+      existingPartnerId: 'partner-a',
+    }),
+    'refuse',
+  );
+});
+
+test('invite-accept ignores partner writes for non-partner invites', () => {
+  assert.equal(
+    decideInviteAcceptExistingPartnerLink({
+      invitationRole: 'member',
+      targetPartnerId: 'partner-b',
+      existingPartnerId: 'partner-a',
+    }),
+    'keep',
+  );
+});
+
+test('invite-accept assigns a counselor row only when the existing user has none', () => {
+  assert.equal(
+    decideInviteAcceptExistingCounselorLink({
+      invitationRole: 'counselor',
+      targetPartnerId: 'partner-b',
+      existingCounselor: false,
+      existingPartnerId: null,
+    }),
+    'assign',
+  );
+});
+
+test('invite-accept keeps an existing counselor on the same partner', () => {
+  assert.equal(
+    decideInviteAcceptExistingCounselorLink({
+      invitationRole: 'counselor',
+      targetPartnerId: null,
+      existingCounselor: true,
+      existingPartnerId: null,
+    }),
+    'keep',
+  );
+});
+
+test('invite-accept refuses to move an existing counselor onto another partner', () => {
+  assert.equal(
+    decideInviteAcceptExistingCounselorLink({
+      invitationRole: 'counselor',
+      targetPartnerId: 'partner-b',
+      existingCounselor: true,
+      existingPartnerId: 'partner-a',
+    }),
+    'refuse',
+  );
+});
+
 test('existing invitee update never includes organizationId', () => {
   const patch = buildInviteAcceptExistingUserUpdate({
     fullName: 'Ada Lovelace',
@@ -50,4 +134,79 @@ test('existing invitee update never includes organizationId', () => {
   assert.equal(patch.fullName, 'Ada Lovelace');
   assert.equal(patch.deletedAt, null);
   assert.equal(patch.email, 'ada@example.com');
+});
+
+test('invite-accept writes a profile role for members and missing profiles', () => {
+  assert.equal(decideInviteAcceptExistingProfileRole(null, 'admin'), 'write');
+  assert.equal(decideInviteAcceptExistingProfileRole('', 'counselor'), 'write');
+  assert.equal(decideInviteAcceptExistingProfileRole('member', 'admin'), 'write');
+  assert.equal(decideInviteAcceptExistingProfileRole('member', 'member'), 'write');
+});
+
+test('invite-accept keeps a matching staff profile and refuses demotion', () => {
+  assert.equal(decideInviteAcceptExistingProfileRole('admin', 'admin'), 'keep');
+  assert.equal(decideInviteAcceptExistingProfileRole('counselor', 'counselor'), 'keep');
+  assert.equal(decideInviteAcceptExistingProfileRole('partner', 'partner'), 'keep');
+  assert.equal(decideInviteAcceptExistingProfileRole('super_admin', 'member'), 'refuse');
+  assert.equal(decideInviteAcceptExistingProfileRole('Super Admin', 'admin'), 'refuse');
+  assert.equal(decideInviteAcceptExistingProfileRole('admin', 'member'), 'refuse');
+  assert.equal(decideInviteAcceptExistingProfileRole('counselor', 'member'), 'refuse');
+  assert.equal(decideInviteAcceptExistingProfileRole('case_manager', 'partner'), 'refuse');
+});
+
+test('invite-accept assigns a program only when the existing member has none', () => {
+  assert.equal(
+    decideInviteAcceptExistingProgram({
+      invitationRole: 'member',
+      invitationProgramSlug: 'it-support-professional-certificate-google',
+      enrolledProgram: null,
+      primaryProgramSlug: null,
+    }),
+    'assign',
+  );
+});
+
+test('invite-accept keeps an existing equivalent assignment instead of restamping enrolledAt', () => {
+  assert.equal(
+    decideInviteAcceptExistingProgram({
+      invitationRole: 'member',
+      invitationProgramSlug: 'comptia-a-professional-certificate',
+      enrolledProgram: 'comptia-a-plus',
+      primaryProgramSlug: 'comptia-a-plus',
+    }),
+    'keep',
+  );
+  assert.equal(
+    decideInviteAcceptExistingProgram({
+      invitationRole: 'member',
+      invitationProgramSlug: 'it-support-professional-certificate-google',
+      enrolledProgram: 'it-support-professional-certificate-google',
+      primaryProgramSlug: null,
+    }),
+    'keep',
+  );
+});
+
+test('invite-accept refuses to switch an existing member onto another program', () => {
+  assert.equal(
+    decideInviteAcceptExistingProgram({
+      invitationRole: 'member',
+      invitationProgramSlug: 'comptia-a-professional-certificate',
+      enrolledProgram: 'it-support-professional-certificate-google',
+      primaryProgramSlug: 'it-support-professional-certificate-google',
+    }),
+    'refuse',
+  );
+});
+
+test('invite-accept ignores program writes for non-member invites', () => {
+  assert.equal(
+    decideInviteAcceptExistingProgram({
+      invitationRole: 'counselor',
+      invitationProgramSlug: 'it-support-professional-certificate-google',
+      enrolledProgram: null,
+      primaryProgramSlug: null,
+    }),
+    'keep',
+  );
 });
