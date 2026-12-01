@@ -19,24 +19,13 @@ import {
   deleteSupabaseAuthUser,
   isSupabaseAuthUserMissing,
 } from '@/lib/gdpr/deleteAuthUser';
+import { buildAnonymizedEmail, isAnonymizedEmail } from '@/lib/member/deletedEmail';
 import {
   ACCOUNT_STORAGE_DELETE_FAILED,
   MEMBER_FILES_BUCKET,
   MEMBER_RESUME_BUCKET,
   deleteUserStorageObjects,
 } from '@/lib/gdpr/deleteUserStorage';
-
-/** Marker used only by this admin GDPR erase path (distinct from `@deleted.invalid`). */
-const ANONYMIZED_ERASE_EMAIL_SUFFIX = '@anonymized.invalid';
-
-function anonymizedEraseEmail(userId: string): string {
-  const hash = `anon_${Buffer.from(userId).toString('base64url').slice(0, 12)}`;
-  return `${hash}${ANONYMIZED_ERASE_EMAIL_SUFFIX}`;
-}
-
-function isAnonymizedEraseEmail(email: string): boolean {
-  return email.endsWith(ANONYMIZED_ERASE_EMAIL_SUFFIX);
-}
 
 /**
  * POST /api/admin/members/[id]/erase
@@ -104,7 +93,7 @@ export const POST = withApiGuc(async (
     // cascades enrollments this path is meant to keep. Super-admin force
     // still hard-deletes. Soft-deleted `@deleted.invalid` rows stay on the
     // legal-hold hard-delete path.
-    if (!force && isAnonymizedEraseEmail(existing.email)) {
+    if (!force && isAnonymizedEmail(existing.email)) {
       return NextResponse.json({ ok: true, action: 'anonymize', memberId: id });
     }
 
@@ -160,6 +149,8 @@ export const POST = withApiGuc(async (
       // with the same field list as the shared anonymiser. One transaction, so
       // a failed profile scrub cannot leave deletedAt set — a retry would then
       // fall through to hard delete and drop the enrollment records.
+      // Use `@anonymized.invalid` (not `@deleted.invalid`) so the 30-day
+      // account purge does not treat this as a restorable soft-delete.
       await prisma.$transaction((tx) =>
         withTenantScope(
           orgId,
@@ -167,7 +158,7 @@ export const POST = withApiGuc(async (
             await db.user.update({
               where: { id },
               data: {
-                email: anonymizedEraseEmail(id),
+                email: buildAnonymizedEmail(id),
                 fullName: 'Anonymized User',
                 phone: null,
                 workspaceEmail: null,
