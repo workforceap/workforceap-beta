@@ -35,8 +35,11 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
  *      the row found in (1) might have been seeded into another org
  *      historically; we still want to free the email slot.
  *   3. Create the new `User` row + `Profile` + (optional)
- *      `CounselorAssignment` inside `withTenantScope` so the new member
- *      is stamped with the actor's `organizationId`.
+ *      `CounselorAssignment` in one transaction. `User.create` goes through
+ *      `withTenantScope` on that transaction so the member is stamped with
+ *      the actor's `organizationId`, and a profile/assignment failure rolls
+ *      the User row back instead of leaving a profile-less member that a
+ *      concurrent walk-in could 409 onto.
  *
  * Belt-and-braces: catch P2002 on the email field if the global
  * pre-check loses a race with a concurrent insert.
@@ -220,6 +223,11 @@ export const POST = withApiGuc(async (request: Request) => {
       data: { full_name: fullName, phone, walked_in_by: user.id },
     });
   
+    // Set when this request reuses an Auth user it did not create. A sibling
+    // request may still be provisioning it, so failure cleanup must not
+    // delete it.
+    let adoptedExistingAuth = false;
+
     // Second self-heal: leftover Auth after a prior failed provision.
     // Email ILIKE cannot see a live member whose app email diverged from Auth,
     // and a concurrent walk-in can commit the User row after this preflight —
@@ -253,6 +261,7 @@ export const POST = withApiGuc(async (request: Request) => {
             case 'none':
               inviteData = { user: orphan };
               inviteError = null;
+              adoptedExistingAuth = true;
               break;
             default: {
               const _exhaustive: never = claim;
@@ -311,26 +320,26 @@ export const POST = withApiGuc(async (request: Request) => {
       });
     }
   
-    let createdAppUser = false;
     try {
-      // Step 1: User.create goes through withTenantScope so the new row
-      // is stamped with the active org and any explicit `organizationId`
-      // that doesn't match would fail loudly. Profile + CounselorAssignment
-      // inherit tenancy via FK to User and stay on raw tx.
-      await withTenantScope(organizationId, (db) =>
-        db.user.create({
-          data: {
-            id: authUser.id,
-            organizationId,
-            email,
-            fullName,
-            phone: phone || null,
-          },
-        }),
-      );
-      createdAppUser = true;
-  
+      // User + profile + assignment commit together. Profile and
+      // CounselorAssignment inherit tenancy via FK to User and stay on the
+      // raw transaction client.
       await prisma.$transaction(async (tx) => {
+        await withTenantScope(
+          organizationId,
+          (db) =>
+            db.user.create({
+              data: {
+                id: authUser.id,
+                organizationId,
+                email,
+                fullName,
+                phone: phone || null,
+              },
+            }),
+          tx,
+        );
+
         await tx.profile.create({
           data: {
             userId: authUser.id,
@@ -374,16 +383,18 @@ export const POST = withApiGuc(async (request: Request) => {
           return existingMemberResponse(claimed?.id ?? authUser.id);
         }
         if (targets.includes('email') || targets.includes('users_email_key')) {
-          try { await supabase.auth.admin.deleteUser(authUser.id); } catch { /* ignore */ }
+          if (!adoptedExistingAuth) {
+            try { await supabase.auth.admin.deleteUser(authUser.id); } catch { /* ignore */ }
+          }
           return existingMemberResponse();
         }
       }
-      // Profile/assignment (or a non-unique User.create) failed. Invite already
-      // went out. If this request inserted the User row — or any live row still
-      // claims the Auth id — do not unwind: a concurrent walk-in may already
-      // have returned 409 existingMemberId for the same login.
+      // The transaction rolled back, so this request left no User row. Any
+      // live row claiming the Auth id belongs to a concurrent request that
+      // committed — never delete app rows here, and keep its Auth login.
+      // Fail closed when the claim lookup cannot run.
       const claimed = await claimedActiveAppUser(authUser.id);
-      if (claimed === 'lookup_failed' || claimed || createdAppUser) {
+      if (claimed === 'lookup_failed' || claimed || adoptedExistingAuth) {
         return NextResponse.json({ error: 'Failed to provision member account' }, { status: 500 });
       }
       try {
