@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { invalidateMemberState } from '@/lib/member/getMemberState';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { isValidPostalCode } from '@/lib/validation/postalCode';
+import { isHttpOrHttpsUrl } from '@/lib/validation/safeHttpUrl';
 import { auditLog } from '@/lib/audit';
 import { logAuditEvent } from '@/lib/audit/log';
 
@@ -46,7 +47,11 @@ const updateSchema = z.object({
     .optional()
     .nullable()
     .refine((value) => !value || isValidPostalCode(value), 'Enter a valid ZIP or postal code.'),
-  linkedin: z.string().max(500).nullable(),
+  linkedin: z
+    .string()
+    .max(500)
+    .nullable()
+    .refine((value) => !value || value.trim() === '' || isHttpOrHttpsUrl(value), 'Enter a valid http(s) LinkedIn URL.'),
   bio: z.string().max(2000).nullable(),
   financialAidInterest: z.boolean().optional(),
   referralSource: z.string().max(200).optional().nullable(),

@@ -10,6 +10,7 @@ import { formatPhone } from '@/lib/formatPhone';
 import DataTable from '@/components/portal/ui/DataTable';
 import PortalPagination from '@/components/portal/PortalPagination';
 import { csvCell } from '@/lib/csv/cells';
+import { wapatCsvCell, type WapatResult } from '@/lib/assessment/wapat';
 import AllowAssessmentRetakeButton from './AllowAssessmentRetakeButton';
 
 type AssessmentUser = {
@@ -34,6 +35,8 @@ type AssessmentsTableProps = {
    * pass/fail boolean per question so the client doesn't need the answer key.
    */
   correctnessByUserId: Record<string, Record<number, boolean>>;
+  /** Server-computed WAPAT scores from stored answers; feeds the CSV WAPAT columns. */
+  wapatByUserId?: Record<string, WapatResult>;
   highlightUserId?: string;
   programFilter?: string;
   minScore?: number;
@@ -46,6 +49,7 @@ type AssessmentsTableProps = {
 export default function AssessmentsTable({
   users,
   correctnessByUserId,
+  wapatByUserId,
   highlightUserId,
   programFilter,
   minScore,
@@ -97,15 +101,35 @@ export default function AssessmentsTable({
   };
 
   const exportCsv = () => {
-    const headers = ['Name', 'Email', 'Phone', 'Program Interest', 'Score %', 'Date Completed'];
-    const rows = sorted.map((u) => [
-      u.fullName,
-      u.email,
-      u.phone ?? '',
-      u.programInterest ?? '',
-      u.assessmentScorePct ?? '',
-      u.assessmentCompletedAt?.toISOString() ?? '',
-    ]);
+    const headers = [
+      'Name',
+      'Email',
+      'Phone',
+      'Program Interest',
+      'WAPAT Total %',
+      'Vocabulary %',
+      'Reading %',
+      'Math %',
+      'Points Score % (legacy)',
+      'Date Completed',
+    ];
+    const rows = sorted.map((u) => {
+      // Blank when answers are missing; never 0 for unanswered, never the legacy score.
+      const w = wapatByUserId?.[u.id];
+      const section = (key: string) => w?.sections.find((s) => s.key === key);
+      return [
+        u.fullName,
+        u.email,
+        u.phone ?? '',
+        u.programInterest ?? '',
+        wapatCsvCell(w?.total),
+        wapatCsvCell(section('vocabulary')),
+        wapatCsvCell(section('reading')),
+        wapatCsvCell(section('math')),
+        u.assessmentScorePct ?? '',
+        u.assessmentCompletedAt?.toISOString() ?? '',
+      ];
+    });
     const csv = [headers.join(','), ...rows.map((r) => r.map(csvCell).join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -153,7 +177,7 @@ export default function AssessmentsTable({
           />
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <label htmlFor="min-score" style={{ fontSize: '0.9rem' }}>Score %:</label>
+          <label htmlFor="min-score" style={{ fontSize: '0.9rem' }}>Points score % (legacy):</label>
           <input
             id="min-score"
             type="number"
@@ -355,7 +379,7 @@ export default function AssessmentsTable({
             { key: 'program', header: 'Program Interest', cell: (u) => u.programInterest ?? '—' },
             {
               key: 'score',
-              cellDataLabel: 'Score %',
+              cellDataLabel: 'Points Score % (legacy)',
               header: (
                 <span
                   role="button"
@@ -375,7 +399,7 @@ export default function AssessmentsTable({
                     }
                   }}
                 >
-                  Score % {sortBy === 'score' && (sortDir === 'asc' ? '↑' : '↓')}
+                  Points score % (legacy) {sortBy === 'score' && (sortDir === 'asc' ? '↑' : '↓')}
                 </span>
               ),
               cell: (u) => (
