@@ -5,11 +5,45 @@ import { isAdmin } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
+import { assertPublicHttpUrl, UnsafeUrlError } from '@/lib/http/safeOutboundFetch';
 
 import { invalidateMemberState } from '@/lib/member/getMemberState';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { auditLog } from '@/lib/audit';
 import { auditRequestMeta, logAuditEvent } from '@/lib/audit/log';
+
+const LINKEDIN_URL_MAX_LENGTH = 300;
+
+/**
+ * `Profile.profileLinkedin` is rendered as an `<a href>` on admin and employer
+ * pages, and `z.string().url()` accepts `javascript:`, `data:` and any host.
+ * Same rule as the member's own /api/member/linkedin-enrich: an https URL on
+ * linkedin.com (or a subdomain), stored in canonical form. Blank clears it.
+ */
+const profileLinkedinSchema = z
+  .string()
+  .nullable()
+  .optional()
+  .transform((value, ctx): string | null | undefined => {
+    if (value === undefined || value === null) return value;
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const invalid = () => {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Provide a valid LinkedIn profile URL' });
+      return z.NEVER;
+    };
+    if (trimmed.length > LINKEDIN_URL_MAX_LENGTH) return invalid();
+    let canonical: string;
+    try {
+      const parsed = assertPublicHttpUrl(trimmed, { httpsOnly: true, allowHosts: ['linkedin.com'] });
+      if (parsed.username || parsed.password) return invalid();
+      canonical = parsed.toString();
+    } catch (err) {
+      if (err instanceof UnsafeUrlError) return invalid();
+      throw err;
+    }
+    return canonical.length > LINKEDIN_URL_MAX_LENGTH ? invalid() : canonical;
+  });
 
 const schema = z.object({
   fullName: z.string().min(1).max(200).optional(),
@@ -17,8 +51,10 @@ const schema = z.object({
   profilePhone: z.string().max(30).optional().nullable(),
   profileAddress: z.string().max(300).optional().nullable(),
   profileBio: z.string().max(2000).optional().nullable(),
-  profileLinkedin: z.string().url().max(300).optional().nullable().or(z.literal('')),
-});export const PATCH = withApiGuc(async (
+  profileLinkedin: profileLinkedinSchema,
+});
+
+export const PATCH = withApiGuc(async (
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) => {

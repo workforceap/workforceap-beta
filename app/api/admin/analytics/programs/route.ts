@@ -3,6 +3,7 @@ import { getUser } from '@/lib/auth/server';
 import { isAdmin } from '@/lib/auth/roles';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { prisma } from '@/lib/db/prisma';
+import { MEMBER_ONLY_WHERE, memberOnlySqlJoin } from '@/lib/admin/memberOnlyWhere';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 export const GET = withApiGuc(async () => {
@@ -29,6 +30,7 @@ export const GET = withApiGuc(async () => {
         organizationId: orgId,
         deletedAt: null,
         enrolledProgram: { not: null },
+        ...MEMBER_ONLY_WHERE,
       },
       _count: { id: true },
     }));
@@ -37,6 +39,7 @@ export const GET = withApiGuc(async () => {
       SELECT ce.program as program, COUNT(DISTINCT ce.user_id)::int as count
       FROM course_enrollments ce
       INNER JOIN users u ON u.id = ce.user_id AND u.organization_id = ${orgId} AND u.deleted_at IS NULL
+      ${memberOnlySqlJoin('u')}
       WHERE ce.completed_at IS NOT NULL AND ce.organization_id = ${orgId}
       GROUP BY ce.program
     `);
