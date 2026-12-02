@@ -352,6 +352,23 @@ describe('POST /api/admin/members/create', () => {
     expect(mocks.deleteUser).not.toHaveBeenCalled();
   });
 
+  it('keeps the Auth user and returns 400 when a same-org member has no enrollment in the org', async () => {
+    mocks.userFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: AUTH_ID, organizationId: ORG });
+    mocks.profileFindUnique.mockResolvedValue({ role: 'member' });
+    mocks.enrollmentFindFirst.mockResolvedValue(null);
+    mocks.userCreate.mockRejectedValue(new Error('unique violation'));
+    const res = await POST(req());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'An account with this email already exists.' });
+    expect(mocks.enrollmentFindFirst).toHaveBeenCalledWith({
+      where: { userId: AUTH_ID, organizationId: ORG },
+      select: { id: true },
+    });
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
   it('fails closed with 500 and keeps the Auth user when the ownership lookup throws', async () => {
     mocks.userFindUnique
       .mockResolvedValueOnce(null)
