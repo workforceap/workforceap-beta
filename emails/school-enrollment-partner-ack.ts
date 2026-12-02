@@ -3,6 +3,7 @@
  */
 
 import { escapeHtml } from '@/lib/email/escapeHtml';
+import { safeEmailHref } from '@/lib/email/safeEmailHref';
 
 export function schoolEnrollmentPartnerAckHtml(params: {
   partnerName: string;
@@ -29,7 +30,7 @@ export function schoolEnrollmentPartnerAckHtml(params: {
       ${gradeLine}
     </ul>
     <p>Our team enrolls the student into their chosen program by hand and emails you when it&rsquo;s done. You can track referred students and milestones in the partner portal.</p>
-    <p><a href="${escapeHtml(params.partnerPortalUrl)}">Open partner portal</a></p>
+    <p><a href="${escapeHtml(safeEmailHref(params.partnerPortalUrl))}">Open partner portal</a></p>
     <p>Questions? Email <a href="mailto:info@workforceap.org">info@workforceap.org</a>.</p>
   `.trim();
 }

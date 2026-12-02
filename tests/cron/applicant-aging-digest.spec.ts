@@ -158,6 +158,8 @@ describe('GET /api/cron/applicant-aging-digest', () => {
   });
 });
 
+const HOSTILE_HREFS = ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', '  javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'vbscript:msgbox(1)', '//evil.example/x'];
+
 describe('applicantAgingDigestHtml', () => {
   const params = {
     total: 3,
@@ -196,5 +198,12 @@ describe('applicantAgingDigestHtml', () => {
     });
     expect(html).not.toContain('already enrolled');
     expect(html).not.toContain('<script>x</script>');
+  });
+
+  it.each(HOSTILE_HREFS)('never renders an unsafe queueLink or member base URL (%s)', (bad) => {
+    const html = applicantAgingDigestHtml({ ...params, queueLink: bad, memberAdminBaseUrl: bad });
+    expect(html).not.toMatch(/javascript:|vbscript:|data:text|\/\/evil\.example/i);
+    for (const [, href] of html.matchAll(/href="([^"]*)"/g)) expect(href).toMatch(/^https?:\/\//);
+    expect(html).toMatch(/href="https:\/\/[^"]+\/m-1"/);
   });
 });
