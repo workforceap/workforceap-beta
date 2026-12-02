@@ -10,11 +10,10 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
 export const GET = withApiGuc(async (_req: NextRequest) => {
   try {
     const user = await getUser();
-    const [admin, counselor] = user
-      ? await Promise.all([isAdmin(user.id), isCounselor(user.id)])
-      : [false, false];
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    if (!user || (!admin && !counselor)) {
+    const [admin, counselor] = await Promise.all([isAdmin(user.id), isCounselor(user.id)]);
+    if (!admin && !counselor) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
