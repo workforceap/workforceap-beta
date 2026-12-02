@@ -12,11 +12,12 @@ import {
 } from './b4bClient';
 import {
   computeCourseProgressUpdate,
-  decideEnrolledProgramSync,
   mergeB4BProgressSignals,
+  planCourseraSyncPrimary,
 } from './b4bSync';
 import { upsertMergedCourseProgress } from '@/lib/coursera/upsertMergedCourseProgress';
 import { DISCOVERED_COURSERA_PROGRAMS } from '@/lib/content/courseraDiscoveredCatalog';
+import { programSlugsEquivalent } from '@/lib/content/programSlug';
 import { prisma } from '@/lib/db/prisma';
 import { MEMBER_PROGRESS_CAP } from '@/lib/db/scanCaps';
 import {
@@ -472,6 +473,7 @@ export async function syncUserFromB4B(args: {
   let seededEnrollments = 0;
   let updatedEnrollments = 0;
   let chosenProgramSlug: string | null = null;
+  let primaryProgramSlug: string | null = null;
   const enrolledProgramSlugs: string[] = [];
 
   if (programGroups.size > 0) {
@@ -481,29 +483,49 @@ export async function syncUserFromB4B(args: {
       return b[1].lastActivity - a[1].lastActivity;
     });
 
-    // Prefer the user's already-set enrolledProgram if it matches one of the
-    // Coursera program signals (don't accidentally flip a learner from the
-    // program they registered for to whatever Coursera saw most of).
-    const existingMatch = candidates.find(
-      ([slug]) => slug === args.existingEnrolledProgram,
-    );
+    // Staff's assignment wins the tie-break: prefer the existing primary
+    // CourseEnrollment, then the leftover User.enrolledProgram pointer, then
+    // whatever Coursera saw most of. Retired aliases count as a match.
+    const existingPrimaryProgram =
+      curriculumAssignments.find((row) => row.isPrimary)?.programSlug ?? null;
+    const preferred = [existingPrimaryProgram, args.existingEnrolledProgram];
+    const existingMatch = preferred
+      .map((anchor) =>
+        anchor == null
+          ? undefined
+          : candidates.find(([slug]) => programSlugsEquivalent(slug, anchor)),
+      )
+      .find((match) => match !== undefined);
     chosenProgramSlug = (existingMatch ?? candidates[0])![0];
 
     const enrolledAt = new Date();
 
-    // Clear is_primary on every existing row for this user up front. The
-    // partial unique index would reject a second is_primary=true without
-    // this, and we may be moving primary to a different slug.
-    await withTenantScope(args.orgId, (db) =>
-      db.courseEnrollment.updateMany({
-        where: { userId: args.wapUserId, isPrimary: true },
-        data: { isPrimary: false },
-      }),
-    );
+    // Dashboard, training and xAPI credit follow CourseEnrollment.isPrimary,
+    // so the plan reads the existing primary row as well as the leftover
+    // pointer. Coursera activity never clears or replaces an existing
+    // primary; it may only pick one when the member has none and the pointer
+    // is null or agrees.
+    const primaryPlan = planCourseraSyncPrimary({
+      existingEnrolledProgram: args.existingEnrolledProgram,
+      existingPrimaryProgram,
+      chosenProgramSlug,
+    });
+    const enrolledProgramDecision = primaryPlan.enrolledProgram;
+
+    if (primaryPlan.movePrimary) {
+      // The partial unique index rejects a second is_primary=true; clear any
+      // row that became primary after the assignment read above.
+      await withTenantScope(args.orgId, (db) =>
+        db.courseEnrollment.updateMany({
+          where: { userId: args.wapUserId, isPrimary: true },
+          data: { isPrimary: false },
+        }),
+      );
+    }
 
     for (const [slug] of candidates) {
       enrolledProgramSlugs.push(slug);
-      const isPrimary = slug === chosenProgramSlug;
+      const isPrimary = primaryPlan.movePrimary && slug === chosenProgramSlug;
       // WAP-174: the canonical writer resolves retired-alias rows, pins the
       // immutable curriculumVersion and is the only module allowed to create
       // CourseEnrollment rows. A raw provider course signal cannot prove which
@@ -521,7 +543,10 @@ export async function syncUserFromB4B(args: {
             enrolledByAdminId: args.enrolledByAdmin,
           },
           update: {
-            isPrimary,
+            // Without permission to move primary, leave isPrimary untouched:
+            // an existing primary that is also a Coursera candidate must not
+            // be demoted.
+            ...(primaryPlan.movePrimary ? { isPrimary } : {}),
             // Only stamp enrolledByAdminId when an admin is explicitly
             // doing the sync; auto-sync (null) shouldn't pretend an
             // admin enrolled them.
@@ -535,24 +560,12 @@ export async function syncUserFromB4B(args: {
         updatedEnrollments += 1;
       }
     }
+    primaryProgramSlug = primaryPlan.primaryProgramSlug;
 
-    // Pin User.enrolledProgram too — the xAPI pipeline reads this field
-    // (not CourseEnrollment) when deciding whether to credit a statement.
-    //
-    // AUDIT fix: this used to overwrite `enrolledProgram` whenever it
-    // differed from the strongest Coursera activity group, even when the
-    // member already had a non-null program on file (e.g. counselor
-    // enrolled them in Program A, but their old Coursera activity was in
-    // Program B). A passive dashboard render would then silently flip them
-    // back to Program B. `decideEnrolledProgramSync` only allows a write
-    // when the field is currently null; a divergence against a non-null
-    // value is recorded (diagnostic + audit log) instead of applied so
-    // staff can see the signal without the data being silently changed.
-    const enrolledProgramDecision = decideEnrolledProgramSync({
-      existingEnrolledProgram: args.existingEnrolledProgram,
-      chosenProgramSlug: chosenProgramSlug!,
-    });
-
+    // Fill User.enrolledProgram only while it is null and agrees with the
+    // primary enrollment. A divergence is recorded (diagnostic + audit log)
+    // instead of applied so staff can see the Coursera signal without the
+    // assignment being silently changed.
     if (enrolledProgramDecision.action === 'set') {
       await withTenantScope(args.orgId, (db) =>
         db.user.update({
@@ -574,6 +587,7 @@ export async function syncUserFromB4B(args: {
         metadata: {
           userId: args.wapUserId,
           existingEnrolledProgram: enrolledProgramDecision.existingEnrolledProgram,
+          existingPrimaryProgram,
           courseraSuggestedProgram: enrolledProgramDecision.suggestedProgramSlug,
           candidatePrograms: enrolledProgramSlugs,
         },
@@ -825,8 +839,10 @@ export async function syncUserFromB4B(args: {
   if (programGroups.size === 0) {
     messageParts.push('No matching WAP program found for any Coursera enrollment row.');
   } else {
-    const otherSlugs = enrolledProgramSlugs.filter((s) => s !== chosenProgramSlug);
-    const primaryFragment = `Primary CourseEnrollment is "${chosenProgramSlug}".`;
+    const otherSlugs = enrolledProgramSlugs.filter((s) => s !== primaryProgramSlug);
+    const primaryFragment = primaryProgramSlug
+      ? `Primary CourseEnrollment is "${primaryProgramSlug}".`
+      : 'No primary CourseEnrollment was set.';
     const secondaryFragment =
       otherSlugs.length > 0
         ? ` Also seeded/updated secondary enrollment(s): ${otherSlugs.map((s) => `"${s}"`).join(', ')}.`
@@ -869,7 +885,7 @@ export async function syncUserFromB4B(args: {
     mapped: {
       seededEnrollments,
       updatedEnrollments,
-      primaryProgramSlug: chosenProgramSlug,
+      primaryProgramSlug,
       enrolledProgramSlugs,
       droppedNoMapping,
       learningPaths,
