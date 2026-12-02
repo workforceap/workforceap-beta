@@ -95,15 +95,7 @@ async function _GET(request: NextRequest) {
       courseraUsers = drained.elements;
     } catch (err) {
       captureApiError(err, { route: 'admin/coursera/reconcile' });
-      return NextResponse.json(
-        {
-          error:
-            err instanceof Error
-              ? `Coursera roster fetch failed: ${err.message}`
-              : 'Coursera roster fetch failed',
-        },
-        { status: 502 },
-      );
+      return NextResponse.json({ error: 'Coursera roster fetch failed' }, { status: 502 });
     }
   
     // Build Coursera-side index keyed by lowercased email.

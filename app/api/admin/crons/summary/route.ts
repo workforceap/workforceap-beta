@@ -7,8 +7,11 @@ import { fetchCronSummary } from './_cronSummary';
 export const GET = withApiGuc(async () => {
   try {
     const user = await getUser();
-    if (!user || !(await isAdmin(user.id))) {
+    if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (!(await isAdmin(user.id))) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     const result = await fetchCronSummary();
