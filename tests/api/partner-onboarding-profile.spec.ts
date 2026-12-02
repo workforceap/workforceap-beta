@@ -131,6 +131,28 @@ describe('PATCH /api/partner/onboarding-profile', () => {
     },
   );
 
+  it.each(['555-1234 X 12', '555 ext. 9'])('accepts an extension format %s', async (contactPhone: string) => {
+    const res = await PATCH(patchRequest({ name: 'North ISD', contactPhone }) as never);
+    expect(res.status).toBe(200);
+  });
+
+  it.each(['555 1234 ext', '5551234x', 'tel:5551234'])('rejects malformed phone %s', async (contactPhone: string) => {
+    const res = await PATCH(patchRequest({ name: 'North ISD', contactPhone }) as never);
+    expect(res.status).toBe(400);
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects a 200 KB whitespace contactPhone fast (no ReDoS) and writes nothing', async () => {
+    const n = 100_000;
+    const contactPhone = `${' '.repeat(n)}x${' '.repeat(n)}!`;
+    const started = performance.now();
+    const res = await PATCH(patchRequest({ name: 'North ISD', contactPhone }) as never);
+    const elapsedMs = performance.now() - started;
+    expect(res.status).toBe(400);
+    expect(h.update).not.toHaveBeenCalled();
+    expect(elapsedMs).toBeLessThan(500);
+  });
+
   it('updates the caller partnerId row with a trimmed phone', async () => {
     const res = await PATCH(
       patchRequest({
