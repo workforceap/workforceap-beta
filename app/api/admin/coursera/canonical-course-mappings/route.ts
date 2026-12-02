@@ -9,15 +9,14 @@ import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { auditLog } from '@/lib/audit';
 
-async function requireAdminUser() {
-  const user = await getUser();
-  if (!user || !(await isAdmin(user.id))) return null;
-  return user;
-}async function _POST(request: Request) {
+async function _POST(request: Request) {
   try {
-  const user = await requireAdminUser();
+  const user = await getUser();
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  if (!(await isAdmin(user.id))) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
   const organizationId = await getActorOrganizationId(user.id);
 
@@ -135,11 +134,16 @@ async function requireAdminUser() {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
-export const POST = withApiGuc(_POST);async function _DELETE(request: Request) {
+export const POST = withApiGuc(_POST);
+
+async function _DELETE(request: Request) {
   try {
-  const user = await requireAdminUser();
+  const user = await getUser();
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  if (!(await isAdmin(user.id))) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
   const url = new URL(request.url);
