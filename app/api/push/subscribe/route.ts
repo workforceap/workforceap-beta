@@ -9,9 +9,12 @@ import { getUser } from '@/lib/auth/server';
 import { prisma } from '@/lib/db/prisma';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { isWebPushConfigured } from '@/lib/push/sendWebPush';
+import { isPublicHttpsUrl } from '@/lib/validation/safeHttpUrl';
 
 const subscribeSchema = z.object({
-  endpoint: z.string().url().max(1000),
+  // The server later POSTs to this URL (web-push), so it must be a public
+  // https endpoint: no javascript:, http:, private, loopback or IMDS hosts.
+  endpoint: z.string().max(1000).refine(isPublicHttpsUrl, 'Invalid endpoint'),
   keys: z.object({
     p256dh: z.string().min(1).max(300),
     auth: z.string().min(1).max(100),

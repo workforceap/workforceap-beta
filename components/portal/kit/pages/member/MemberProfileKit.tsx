@@ -188,6 +188,13 @@ export function MemberProfileKit({
     }
 
     const pt = accountPassthrough ?? {};
+    // Same as the legacy form: accept "linkedin.com/in/..." without the scheme.
+    const linkedinTrimmed = linkedin.trim();
+    const normalizedLinkedin = linkedinTrimmed
+      ? /^https?:\/\//i.test(linkedinTrimmed)
+        ? linkedinTrimmed
+        : `https://${linkedinTrimmed}`
+      : null;
     setSavingAccount(true);
     try {
       const res = await fetch('/api/member/dashboard-profile', {
@@ -204,7 +211,7 @@ export function MemberProfileKit({
           phone: phone.trim() || null,
           address: address.trim() || null,
           referralSource: pt.referralSource ?? null,
-          linkedin: linkedin.trim() || null,
+          linkedin: normalizedLinkedin,
           bio: bio.trim() || null,
           hasEmploymentBarrier: pt.hasEmploymentBarrier ?? false,
           barrierTypes: pt.barrierTypes ?? [],

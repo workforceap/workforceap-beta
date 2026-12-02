@@ -4,6 +4,7 @@ import { ensureUserInDb } from '@/lib/auth/ensureUser';
 import { prisma } from '@/lib/db/prisma';
 import { trackEvent } from '@/lib/events/track';
 import { z } from 'zod';
+import { isHttpOrHttpsUrl } from '@/lib/validation/safeHttpUrl';
 import { captureApiError } from '@/lib/observability/captureApiError';
 import { awardPoints } from '@/lib/member/points';
 
@@ -17,7 +18,11 @@ const createSchema = z.object({
   status: z.enum(['SAVED', 'APPLIED', 'PHONE_SCREEN', 'INTERVIEWING', 'OFFER', 'ACCEPTED', 'REJECTED']).optional().default('SAVED'),
   appliedAt: z.string().optional().nullable(),
   notes: z.string().max(2000).optional().nullable(),
-  url: z.string().url().optional().nullable().or(z.literal('')),
+  url: z
+    .string()
+    .refine((value) => value === '' || isHttpOrHttpsUrl(value), 'Enter a valid http(s) URL')
+    .optional()
+    .nullable(),
 });async function _GET() {
   try {
     const user = await getUser();
@@ -69,7 +74,7 @@ export const GET = withApiGuc(_GET);async function _POST(request: Request) {
           status,
           appliedAt: appliedAt?.trim() ? new Date(appliedAt) : null,
           notes: notes || null,
-          url: url || null,
+          url: url?.trim() || null,
         },
       }));
       await trackEvent({ userId: user.id, eventName: 'application_added', entityType: 'job_application', entityId: app.id });
