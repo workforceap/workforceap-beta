@@ -17,7 +17,11 @@ const mocks = vi.hoisted(() => ({
   partnerFindFirst: vi.fn(),
   subgroupFindFirst: vi.fn(),
   userCreate: vi.fn(),
+  userFindFirst: vi.fn(),
+  userFindUnique: vi.fn(),
   profileCreate: vi.fn(),
+  profileFindUnique: vi.fn(),
+  enrollmentFindFirst: vi.fn(),
   partnerReferralCreate: vi.fn(),
   memberSubgroupCreate: vi.fn(),
   memberSubgroupFindUnique: vi.fn(),
@@ -62,8 +66,9 @@ vi.mock('@/lib/db/prisma', () => {
   const tx = {
     partner: { findFirst: mocks.partnerFindFirst },
     subgroup: { findFirst: mocks.subgroupFindFirst },
-    user: { create: mocks.userCreate },
-    profile: { create: mocks.profileCreate },
+    user: { create: mocks.userCreate, findFirst: mocks.userFindFirst, findUnique: mocks.userFindUnique },
+    profile: { create: mocks.profileCreate, findUnique: mocks.profileFindUnique },
+    courseEnrollment: { findFirst: mocks.enrollmentFindFirst },
     partnerReferral: { create: mocks.partnerReferralCreate },
     memberSubgroup: {
       create: mocks.memberSubgroupCreate,
@@ -139,6 +144,10 @@ beforeEach(() => {
   mocks.partnerFindFirst.mockResolvedValue({ id: PARTNER, organizationId: ORG, active: true });
   mocks.subgroupFindFirst.mockResolvedValue({ id: SUBGROUP });
   mocks.userCreate.mockResolvedValue({ id: AUTH_ID });
+  mocks.userFindFirst.mockResolvedValue(null);
+  mocks.userFindUnique.mockResolvedValue(null);
+  mocks.profileFindUnique.mockResolvedValue(null);
+  mocks.enrollmentFindFirst.mockResolvedValue(null);
   mocks.profileCreate.mockResolvedValue({ userId: AUTH_ID });
   mocks.upsertEnrollment.mockResolvedValue({ id: 'enroll-1' });
   mocks.partnerReferralCreate.mockResolvedValue({ id: 'ref-1' });
@@ -294,5 +303,97 @@ describe('POST /api/admin/members/create', () => {
     expect(await res.json()).toEqual({ error: 'Failed to create member. Please try again.' });
     expect(mocks.deleteUser).toHaveBeenCalledWith(AUTH_ID);
     expect(mocks.upsertEnrollment).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 before inviting when a member row already holds the email (any case)', async () => {
+    mocks.userFindFirst.mockResolvedValue({ id: 'existing-user' });
+    const res = await POST(req());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'An account with this email already exists.' });
+    expect(mocks.userFindFirst).toHaveBeenCalledWith({
+      where: { email: { equals: 'pat@example.test', mode: 'insensitive' } },
+      select: { id: true },
+    });
+    expect(mocks.inviteUserByEmail).not.toHaveBeenCalled();
+    expect(mocks.createUser).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 without writing or deleting when the invited Auth id is already claimed', async () => {
+    mocks.userFindUnique.mockResolvedValue({ id: AUTH_ID });
+    const res = await POST(req());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'An account with this email already exists.' });
+    expect(mocks.userFindUnique).toHaveBeenCalledWith({ where: { id: AUTH_ID }, select: { id: true } });
+    expect(mocks.userCreate).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Auth user and returns 400 when a row for another org appeared during the write', async () => {
+    mocks.userFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: AUTH_ID, organizationId: 'org-b' });
+    mocks.userCreate.mockRejectedValue(new Error('unique violation'));
+    const res = await POST(req());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'An account with this email already exists.' });
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Auth user and returns 400 when a same-org row is not a provisioned member', async () => {
+    mocks.userFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: AUTH_ID, organizationId: ORG });
+    mocks.profileFindUnique.mockResolvedValue({ role: 'counselor' });
+    mocks.enrollmentFindFirst.mockResolvedValue({ id: 'enroll-1' });
+    mocks.userCreate.mockRejectedValue(new Error('unique violation'));
+    const res = await POST(req());
+    expect(res.status).toBe(400);
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Auth user and returns 400 when a same-org member has no enrollment in the org', async () => {
+    mocks.userFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: AUTH_ID, organizationId: ORG });
+    mocks.profileFindUnique.mockResolvedValue({ role: 'member' });
+    mocks.enrollmentFindFirst.mockResolvedValue(null);
+    mocks.userCreate.mockRejectedValue(new Error('unique violation'));
+    const res = await POST(req());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'An account with this email already exists.' });
+    expect(mocks.enrollmentFindFirst).toHaveBeenCalledWith({
+      where: { userId: AUTH_ID, organizationId: ORG },
+      select: { id: true },
+    });
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('fails closed with 500 and keeps the Auth user when the ownership lookup throws', async () => {
+    mocks.userFindUnique
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error('db down'));
+    mocks.userCreate.mockRejectedValue(new Error('db down'));
+    const res = await POST(req());
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'Failed to create member. Please try again.' });
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('reports success without deleting when the transaction committed but its ack was lost', async () => {
+    mocks.userFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: AUTH_ID, organizationId: ORG });
+    mocks.profileFindUnique.mockResolvedValue({ role: 'member' });
+    mocks.enrollmentFindFirst.mockResolvedValue({ id: 'enroll-1' });
+    mocks.profileCreate.mockRejectedValue(new Error('connection reset after commit'));
+    const res = await POST(req());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, userId: AUTH_ID });
+    expect(mocks.enrollmentFindFirst).toHaveBeenCalledWith({
+      where: { userId: AUTH_ID, organizationId: ORG },
+      select: { id: true },
+    });
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
   });
 });

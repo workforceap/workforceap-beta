@@ -195,7 +195,7 @@ describe('PATCH /api/member/dashboard-profile (#2961)', () => {
   it.each(DANGEROUS)('400s for linkedin %s', async (linkedin) => {
     const res = await patchDashboardProfile(jsonRequest('/api/member/dashboard-profile', { ...base, linkedin }, 'PATCH'));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Enter a valid http(s) LinkedIn URL.' });
+    expect(await res.json()).toEqual({ error: 'Provide a valid LinkedIn profile URL' });
     expect(mocks.profileUpsert).not.toHaveBeenCalled();
   });
 

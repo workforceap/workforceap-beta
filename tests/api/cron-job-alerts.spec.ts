@@ -89,6 +89,7 @@ function member(overrides: Record<string, unknown> = {}) {
     email: 'member@example.com',
     fullName: 'Ada Lovelace',
     enrolledProgram: 'Cyber',
+    organizationId: 'org-a',
     ...overrides,
   };
 }
@@ -139,7 +140,7 @@ describe('GET /api/cron/job-alerts', () => {
           { aiJobMatches: { some: {} } },
         ],
       },
-      select: { id: true, email: true, fullName: true, enrolledProgram: true },
+      select: { id: true, email: true, fullName: true, enrolledProgram: true, organizationId: true },
       take: 1000,
     });
     expect(json.sinceIso).toBe(expectedSevenDaysAgo().toISOString());
@@ -174,6 +175,7 @@ describe('GET /api/cron/job-alerts', () => {
 
     expect(prisma.job.findMany).toHaveBeenCalledWith({
       where: {
+        organizationId: 'org-a',
         status: 'live',
         updatedAt: { gte: expectedSevenDaysAgo() },
         OR: [{ expiresAt: null }, { expiresAt: { gte: NOW } }],
@@ -267,7 +269,7 @@ describe('GET /api/cron/job-alerts', () => {
 
   it('continues after one member throws', async () => {
     mocks.userFindMany.mockResolvedValue([
-      member({ id: 'boom' }),
+      member({ id: 'boom', enrolledProgram: 'Nursing' }),
       member({ id: 'ok', email: 'ok@example.com', fullName: 'OK' }),
     ]);
     mocks.jobFindMany
@@ -282,5 +284,53 @@ describe('GET /api/cron/job-alerts', () => {
     );
     expect(mocks.notify).toHaveBeenCalledTimes(1);
     expect(json.notificationsCreated).toBe(1);
+  });
+  it('never sends Org B jobs to an Org A member', async () => {
+    mocks.userFindMany.mockResolvedValue([
+      member({ id: 'a-member', organizationId: 'org-a', email: 'a@example.com' }),
+      member({ id: 'b-member', organizationId: 'org-b', email: 'b@example.com' }),
+    ]);
+    const jobsByOrg: Record<string, ReturnType<typeof job>[]> = {
+      'org-a': [job({ id: 'job-a', title: 'A role' })],
+      'org-b': [job({ id: 'job-b', title: 'B role' })],
+    };
+    mocks.jobFindMany.mockImplementation(
+      async (args: { where: { organizationId: string } }) => jobsByOrg[args.where.organizationId] ?? [],
+    );
+
+    await GET(request());
+
+    expect(mocks.jobFindMany).toHaveBeenCalledTimes(2);
+    for (const [args] of mocks.jobFindMany.mock.calls) {
+      expect(args.where.organizationId).toEqual(expect.any(String));
+    }
+    const byUser = Object.fromEntries(
+      mocks.notify.mock.calls.map(([n]) => [n.userId, n.data.jobIds]),
+    );
+    expect(byUser).toEqual({ 'a-member': ['job-a'], 'b-member': ['job-b'] });
+    const emailed = Object.fromEntries(
+      mocks.email.mock.calls.map(([e]) => [e.to, e.jobs.map((j: { title: string }) => j.title)]),
+    );
+    expect(emailed).toEqual({ 'a@example.com': ['A role'], 'b@example.com': ['B role'] });
+  });
+
+  it('runs one job query per distinct (organizationId, program)', async () => {
+    mocks.userFindMany.mockResolvedValue([
+      member({ id: 'm1', enrolledProgram: 'Cyber' }),
+      member({ id: 'm2', enrolledProgram: ' cyber ' }),
+      member({ id: 'm3', enrolledProgram: 'CYBER' }),
+      member({ id: 'm4', enrolledProgram: '   ' }),
+    ]);
+    mocks.jobFindMany.mockResolvedValue([job()]);
+
+    const json = await (await GET(request())).json();
+
+    expect(mocks.jobFindMany).toHaveBeenCalledTimes(1);
+    expect(mocks.jobFindMany.mock.calls[0][0].where).toMatchObject({
+      organizationId: 'org-a',
+      suggestedPrograms: { has: 'cyber' },
+    });
+    expect(mocks.notify).toHaveBeenCalledTimes(3);
+    expect(json.notificationsCreated).toBe(3);
   });
 });

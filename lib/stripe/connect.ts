@@ -48,6 +48,25 @@ export async function createPayoutTransfer(
   return transfer;
 }
 
+/**
+ * The live, unreversed transfer already sent for one placement, if any.
+ * Stripe's idempotency key only dedupes for 24h; this is the source of truth
+ * when our own `partner_payout_sent` row was never written. Transfers are
+ * listed newest first, so recent payouts sit on the first page.
+ */
+export async function findExistingPayoutTransfer(
+  destinationAccountId: string,
+  match: { partnerId: string; placementId: string },
+) {
+  const stripe = getStripeConnect();
+  const page = await stripe.transfers.list({ destination: destinationAccountId, limit: 100 });
+  return page.data.find((t) =>
+    !t.reversed
+    && t.metadata?.placementId === match.placementId
+    && t.metadata?.partnerId === match.partnerId,
+  ) ?? null;
+}
+
 export async function retrieveConnectAccount(accountId: string) {
   const stripe = getStripeConnect();
   return stripe.accounts.retrieve(accountId);
