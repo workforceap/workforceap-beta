@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { placementSurveyEscalationHtml, placementSurveyHtml } from './placement-survey';
 
+const HOSTILE_HREFS = ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', '  javascript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'vbscript:msgbox(1)', '//evil.example/x'];
+
 test('member survey HTML escapes the first name and program title', () => {
   const html = placementSurveyHtml({
     firstName: '<img src=x onerror=1>',
@@ -43,7 +45,7 @@ test('counselor escalation escapes names, titles, mailto, and survey hrefs', () 
   assert.match(html, /&lt;svg onload=1&gt;/);
   assert.match(html, /60-day placement survey/);
   assert.match(html, /\(14 days since start\)/);
-  assert.match(html, /href="https:\/\/evil\.test\/&quot; onclick=&quot;alert\(1\)"/);
+  assert.match(html, /href="https:\/\/evil\.test\/%22%20onclick=%22alert\(1\)"/);
   assert.match(html, /mailto:member\+&quot;&lt;script&gt;@example\.com/);
 });
 
@@ -60,4 +62,23 @@ test('escalation omits the day count and defaults to the 30-day label', () => {
   assert.doesNotMatch(html, /days since start/);
   assert.match(html, /30-day placement survey/);
   assert.match(html, /href="https:\/\/www\.workforceap\.org\/survey\/placement\/token"/);
+});
+
+test('escalation replaces an unsafe-scheme survey URL and keeps the member mailto', () => {
+  for (const bad of HOSTILE_HREFS) {
+    const html = placementSurveyEscalationHtml({
+      counselorName: 'Jordan',
+      memberName: 'Ana',
+      memberEmail: 'ana@example.com',
+      employerName: 'Acme',
+      jobTitle: 'Tech',
+      daysSincePlacement: 10,
+      surveyUrl: bad,
+    });
+    assert.doesNotMatch(html, /javascript:|vbscript:|data:text|\/\/evil\.example/i, bad);
+    assert.match(html, /href="mailto:ana@example\.com"/);
+    for (const [, href] of html.matchAll(/href="([^"]*)"/g)) {
+      assert.match(href, /^(https?:\/\/|mailto:)/, bad);
+    }
+  }
 });

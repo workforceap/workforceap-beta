@@ -282,6 +282,33 @@ describe('applicantChaseHtml', () => {
     expect(day10).not.toBe(day20);
   });
 
+  it.each([
+    ['javascript:alert(1)'],
+    ['JAVASCRIPT:alert(1)'],
+    ['java\tscript:alert(1)'],
+    ['data:text/html,x'],
+    ['vbscript:msgbox(1)'],
+    ['//evil.test/dashboard/program'],
+  ])('neutralizes an unsafe programUrl %j and falls back to My Program', (unsafe) => {
+    for (const stage of ['day10', 'day20'] as const) {
+      const html = applicantChaseHtml({ firstName: 'Taylor', stage, programUrl: unsafe });
+      const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+      expect(hrefs).toContain(programUrl);
+      expect(html).not.toMatch(/href="\s*(?:java\s*script|data|vbscript):/i);
+      expect(html).not.toContain('evil.test');
+    }
+  });
+
+  it('cannot break out of the href attribute with a quoted programUrl', () => {
+    const html = applicantChaseHtml({
+      firstName: 'Taylor',
+      stage: 'day10',
+      programUrl: 'https://www.workforceap.org/dashboard/program" onclick="alert(1)',
+    });
+    expect(html).not.toContain('onclick="');
+    expect(html).toContain('href="https://www.workforceap.org/dashboard/program%22%20onclick=%22alert(1)"');
+  });
+
   it('escapes the first name', () => {
     expect(applicantChaseHtml({ firstName: '<b>x</b>', stage: 'day10', programUrl })).not.toContain('<b>x</b>');
   });

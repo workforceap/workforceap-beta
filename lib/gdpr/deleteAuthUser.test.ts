@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { deleteSupabaseAuthUser, isSupabaseAuthUserMissing } from './deleteAuthUser';
+import {
+  AUTH_IDENTITY_STILL_PRESENT,
+  deleteSupabaseAuthUser,
+  isSupabaseAuthUserMissing,
+  releaseAuthIdentityForAccountPurge,
+} from './deleteAuthUser';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 
 test('deleteSupabaseAuthUser deletes through a Supabase admin client', async () => {
@@ -71,4 +76,102 @@ test('deleteSupabaseAuthUser returns thrown admin delete failures to caller', as
   const result = await deleteSupabaseAuthUser('user-123', supabaseAdmin);
 
   assert.equal(result.error, deleteError);
+});
+
+test('releaseAuthIdentityForAccountPurge is a no-op when Auth already has no row', async () => {
+  const deletedUserIds: string[] = [];
+  const supabaseAdmin = {
+    auth: {
+      admin: {
+        getUserById: async () => ({
+          data: { user: null },
+          error: { code: 'user_not_found', status: 404, message: 'User not found' },
+        }),
+        deleteUser: async (userId: string) => {
+          deletedUserIds.push(userId);
+          return { error: null };
+        },
+      },
+    },
+  } as unknown as ReturnType<typeof getSupabaseAdmin>;
+
+  const result = await releaseAuthIdentityForAccountPurge('user-123', supabaseAdmin);
+
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(deletedUserIds, []);
+});
+
+test('releaseAuthIdentityForAccountPurge deletes a surviving Auth identity before purge', async () => {
+  const deletedUserIds: string[] = [];
+  const supabaseAdmin = {
+    auth: {
+      admin: {
+        getUserById: async () => ({ data: { user: { id: 'user-123' } }, error: null }),
+        deleteUser: async (userId: string) => {
+          deletedUserIds.push(userId);
+          return { error: null };
+        },
+      },
+    },
+  } as unknown as ReturnType<typeof getSupabaseAdmin>;
+
+  const result = await releaseAuthIdentityForAccountPurge('user-123', supabaseAdmin);
+
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(deletedUserIds, ['user-123']);
+});
+
+test('releaseAuthIdentityForAccountPurge treats a concurrent Auth delete as success', async () => {
+  const supabaseAdmin = {
+    auth: {
+      admin: {
+        getUserById: async () => ({ data: { user: { id: 'user-123' } }, error: null }),
+        deleteUser: async () => ({
+          error: { code: 'user_not_found', status: 404, message: 'User not found' },
+        }),
+      },
+    },
+  } as unknown as ReturnType<typeof getSupabaseAdmin>;
+
+  const result = await releaseAuthIdentityForAccountPurge('user-123', supabaseAdmin);
+
+  assert.deepEqual(result, { ok: true });
+});
+
+test('releaseAuthIdentityForAccountPurge fails closed when Auth delete cannot complete', async () => {
+  const supabaseAdmin = {
+    auth: {
+      admin: {
+        getUserById: async () => ({ data: { user: { id: 'user-123' } }, error: null }),
+        deleteUser: async () => ({ error: { status: 502, message: 'Auth service unavailable' } }),
+      },
+    },
+  } as unknown as ReturnType<typeof getSupabaseAdmin>;
+
+  const result = await releaseAuthIdentityForAccountPurge('user-123', supabaseAdmin);
+
+  assert.deepEqual(result, { ok: false, constraint: AUTH_IDENTITY_STILL_PRESENT });
+});
+
+test('releaseAuthIdentityForAccountPurge fails closed when Auth lookup is not a confirmed miss', async () => {
+  const deletedUserIds: string[] = [];
+  const supabaseAdmin = {
+    auth: {
+      admin: {
+        getUserById: async () => ({
+          data: { user: null },
+          error: { status: 404, message: 'Not Found' },
+        }),
+        deleteUser: async (userId: string) => {
+          deletedUserIds.push(userId);
+          return { error: null };
+        },
+      },
+    },
+  } as unknown as ReturnType<typeof getSupabaseAdmin>;
+
+  const result = await releaseAuthIdentityForAccountPurge('user-123', supabaseAdmin);
+
+  assert.deepEqual(result, { ok: false, constraint: AUTH_IDENTITY_STILL_PRESENT });
+  assert.deepEqual(deletedUserIds, []);
 });

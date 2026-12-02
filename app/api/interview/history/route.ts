@@ -59,12 +59,13 @@ async function generateFeedback(params: {
     const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   
-    const limit = parseInt(new URL(req.url).searchParams.get('limit') ?? '10') || 10;
+    const rawLimit = Number.parseInt(new URL(req.url).searchParams.get('limit') ?? '10', 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 50) : 10;
   
     const results = await prisma.$transaction((tx) => tx.aIToolResult.findMany({
       where: { userId: user.id, toolType: 'interview_coach' },
       orderBy: { createdAt: 'desc' },
-      take: Math.min(limit, 50),
+      take: limit,
       select: { id: true, inputSummary: true, output: true, createdAt: true },
     }));
   
@@ -114,11 +115,7 @@ export const GET = withApiGuc(_GET);async function _POST(req: NextRequest) {
     if (!body) {
       return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
     }
-  
-    const rateLimitResult = await checkAIToolRateLimit(user.id);
-    if (!rateLimitResult.success) {
-      return NextResponse.json({ error: 'Rate limit exceeded. Please try again in an hour.' }, { status: 429 });
-    }
+
 
     const role = (body.role?.trim() ?? '').slice(0, 200);
     const interviewTypeRaw = body.interviewType?.trim().toLowerCase() ?? '';
@@ -183,17 +180,21 @@ export const GET = withApiGuc(_GET);async function _POST(req: NextRequest) {
       try {
         const dbUser = await prisma.$transaction((tx) => tx.user.findUnique({
           where: { id: user.id },
-          select: { fullName: true, email: true },
+          select: { fullName: true, email: true, organizationId: true },
         }));
   
         const adminUsers = await prisma.$transaction((tx) => tx.user.findMany({
-          where: {
-            profile: {
-              is: {
-                role: { in: ['admin', 'super_admin'] },
-              },
-            },
-          },
+          // Only this member's org admins plus platform super admins, never
+          // another tenant's admins or soft-deleted accounts.
+          where: dbUser?.organizationId
+            ? {
+                deletedAt: null,
+                OR: [
+                  { organizationId: dbUser.organizationId, profile: { is: { role: 'admin' } } },
+                  { profile: { is: { role: 'super_admin' } } },
+                ],
+              }
+            : { deletedAt: null, profile: { is: { role: 'super_admin' } } },
           select: { email: true },
           take: 100,
         }));

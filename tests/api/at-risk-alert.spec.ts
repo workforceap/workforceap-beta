@@ -762,7 +762,7 @@ describe('email template — counselorAtRiskAlertHtml', () => {
     expect(html).toContain('&lt;svg onload=1&gt;');
     expect(html).toContain('&lt;b&gt;no login&lt;/b&gt;');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-    expect(html).toContain('href="https://evil.test/&quot; onclick=&quot;alert(1)"');
+    expect(html).toContain('href="https://evil.test/%22%20onclick=%22alert(1)"');
     expect(html).toContain('81');
   });
 });

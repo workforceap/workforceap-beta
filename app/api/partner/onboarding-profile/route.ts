@@ -12,7 +12,14 @@ const schema = z.object({
   name: z.string().min(1).max(200),
   organizationType: z.string().max(100).optional().nullable(),
   contactName: z.string().max(200).optional().nullable(),
-  contactPhone: z.string().max(50).optional().nullable(),
+  contactPhone: z
+    .string()
+    .max(50)
+    // No overlapping quantifiers: the class already consumes the spaces before "x"/"ext",
+    // so this stays linear even on oversized input (zod still runs .regex after .max fails).
+    .regex(/^[\d\s\-().+]*(?:(?:x|ext\.?)\s*\d+)?$/i, 'Please enter a valid phone number')
+    .optional()
+    .nullable(),
 });export const PATCH = withApiGuc(async (request: NextRequest) => {
   try {
   const user = await getUser();
