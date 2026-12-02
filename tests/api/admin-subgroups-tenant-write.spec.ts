@@ -174,6 +174,42 @@ describe('PATCH /api/admin/subgroups/[id] tenant writes', () => {
     expect(h.update).not.toHaveBeenCalled();
   });
 
+  it('validates partnerId when changing a manager subgroup to partner', async () => {
+    h.findSubgroup.mockResolvedValue({ ...ownSubgroup, type: 'manager', partnerId: null });
+    h.findPartner.mockResolvedValue(null);
+    const res = await PATCH(patchRequest({ type: 'partner', partnerId: FOREIGN_ID }) as never, params);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Invalid or inactive partner' });
+    expect(h.findPartner).toHaveBeenCalledWith({
+      where: { id: FOREIGN_ID, active: true, organizationId: ORG_ID },
+    });
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('validates partnerId on a church subgroup', async () => {
+    h.findSubgroup.mockResolvedValue({ ...ownSubgroup, type: 'church', partnerId: null });
+    h.findPartner.mockResolvedValue(null);
+    const res = await PATCH(patchRequest({ partnerId: FOREIGN_ID }) as never, params);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Invalid or inactive partner' });
+    expect(h.findPartner).toHaveBeenCalledWith({
+      where: { id: FOREIGN_ID, active: true, organizationId: ORG_ID },
+    });
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('validates the stored partnerId when promoting a manager subgroup to partner', async () => {
+    h.findSubgroup.mockResolvedValue({ ...ownSubgroup, type: 'manager', partnerId: FOREIGN_ID });
+    h.findPartner.mockResolvedValue(null);
+    const res = await PATCH(patchRequest({ type: 'partner' }) as never, params);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Invalid or inactive partner' });
+    expect(h.findPartner).toHaveBeenCalledWith({
+      where: { id: FOREIGN_ID, active: true, organizationId: ORG_ID },
+    });
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
   it('updates a subgroup with a same-org leader', async () => {
     const res = await PATCH(patchRequest({ leaderId: LEADER_ID }) as never, params);
     expect(res.status).toBe(200);
