@@ -51,15 +51,7 @@ async function _GET() {
       });
     } catch (err) {
       captureApiError(err, { route: 'admin/coursera/b4b-bindings-suggestions' });
-      return NextResponse.json(
-        {
-          error:
-            err instanceof Error
-              ? err.message
-              : 'Failed to compute B4B binding suggestions',
-        },
-        { status: 502 },
-      );
+      return NextResponse.json({ error: 'Failed to compute B4B binding suggestions' }, { status: 502 });
     }
   } catch (error) {
     console.error('/admin/coursera/b4b-bindings-suggestions:', error);

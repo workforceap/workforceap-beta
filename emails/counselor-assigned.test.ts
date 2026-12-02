@@ -38,7 +38,7 @@ test('replaces unsafe-scheme messagesUrl with a safe https link', () => {
 
 test('falls back to the tenant domain for an unsafe messagesUrl and keeps a valid tenant link', () => {
   const fallback = counselorAssignedHtml({ firstName: 'A', counselorName: 'C', messagesUrl: 'javascript:alert(1)', branding: AAUL_BRANDING });
-  assert.match(fallback, /href="https:\/\/aaul\.example\/"/);
+  assert.match(fallback, /href="https:\/\/aaul\.example\/dashboard\/messages"/);
   const kept = counselorAssignedHtml({ firstName: 'A', counselorName: 'C', messagesUrl: 'https://aaul.example/messages?x=1&y=2', branding: AAUL_BRANDING });
   assert.match(kept, /href="https:\/\/aaul\.example\/messages\?x=1&amp;y=2"/);
 });
