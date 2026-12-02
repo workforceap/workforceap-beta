@@ -69,6 +69,13 @@ export const TENANT_SCOPED_MODELS = new Set<string>([
   'billingDesignatedSigner',
   'billingSignerSignatureAsset',
   'billingPaymentEvent',
+  'memberLabDraft',
+  'memberLabSubmission',
+  'wioaReviewSnapshot',
+  'employerSubscription',
+  'xapiStatement',
+  'courseraCourseProgress',
+  'courseraBadgeProgress',
 ]);
 
 /**
