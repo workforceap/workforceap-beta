@@ -10,7 +10,11 @@ Two different numbers come from the same 35 answers. Never compare them or apply
 Math section is Q25-35 (11 items; Q24 belongs to Reading Q11-24). Confirmed by Mike on 2026-11-13.
 
 ## Shows WAPAT
-Member completion screen and dashboard card, staff email, member email, admin answer sheet (per attempt, when answers are retained), admin attempt history.
+Member completion screen and dashboard card, staff email, member email, admin answer sheet (per attempt, when answers are retained), admin attempt history, admin Assessments kit Avg Score (below).
+
+### Admin Assessments kit row (`/admin/assessments`, default view)
+
+The `WAPAT (Skills & Readiness)` row's Avg Score is the mean WAPAT Total, scored on the server from stored answers (`wapatFromAnswers` + `averageWapatTotalPct`). Only members with all 35 answers stored count; partial and older answer-less records are skipped, never counted as 0. A genuine all-wrong attempt counts as 0. When no member qualifies it shows `—`. It never uses the legacy `assessmentScorePct` (before this fix it showed the legacy mean, e.g. 65% from 80/47/69 while the only complete WAPAT total was 74.3%).
 
 ## Intentionally unchanged: still the legacy points score (label now says so)
 Thresholds, sorting, matching and eligibility are not changed; only visible labels are.

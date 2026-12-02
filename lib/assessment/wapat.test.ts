@@ -7,7 +7,7 @@ import { ASSESSMENT_QUESTIONS, scoreAssessment, type QuestionChoice } from '@/li
 import { ASSESSMENT_QUESTIONS_PUBLIC } from '@/lib/assessment/questions';
 import { layoutAssessment } from '@/lib/assessment/layout';
 import { buildAssessmentReviewRows, wapatForHistory, wapatFromAnswers } from '@/lib/assessment/reviewRows';
-import { WAPAT_SECTIONS, WAPAT_TOTAL_QUESTIONS, computeWapat, formatWapatText, wapatCsvCell, wapatSectionForQuestion } from '@/lib/assessment/wapat';
+import { WAPAT_SECTIONS, WAPAT_TOTAL_QUESTIONS, averageWapatTotalPct, computeWapat, formatWapatText, wapatCsvCell, wapatSectionForQuestion } from '@/lib/assessment/wapat';
 
 const WRONG: Record<QuestionChoice, QuestionChoice> = { A: 'B', B: 'C', C: 'D', D: 'A' };
 const allCorrect = () => Object.fromEntries(ASSESSMENT_QUESTIONS.map((q) => [q.id, q.correct])) as Record<number, QuestionChoice>;
@@ -168,4 +168,21 @@ test('wapatCsvCell: genuine 0 stays 0, incomplete or missing is blank, never a f
   assert.equal(wapatCsvCell(p.total), '');
   assert.equal(wapatCsvCell(wapatFromAnswers(null).total), '');
   assert.equal(wapatCsvCell(undefined), '');
+});
+
+test('averageWapatTotalPct: mean of available totals only, never 0 for gaps, null when none qualify', () => {
+  const key = allCorrect();
+  const wrongs = allWrong();
+  const q1to26: Record<number, QuestionChoice> = {};
+  for (let id = 1; id <= 35; id++) q1to26[id] = id <= 26 ? key[id] : wrongs[id];
+  const partial: Record<number, QuestionChoice> = {};
+  for (let id = 1; id <= 20; id++) partial[id] = key[id];
+  const full = wapatFromAnswers(q1to26);
+  assert.equal(full.total.pct, 74.3);
+  // Partial and answer-less records are skipped, not averaged in as 0.
+  assert.equal(averageWapatTotalPct([full, wapatFromAnswers(partial), wapatFromAnswers(null)]), 74.3);
+  // 100 + 0 + 74.3 -> 58.1 (genuine 0 still counts).
+  assert.equal(averageWapatTotalPct([wapatFromAnswers(key), wapatFromAnswers(wrongs), full]), 58.1);
+  assert.equal(averageWapatTotalPct([wapatFromAnswers(partial), wapatFromAnswers(null)]), null);
+  assert.equal(averageWapatTotalPct([]), null);
 });

@@ -17,8 +17,9 @@ import {
 // Server-only: holds the answer key. Used here to pre-compute per-question
 // correctness so AssessmentsTable (client) doesn't need to ship the key.
 import { ASSESSMENT_QUESTIONS, type QuestionChoice } from '@/lib/assessment/answer-key';
+import { Prisma } from '@prisma/client';
 import { wapatFromAnswers } from '@/lib/assessment/reviewRows';
-import type { WapatResult } from '@/lib/assessment/wapat';
+import { averageWapatTotalPct, type WapatResult } from '@/lib/assessment/wapat';
 
 export async function generateMetadata(): Promise<Metadata> {
   return buildPageMetadataAsync({
@@ -61,9 +62,11 @@ export default async function AdminAssessmentsPage({
  * Design-kit default: dense assessment catalog → <AssessmentsKit/>.
  *
  * The platform tracks one combined skills + readiness assessment per member
- * (User.assessmentCompleted / assessmentScorePct). We feed REAL completion +
- * average figures for that assessment. Lean: a single count + a single average
- * aggregate, run in parallel; aggregate failures degrade gracefully.
+ * (User.assessmentCompleted). Completions are a count; Avg Score is the mean
+ * WAPAT Total scored on the server from stored answers, over members whose 35
+ * answers are all stored. It never uses the legacy weighted assessmentScorePct
+ * (different scale) and shows '—' when no member qualifies. The answers load
+ * failing degrades to '—' with an error marker.
  */
 async function renderKit(scope: import("@/lib/tenant/adminPageScope").AdminPageTenantOk) {
   const completedWhere = {
@@ -73,10 +76,10 @@ async function renderKit(scope: import("@/lib/tenant/adminPageScope").AdminPageT
 
   const [completionsResult, avgResult] = await Promise.allSettled([
     withAdminPageScope(scope, (db) => db.user.count({ where: completedWhere })),
-    withAdminPageScope(scope, (db) => db.user.aggregate({
-      where: { ...completedWhere, assessmentScorePct: { not: null } },
-      _avg: { assessmentScorePct: true },
-    })),
+    withAdminPageScope(scope, (db) => db.user.findMany({
+      where: { ...completedWhere, assessmentAnswers: { not: Prisma.AnyNull } },
+      select: { assessmentAnswers: true },
+    })).then((rows) => averageWapatTotalPct(rows.map((r) => wapatFromAnswers(r.assessmentAnswers)))),
   ]);
 
   // If the core count fails, fall back to the proven legacy table rather than
@@ -86,10 +89,11 @@ async function renderKit(scope: import("@/lib/tenant/adminPageScope").AdminPageT
   }
 
   const completions = completionsResult.value;
-  const avgPct =
-    avgResult.status === 'fulfilled' ? avgResult.value._avg.assessmentScorePct : null;
-  const avgScore =
-    avgPct != null && completions > 0 ? `${Math.round(avgPct)}%` : '—';
+  const avgPct = avgResult.status === 'fulfilled' ? avgResult.value : null;
+  if (avgResult.status === 'rejected') {
+    console.error('[admin/assessments] WAPAT average failed', avgResult.reason);
+  }
+  const avgScore = avgPct != null && completions > 0 ? `${avgPct}%` : '—';
 
   const assessments: AssessmentRow[] = [
     {

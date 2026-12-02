@@ -84,6 +84,17 @@ export function wapatCsvCell(score: Pick<WapatScore, 'available' | 'pct'> | unde
   return score?.available && score.pct !== null ? score.pct : '';
 }
 
+/**
+ * Mean WAPAT Total (0-100, one decimal) over results whose total is available.
+ * Incomplete and answer-less (legacy) records are skipped, never counted as 0,
+ * and the legacy points score is never used. null when no result qualifies.
+ */
+export function averageWapatTotalPct(results: ReadonlyArray<WapatResult>): number | null {
+  const pcts = results.flatMap((r) => (r.total.available && r.total.pct !== null ? [r.total.pct] : []));
+  if (pcts.length === 0) return null;
+  return Math.round((pcts.reduce((sum, p) => sum + p, 0) / pcts.length) * 10) / 10;
+}
+
 /** Plain-text lines for emails and exports. */
 export function formatWapatText(result: WapatResult): string[] {
   return [...result.sections, result.total].map((s) =>
