@@ -21,12 +21,6 @@ const INGEST_FAILED = 'Unable to import the Coursera CSV right now. Please try a
 
 export const runtime = 'nodejs';
 
-async function requireAdminUser() {
-  const user = await getUser();
-  if (!user || !(await isAdmin(user.id))) return null;
-  return user;
-}
-
 async function readCsvFromRequest(request: NextRequest): Promise<{ content: string; filename: string | null } | { error: string; status: number }> {
   const contentType = request.headers.get('content-type') || '';
 
@@ -66,8 +60,9 @@ async function readCsvFromRequest(request: NextRequest): Promise<{ content: stri
 
 async function _POST(request: NextRequest) {
   try {
-    const user = await requireAdminUser();
+    const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (!(await isAdmin(user.id))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     const organizationId = await getActorOrganizationId(user.id);
 
     const read = await readCsvFromRequest(request);
