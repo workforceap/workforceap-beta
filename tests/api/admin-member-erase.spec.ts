@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '@prisma/client';
 
 /**
  * Behavioural contract for POST /api/admin/members/[id]/erase (formerly
@@ -104,11 +105,15 @@ import { POST } from '@/app/api/admin/members/[id]/erase/route';
 import { getUser } from '@/lib/auth/server';
 import { isAdmin, isSuperAdmin } from '@/lib/auth/roles';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
+import { auditLog } from '@/lib/audit';
 import { deleteUserStorageObjects } from '@/lib/gdpr/deleteUserStorage';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { ANONYMIZED_PROFILE_DATA } from '@/lib/member/anonymizeMember';
+import { ANONYMIZED_EMAIL_SUFFIX, buildAnonymizedEmail } from '@/lib/member/deletedEmail';
 
 const MEMBER_ID = 'member-1';
+const HARD_DELETE_RESTRICT_HOLD =
+  'This account still leads or created a subgroup, or signed a billing packet. Reassign that role before erasing the account.';
 
 function eraseReq(body?: unknown) {
   return new Request(`http://localhost:3000/api/admin/members/${MEMBER_ID}/erase`, {
@@ -127,6 +132,9 @@ function member(overrides: Record<string, unknown> = {}) {
     userRoles: [],
     userCertifications: [{ proofUrl: 'cert-files/member-1/cert.pdf' }],
     courseEnrollments: [],
+    subgroupsLed: [],
+    subgroupsCreated: [],
+    billingPacketsSigned: [],
     ...overrides,
   };
 }
@@ -178,8 +186,15 @@ describe('POST /api/admin/members/[id]/erase', () => {
       ],
     });
     expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: MEMBER_ID }, data: expect.objectContaining({ deletedAt: expect.any(Date) }) }),
+      expect.objectContaining({
+        where: { id: MEMBER_ID },
+        data: expect.objectContaining({
+          deletedAt: expect.any(Date),
+          email: buildAnonymizedEmail(MEMBER_ID),
+        }),
+      }),
     );
+    expect(buildAnonymizedEmail(MEMBER_ID).endsWith(ANONYMIZED_EMAIL_SUFFIX)).toBe(true);
     expect(remove).not.toHaveBeenCalled();
     expect(disableAuthUserForSoftDelete).toHaveBeenCalledWith(supabaseAdmin, MEMBER_ID, 'member@example.com', {
       scrubMetadata: true,
@@ -209,6 +224,76 @@ describe('POST /api/admin/members/[id]/erase', () => {
     expect(transaction).toHaveBeenCalledTimes(1);
     const scopedInTransaction = vi.mocked(withTenantScope).mock.calls.filter(([, , client]) => (client as unknown) === transactionClient);
     expect(scopedInTransaction).toHaveLength(1);
+  });
+
+  it('keeps enrollments when a completed anonymize is posted again', async () => {
+    findFirst.mockResolvedValue(
+      member({
+        email: 'anon_bWVtYmVyLTE@anonymized.invalid',
+        deletedAt: new Date('2026-11-24T00:00:00.000Z'),
+        courseEnrollments: [{ id: 'enr-1' }],
+      }),
+    );
+
+    const res = await POST(eraseReq(), { params: Promise.resolve({ id: MEMBER_ID }) });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, action: 'anonymize', memberId: MEMBER_ID });
+    expect(deleteUserStorageObjects).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(disableAuthUserForSoftDelete).not.toHaveBeenCalled();
+    expect(deleteSupabaseAuthUser).not.toHaveBeenCalled();
+  });
+
+  it('hard-deletes an already-anonymized member when a super-admin forces erase', async () => {
+    vi.mocked(isSuperAdmin).mockResolvedValue(true);
+    findFirst.mockResolvedValue(
+      member({
+        email: 'anon_bWVtYmVyLTE@anonymized.invalid',
+        deletedAt: new Date('2026-11-24T00:00:00.000Z'),
+        courseEnrollments: [{ id: 'enr-1' }],
+      }),
+    );
+
+    const res = await POST(eraseReq({ force: true }), { params: Promise.resolve({ id: MEMBER_ID }) });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, action: 'hard_delete', memberId: MEMBER_ID });
+    expect(remove).toHaveBeenCalledWith({ where: { id: MEMBER_ID } });
+  });
+
+  it('still hard-deletes a legal-hold soft-deleted enrolled member', async () => {
+    findFirst.mockResolvedValue(
+      member({
+        email: `deleted_${MEMBER_ID}_1_member@example.com@deleted.invalid`,
+        deletedAt: new Date('2026-10-01T00:00:00.000Z'),
+        courseEnrollments: [{ id: 'enr-1' }],
+      }),
+    );
+
+    const res = await POST(eraseReq(), { params: Promise.resolve({ id: MEMBER_ID }) });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, action: 'hard_delete', memberId: MEMBER_ID });
+    expect(remove).toHaveBeenCalledWith({ where: { id: MEMBER_ID } });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('does not 500 or hard-delete when the anonymize audit write fails after commit', async () => {
+    findFirst.mockResolvedValue(member({ courseEnrollments: [{ id: 'enr-1' }] }));
+    vi.mocked(auditLog).mockRejectedValueOnce(new Error('audit_logs unavailable'));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await POST(eraseReq(), { params: Promise.resolve({ id: MEMBER_ID }) });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, action: 'anonymize', memberId: MEMBER_ID });
+      expect(update).toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      expect(deleteSupabaseAuthUser).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('reports failure and leaves the row retryable when the profile scrub fails', async () => {
@@ -331,5 +416,103 @@ describe('POST /api/admin/members/[id]/erase', () => {
     expect(remove).not.toHaveBeenCalled();
     expect(disableAuthUserForSoftDelete).not.toHaveBeenCalled();
     expect(deleteSupabaseAuthUser).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['subgroupsLed', { subgroupsLed: [{ id: 'sg-1' }] }],
+    ['subgroupsCreated', { subgroupsCreated: [{ id: 'sg-1' }] }],
+    ['billingPacketsSigned', { billingPacketsSigned: [{ id: 'bp-1' }] }],
+  ])('refuses hard delete with 409 before storage or Auth while %s holds the user', async (_relation, hold) => {
+    findFirst.mockResolvedValue(member(hold));
+
+    const res = await POST(eraseReq(), { params: Promise.resolve({ id: MEMBER_ID }) });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: HARD_DELETE_RESTRICT_HOLD, authDeleted: false });
+    expect(deleteUserStorageObjects).not.toHaveBeenCalled();
+    expect(agreementUpdateMany).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(disableAuthUserForSoftDelete).not.toHaveBeenCalled();
+    expect(deleteSupabaseAuthUser).not.toHaveBeenCalled();
+  });
+
+  it('anonymizes an enrolled subgroup leader in place instead of refusing', async () => {
+    findFirst.mockResolvedValue(member({ courseEnrollments: [{ id: 'enr-1' }], subgroupsLed: [{ id: 'sg-1' }] }));
+
+    const res = await POST(eraseReq(), { params: Promise.resolve({ id: MEMBER_ID }) });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, action: 'anonymize', memberId: MEMBER_ID });
+    expect(remove).not.toHaveBeenCalled();
+    expect(deleteSupabaseAuthUser).not.toHaveBeenCalled();
+    expect(disableAuthUserForSoftDelete).toHaveBeenCalled();
+  });
+
+  const anonymizedLeader = () =>
+    member({
+      email: 'anon_bWVtYmVyLTE@anonymized.invalid',
+      deletedAt: new Date('2026-11-24T00:00:00.000Z'),
+      courseEnrollments: [{ id: 'enr-1' }],
+      subgroupsLed: [{ id: 'sg-1' }],
+    });
+
+  it('keeps the idempotent anonymize retry for an anonymized subgroup leader', async () => {
+    findFirst.mockResolvedValue(anonymizedLeader());
+
+    const res = await POST(eraseReq(), { params: Promise.resolve({ id: MEMBER_ID }) });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, action: 'anonymize', memberId: MEMBER_ID });
+    expect(deleteUserStorageObjects).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(disableAuthUserForSoftDelete).not.toHaveBeenCalled();
+    expect(deleteSupabaseAuthUser).not.toHaveBeenCalled();
+  });
+
+  it('refuses a super-admin forced erase of an anonymized subgroup leader before storage or Auth', async () => {
+    vi.mocked(isSuperAdmin).mockResolvedValue(true);
+    findFirst.mockResolvedValue(anonymizedLeader());
+
+    const res = await POST(eraseReq({ force: true }), { params: Promise.resolve({ id: MEMBER_ID }) });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: HARD_DELETE_RESTRICT_HOLD, authDeleted: false });
+    expect(deleteUserStorageObjects).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(deleteSupabaseAuthUser).not.toHaveBeenCalled();
+  });
+
+  it('returns 409 with authDeleted true when a Restrict FK blocks the row delete after Auth is gone', async () => {
+    remove.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Foreign key constraint violated', {
+        code: 'P2003',
+        clientVersion: 'test',
+        meta: { field_name: 'subgroups_leader_id_fkey' },
+      }),
+    );
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await POST(eraseReq(), { params: Promise.resolve({ id: MEMBER_ID }) });
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: HARD_DELETE_RESTRICT_HOLD, authDeleted: true });
+      expect(deleteSupabaseAuthUser).toHaveBeenCalledWith(MEMBER_ID, supabaseAdmin);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('hard-deletes a chapter leader because chapters.leader_id is ON DELETE SET NULL', async () => {
+    findFirst.mockResolvedValue(member({ chaptersLed: [{ id: 'ch-1' }] }));
+
+    const res = await POST(eraseReq(), { params: Promise.resolve({ id: MEMBER_ID }) });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, action: 'hard_delete', memberId: MEMBER_ID });
+    expect(remove).toHaveBeenCalledWith({ where: { id: MEMBER_ID } });
+    const includeKeys = Object.keys(findFirst.mock.calls[0][0].include);
+    expect(includeKeys).toEqual(expect.arrayContaining(['subgroupsLed', 'subgroupsCreated', 'billingPacketsSigned']));
+    expect(includeKeys).not.toContain('chaptersLed');
   });
 });

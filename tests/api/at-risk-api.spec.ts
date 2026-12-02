@@ -115,6 +115,22 @@ describe('GET /api/admin/members/at-risk', () => {
     await getAtRiskMembers(makeRequest('http://localhost/api/admin/members/at-risk?limit=-10'));
     expect(loadPersistedAtRiskMembers).toHaveBeenCalledWith({ organizationId: 'org-1', counselorUserId: 'user-1' }, { threshold: 50, limit: 1, status: undefined });
   });
+
+  it.each([
+    new Error('relation "at_risk_alerts" does not exist at db.internal:5432'),
+    'raw string failure: db.internal:5432',
+  ])('returns 500 without details or upstream error text when the reader throws (%s)', async (thrown) => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(loadPersistedAtRiskMembers).mockRejectedValue(thrown);
+    const res = await getAtRiskMembers(makeRequest('http://localhost/api/admin/members/at-risk'));
+    expect(res.status).toBe(500);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({ error: 'Failed to fetch at-risk members' });
+    expect(text).not.toContain('details');
+    expect(text).not.toContain('db.internal');
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
 });
 
 // ─── Tests: PATCH /api/admin/members/at-risk ───
@@ -287,6 +303,24 @@ describe('PATCH /api/admin/members/at-risk', () => {
     const body = await res.json();
     expect(body.error).toBe('Invalid alertId or status');
   });
+
+  it.each(['findFirst', 'update'] as const)(
+    'returns 500 without details or upstream error text when %s throws',
+    async (step) => {
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.mocked(requireAdminOrCounselor).mockResolvedValue({ ok: true, userId: 'counselor-1' } as any);
+      vi.mocked(prisma.atRiskAlert[step]).mockRejectedValueOnce(new Error('deadlock detected on db.internal:5432'));
+
+      const res = await patchAtRiskMembers(patchRequest({ alertId: 'alert-1', status: 'resolved' }));
+      expect(res.status).toBe(500);
+      const text = await res.text();
+      expect(JSON.parse(text)).toEqual({ error: 'Failed to update alert' });
+      expect(text).not.toContain('details');
+      expect(text).not.toContain('db.internal');
+      expect(auditLog).not.toHaveBeenCalled();
+      spy.mockRestore();
+    },
+  );
 
   it('returns 403 when not admin or counselor', async () => {
     vi.mocked(requireAdminOrCounselor).mockResolvedValue({ ok: false, error: 'Forbidden', status: 403 });

@@ -89,6 +89,8 @@ export const EVENT_NAMES = [
   'inactive_nudge_sent',
   'member_next_best_action_clicked',
   'partner_payout_sent',
+  // Written before the Stripe transfer so a concurrent retry sees the payout in flight.
+  'partner_payout_initiated',
   'pitch_deployed',
   'placement_confirmation_submitted',
   'skill_mission_needs_retry',

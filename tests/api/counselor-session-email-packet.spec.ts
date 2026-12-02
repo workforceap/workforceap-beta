@@ -118,7 +118,8 @@ describe('session packet portal link', () => {
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).toContain('&lt;h1&gt;Resume&lt;/h1&gt;');
     expect(html).toContain('&lt;iframe src=evil&gt;');
-    expect(html).toContain('href="https://example.org/dashboard/ai-tools/history&quot; onclick=&quot;alert(1)"');
+    expect(html).toContain('href="https://example.org/dashboard/ai-tools/history%22%20onclick=%22alert(1)"');
+    expect(html).not.toContain('onclick="');
     expect(html).not.toContain('<b>Sam</b>');
     expect(html).not.toContain('<img src=x onerror=alert(1)>');
     expect(html).not.toContain('<script>alert(1)</script>');

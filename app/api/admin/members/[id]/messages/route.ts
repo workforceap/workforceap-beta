@@ -79,14 +79,9 @@ export const GET = withApiGuc(_GET);async function _POST(request: NextRequest, {
   if (!(await isAdmin(user.id))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
   const { id: memberId } = await params;
-  const orgId = await getActorOrganizationId(user.id);
 
-  const member = await prisma.$transaction((tx) => tx.user.findFirst({
-    where: { id: memberId, deletedAt: null, organizationId: orgId },
-    select: { id: true },
-  }));
-  if (!member) return NextResponse.json({ error: 'Member not found' }, { status: 404 });
-
+  // Validate the request before any tenant lookup, so a malformed body
+  // never touches the database and cannot probe which member ids exist.
   let body: unknown;
   try {
     body = await request.json();
@@ -100,6 +95,14 @@ export const GET = withApiGuc(_GET);async function _POST(request: NextRequest, {
   if (!normalized.ok) {
     return NextResponse.json({ error: normalized.error }, { status: 400 });
   }
+
+  const orgId = await getActorOrganizationId(user.id);
+
+  const member = await prisma.$transaction((tx) => tx.user.findFirst({
+    where: { id: memberId, deletedAt: null, organizationId: orgId },
+    select: { id: true },
+  }));
+  if (!member) return NextResponse.json({ error: 'Member not found' }, { status: 404 });
 
   const thread = await getOrCreateMemberCounselorThread(memberId);
   const canPost = await assertStaffCanPost(user.id, thread.id);

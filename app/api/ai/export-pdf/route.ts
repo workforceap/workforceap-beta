@@ -3,6 +3,7 @@ import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getUser } from '@/lib/auth/server';
+import { checkAIToolRateLimit } from '@/lib/rate-limit';
 
 /**
  * POST /api/ai/export-pdf
@@ -389,6 +390,13 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+    // PDF rendering is CPU/memory heavy. Meter it in its own bucket so exports
+    // never spend the member's AI tool quota; a limiter error fails closed.
+    const lim = await checkAIToolRateLimit(`pdf-export:${user.id}`).catch(() => ({ success: false }));
+    if (!lim.success) {
+      return NextResponse.json({ error: 'Too many exports. Please try again in a few minutes.' }, { status: 429 });
+    }
 
     const body: unknown = await req.json().catch(() => null);
     if (!body || typeof body !== 'object' || Array.isArray(body)) {

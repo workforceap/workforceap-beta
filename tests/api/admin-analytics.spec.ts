@@ -46,6 +46,7 @@ vi.mock('@/lib/db/prisma', () => ({
 }));
 
 // ─── Imports after mocks ───
+import { MEMBER_ONLY_WHERE, memberOnlySqlJoin } from '@/lib/admin/memberOnlyWhere';
 import { GET as dashboardGET } from '@/app/api/admin/analytics/dashboard/route';
 import { GET as programsGET } from '@/app/api/admin/analytics/programs/route';
 import { getUser } from '@/lib/auth/server';
@@ -186,6 +187,39 @@ describe('GET /api/admin/analytics/programs', () => {
     expect(cloud.enrolled).toBe(0);
     expect(cloud.completed).toBe(0);
     expect(cloud.completionRate).toBe(0);
+  });
+
+  it('counts members only: staff and fixture accounts never inflate enrollments or completions', async () => {
+    vi.mocked(getUser).mockResolvedValue({ id: 'admin-123', email: 'admin@example.com' } as any);
+    vi.mocked(isAdmin).mockResolvedValue(true);
+    vi.mocked(getActorOrganizationId).mockResolvedValue('org-1');
+    vi.mocked(prisma.organizationProgramCatalog.findMany).mockResolvedValue([] as any);
+    vi.mocked(prisma.user.groupBy).mockResolvedValue([] as any);
+    vi.mocked(prisma.$queryRaw).mockResolvedValue([] as any);
+
+    const res = await programsGET(new Request('http://localhost'));
+    expect(res.status).toBe(200);
+
+    const groupByArgs = vi.mocked(prisma.user.groupBy).mock.calls[0][0] as unknown as { where: Record<string, unknown> };
+    expect(groupByArgs.where).toEqual({
+      organizationId: 'org-1',
+      deletedAt: null,
+      enrolledProgram: { not: null },
+      ...MEMBER_ONLY_WHERE,
+    });
+
+    // The completions query is a tagged template: [strings, ...values].
+    const [strings, ...values] = vi.mocked(prisma.$queryRaw).mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+    const sqlText = strings.join('?');
+    expect(sqlText).toContain('INNER JOIN users u ON u.id = ce.user_id');
+    const memberJoin = memberOnlySqlJoin('u');
+    const joinIndex = values.findIndex(
+      (v) => typeof v === 'object' && v !== null && (v as { sql?: string }).sql === memberJoin.sql,
+    );
+    expect(joinIndex).toBeGreaterThanOrEqual(0);
+    expect((values[joinIndex] as { values: unknown[] }).values).toEqual(memberJoin.values);
+    // Both org filters stay bound parameters next to the member join.
+    expect(values.filter((v) => v === 'org-1')).toHaveLength(2);
   });
 
   it('returns 500 on unexpected error', async () => {
