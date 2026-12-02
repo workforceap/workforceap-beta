@@ -4,6 +4,7 @@ import { ensureUserInDb } from '@/lib/auth/ensureUser';
 import { prisma } from '@/lib/db/prisma';
 import { z } from 'zod';
 import { captureApiError } from '@/lib/observability/captureApiError';
+import { ACTIVE_EMPLOYER_JOB_WHERE } from '@/lib/jobs/memberVisibleJob';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 
@@ -54,8 +55,9 @@ async function _POST(request: NextRequest) {
 
     await ensureUserInDb(user);
 
-    const job = await prisma.$transaction((tx) => tx.job.findUnique({
-      where: { id: parsed.data.jobId },
+    // Same visibility as every other member job read: live, employer active.
+    const job = await prisma.$transaction((tx) => tx.job.findFirst({
+      where: { id: parsed.data.jobId, status: 'live', AND: [ACTIVE_EMPLOYER_JOB_WHERE] },
       select: { id: true },
     }));
     if (!job) return NextResponse.json({ error: 'Job not found' }, { status: 404 });

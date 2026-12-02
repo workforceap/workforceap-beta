@@ -19,7 +19,11 @@ async function _GET() {
   try {
     const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    await requireAdmin(user.id);
+    try {
+      await requireAdmin(user.id);
+    } catch {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
 
     const organizationId = await getActorOrganizationId(user.id);
     const data = await loadCourseraEnrollmentPipeline(organizationId);

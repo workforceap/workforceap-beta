@@ -8,12 +8,14 @@ import {
   getDbStatusForStage,
   getJobApplicationStage,
   type JobApplicationDbStatus,
+  JOB_APPLICATION_SOURCES,
   type JobApplicationSource,
 } from '@/lib/member/jobApplicationKanban';
 import { updateJobApplicationSchema } from '@/lib/validation/jobApplication';
 import { applicationStatusChangeMetadata } from '@/lib/member/applicationStatusEvent';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
+import { readJsonObjectBody } from '@/lib/api/readJsonBody';
 import { auditLog } from '@/lib/audit';
 import { logAuditEvent } from '@/lib/audit/log';
 
@@ -46,8 +48,11 @@ function parseStatus(rawStatus: unknown): JobApplicationDbStatus | undefined {
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   
     const { id } = await params;
-    const body = await request.json().catch(() => null);
-    const maybeBody = body as Record<string, unknown> | null;
+    const body = await readJsonObjectBody(request);
+    if (!body) {
+      return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+    }
+    const maybeBody: Record<string, unknown> = body;
     const hasLegacyFields = Boolean(
       maybeBody &&
         ('jobTitle' in maybeBody ||
@@ -62,6 +67,23 @@ function parseStatus(rawStatus: unknown): JobApplicationDbStatus | undefined {
         { error: legacyParsed.error.errors[0]?.message ?? 'Validation failed' },
         { status: 400 },
       );
+    }
+    if (!hasLegacyFields) {
+      if (
+        'source' in maybeBody &&
+        maybeBody.source !== undefined &&
+        !(typeof maybeBody.source === 'string' &&
+          (JOB_APPLICATION_SOURCES as readonly string[]).includes(maybeBody.source))
+      ) {
+        return NextResponse.json({ error: 'Invalid source' }, { status: 400 });
+      }
+      for (const field of ['appliedAt', 'nextInterviewDate'] as const) {
+        const value = maybeBody[field];
+        if (value === undefined || value === null) continue;
+        if (typeof value !== 'string' || Number.isNaN(new Date(value).getTime())) {
+          return NextResponse.json({ error: `Invalid ${field}` }, { status: 400 });
+        }
+      }
     }
   
     try {

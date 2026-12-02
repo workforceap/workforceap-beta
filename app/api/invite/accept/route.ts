@@ -84,6 +84,21 @@ class InviteAcceptAlreadyEnrolledError extends Error {
   readonly code = 'ALREADY_ENROLLED' as const;
 }
 
+/** Live assignment inside the accept transaction — not the pre-Auth email snapshot. */
+async function loadInviteAcceptProgramAssignment(tx: InviteTx, userId: string) {
+  const existingById = await tx.user.findFirst({
+    where: { id: userId },
+    select: {
+      enrolledProgram: true,
+      courseEnrollments: { where: { isPrimary: true }, take: 1, select: { programSlug: true } },
+    },
+  });
+  return {
+    enrolledProgram: existingById?.enrolledProgram ?? null,
+    primaryProgramSlug: existingById?.courseEnrollments?.[0]?.programSlug ?? null,
+  };
+}
+
 const inviteAcceptExistingUserSelect = {
   id: true,
   fullName: true,
@@ -560,11 +575,12 @@ async function acceptExistingUser(
       const profileDecision = await assertInviteAcceptProfileRole(tx, user.id, invitation.role);
 
       txStep = 'resolve_existing_program';
+      const programAssignment = await loadInviteAcceptProgramAssignment(tx, user.id);
       const programDecision = decideInviteAcceptExistingProgram({
         invitationRole: invitation.role,
         invitationProgramSlug: invitation.programSlug,
-        enrolledProgram: user.enrolledProgram,
-        primaryProgramSlug: user.courseEnrollments?.[0]?.programSlug ?? null,
+        enrolledProgram: programAssignment.enrolledProgram,
+        primaryProgramSlug: programAssignment.primaryProgramSlug,
       });
       if (programDecision === 'refuse') {
         throw new InviteAcceptAlreadyEnrolledError();
@@ -893,18 +909,12 @@ async function finishNewUserDbSetup(
       const profileDecision = await assertInviteAcceptProfileRole(tx, authUserId, invitation.role);
 
       txStep = 'resolve_existing_program';
-      const existingById = await tx.user.findFirst({
-        where: { id: authUserId },
-        select: {
-          enrolledProgram: true,
-          courseEnrollments: { where: { isPrimary: true }, take: 1, select: { programSlug: true } },
-        },
-      });
+      const programAssignment = await loadInviteAcceptProgramAssignment(tx, authUserId);
       const programDecision = decideInviteAcceptExistingProgram({
         invitationRole: invitation.role,
         invitationProgramSlug: invitation.programSlug,
-        enrolledProgram: existingById?.enrolledProgram ?? null,
-        primaryProgramSlug: existingById?.courseEnrollments?.[0]?.programSlug ?? null,
+        enrolledProgram: programAssignment.enrolledProgram,
+        primaryProgramSlug: programAssignment.primaryProgramSlug,
       });
       if (programDecision === 'refuse') {
         throw new InviteAcceptAlreadyEnrolledError();

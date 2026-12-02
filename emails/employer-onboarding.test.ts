@@ -34,7 +34,23 @@ describe('employerVerifyEmailHtml', () => {
     assert.ok(!html.includes('<script>'));
     assert.ok(!html.includes('href="https://evil.test/" onclick='));
     assert.ok(html.includes('Hi &lt;script&gt;alert(1)&lt;/script&gt;,'));
-    assert.ok(html.includes('href="https://evil.test/&quot; onclick=&quot;alert(1)"'));
+    assert.ok(html.includes('href="https://evil.test/%22%20onclick=%22alert(1)"'));
+  });
+
+  for (const verifyUrl of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,<script>alert(1)</script>']) {
+    it(`rejects a ${verifyUrl.split(':')[0]}: verify href`, () => {
+      const html = employerVerifyEmailHtml({ contactName: 'Jane', verifyUrl });
+      assert.ok(!/href="(?:javascript|data):/i.test(html));
+      assert.ok(html.includes('href="https://www.workforceap.org/employer"'));
+    });
+  }
+
+  it('keeps a real verify link with its query string', () => {
+    const html = employerVerifyEmailHtml({
+      contactName: 'Jane',
+      verifyUrl: 'https://www.workforceap.org/api/employer/verify?token=abc&next=/employer',
+    });
+    assert.ok(html.includes('href="https://www.workforceap.org/api/employer/verify?token=abc&amp;next=/employer"'));
   });
 });
 

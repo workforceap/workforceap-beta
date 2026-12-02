@@ -165,10 +165,8 @@ async function _POST() {
         {
           ok: false,
           didSync: false,
-          message:
-            err instanceof Error
-              ? `Auto-sync failed: ${err.message}`
-              : 'Auto-sync failed',
+          // The cause is logged above; never echo upstream error text.
+          message: 'Auto-sync failed',
         },
         { status: 502 },
       );

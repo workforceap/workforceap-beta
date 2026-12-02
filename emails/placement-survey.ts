@@ -7,6 +7,7 @@
  */
 
 import { escapeHtml } from '@/lib/email/escapeHtml';
+import { safeEmailHref } from '@/lib/email/safeEmailHref';
 import type { PlacementSurveyWave } from '@prisma/client';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.workforceap.org';
@@ -131,7 +132,7 @@ export function placementSurveyEscalationHtml(params: {
       <li>A quick call often gets the best response</li>
     </ul>
     <p style="margin-top:1.5rem;">
-      <a href="${escapeHtml(surveyUrl)}" style="display:inline-block;padding:0.6rem 1rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.9rem;font-weight:600;">View survey link</a>
+      <a href="${escapeHtml(safeEmailHref(surveyUrl))}" style="display:inline-block;padding:0.6rem 1rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.9rem;font-weight:600;">View survey link</a>
       <a href="${escapeHtml(`${SITE_URL}/admin/members?search=${encodeURIComponent(memberEmail)}`)}" style="display:inline-block;padding:0.6rem 1rem;background:#f8f5f3;color:#231f20;text-decoration:none;border-radius:6px;font-size:0.9rem;font-weight:600;border:1px solid #e5e5e5;margin-left:0.5rem;">Open member profile</a>
     </p>
     <p style="margin-top:1rem;font-size:0.8rem;color:#8a7d7f;">This member will appear on the At-Risk dashboard under "Placement survey non-responders" until the survey is completed.</p>
