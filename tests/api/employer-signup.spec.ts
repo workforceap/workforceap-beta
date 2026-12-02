@@ -133,6 +133,9 @@ vi.mock('@/lib/db/prisma', () => ({
       findUnique: vi.fn(),
       update: vi.fn().mockResolvedValue({}),
     },
+    employer: {
+      findUnique: vi.fn(),
+    },
   },
 }));
 
@@ -235,6 +238,7 @@ function mockSupabaseAdmin() {
     error: null,
   });
   const updateUserById = vi.fn().mockResolvedValue({ error: null });
+  const deleteUser = vi.fn().mockResolvedValue({ error: null });
   const generateLink = vi.fn().mockResolvedValue({
     data: { properties: { action_link: 'https://test.supabase.co/auth/v1/verify?token=abc' } },
     error: null,
@@ -245,6 +249,7 @@ function mockSupabaseAdmin() {
       admin: {
         createUser,
         updateUserById,
+        deleteUser,
         generateLink,
       },
     },
@@ -264,8 +269,8 @@ function mockSupabaseAdmin() {
       },
     },
   } as any);
-  return { createUser, updateUserById, generateLink, signInWithPassword };
-}
+    return { createUser, updateUserById, deleteUser, generateLink, signInWithPassword };
+  }
 
 // ─────────────────────────────────────────────
 // POST /api/employer/signup
@@ -496,14 +501,46 @@ describe('POST /api/employer/signup', () => {
     expect(body.error).toBe('Invalid request body');
   });
 
-  it('returns 500 when createEmployerUser throws', async () => {
-    mockSupabaseAdmin();
+  it('returns 500 when createEmployerUser throws for an unclaimed Auth id', async () => {
+    const { deleteUser } = mockSupabaseAdmin();
     vi.mocked(createEmployerUser).mockRejectedValue(new Error('DB error'));
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.employer.findUnique).mockResolvedValue(null);
 
     const res = await employerSignupPost(makeSignupRequest(validPayload));
     expect(res.status).toBe(500);
     const body = await res.json();
     expect(body.error).toContain('Account creation failed');
+    expect(deleteUser).toHaveBeenCalledExactlyOnceWith(UUIDS.user);
+  });
+
+  it('does not delete Auth when a concurrent provisioner already claimed the id', async () => {
+    const { deleteUser } = mockSupabaseAdmin();
+    vi.mocked(createEmployerUser).mockRejectedValue(new Error('DB error'));
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({ id: UUIDS.user } as any);
+    vi.mocked(prisma.employer.findUnique).mockResolvedValue(null);
+
+    const res = await employerSignupPost(makeSignupRequest(validPayload));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/already exist/i);
+    expect(deleteUser).not.toHaveBeenCalled();
+    expect(sendEmployerVerificationEmail).not.toHaveBeenCalled();
+  });
+
+  it('keeps Auth and continues when the employer row committed without an ack', async () => {
+    const { deleteUser, generateLink } = mockSupabaseAdmin();
+    vi.mocked(createEmployerUser).mockRejectedValue(new Error('DB error'));
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({ id: UUIDS.user } as any);
+    vi.mocked(prisma.employer.findUnique).mockResolvedValue({ id: 'emp-1' } as any);
+
+    const res = await employerSignupPost(makeSignupRequest(validPayload));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(deleteUser).not.toHaveBeenCalled();
+    expect(generateLink).toHaveBeenCalled();
+    expect(sendEmployerVerificationEmail).toHaveBeenCalled();
   });
 });
 

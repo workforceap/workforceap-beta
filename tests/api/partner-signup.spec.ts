@@ -153,6 +153,7 @@ vi.mock('@/lib/auth/roles', () => ({
 }));
 
 vi.mock('@/lib/tenant/withTenantScope', () => ({
+  crossTenantOK: (fn: () => unknown) => fn(),
   withTenantScope: vi.fn(async (_orgId: string, fn: (db: unknown) => Promise<unknown>) => {
     const { prisma } = await import('@/lib/db/prisma');
     return fn(prisma);
@@ -320,6 +321,73 @@ describe('POST /api/partner/signup', () => {
         email: 'new@example.org',
       })
     );
+  });
+
+  const validSignupBody = {
+    organizationName: 'New Org',
+    contactName: 'Jane Doe',
+    contactEmail: 'new@example.org',
+    password: 'securePass123',
+    contactPhone: '512-555-1234',
+    orgType: 'nonprofit',
+    serveArea: 'Austin',
+    expectedMonthly: '1-5',
+  };
+
+  function mockUnusedEmailAndAuth() {
+    vi.mocked(prisma.partner.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.partner.findFirst).mockResolvedValue(null);
+    vi.mocked(supabaseAdmin.auth.admin.createUser).mockResolvedValue({
+      data: { user: { id: UUIDS.user } },
+      error: null,
+    } as any);
+    vi.mocked(prisma.user.create).mockRejectedValue(new Error('DB error'));
+    vi.mocked(prisma.$transaction).mockImplementation(async (arg: any) => {
+      const { prisma: db } = await import('@/lib/db/prisma');
+      return typeof arg === 'function' ? arg(db) : Promise.all(arg);
+    });
+  }
+
+  function mockUserFindById(row: { id: string } | null) {
+    vi.mocked(prisma.user.findUnique).mockImplementation(((args: any) => {
+      if (args?.where?.id === UUIDS.user) return Promise.resolve(row);
+      return Promise.resolve(null);
+    }) as unknown as typeof prisma.user.findUnique);
+  }
+
+  it('does not delete Auth when a concurrent provisioner already claimed the id', async () => {
+    mockUnusedEmailAndAuth();
+    mockUserFindById({ id: UUIDS.user });
+    vi.mocked(prisma.partnerUser.findUnique).mockResolvedValue(null);
+
+    const res = await signupPost(makeSignupRequest(validSignupBody));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/already exists/i);
+    expect(supabaseAdmin.auth.admin.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('keeps Auth and continues when the partner rows committed without an ack', async () => {
+    mockUnusedEmailAndAuth();
+    mockUserFindById({ id: UUIDS.user });
+    vi.mocked(prisma.partnerUser.findUnique).mockResolvedValue({ id: 'pu-1' } as any);
+
+    const res = await signupPost(makeSignupRequest(validSignupBody));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(supabaseAdmin.auth.admin.deleteUser).not.toHaveBeenCalled();
+    expect(supabaseAdmin.auth.admin.generateLink).toHaveBeenCalled();
+  });
+
+  it('deletes only an unclaimed Auth user after a rolled-back partner provision', async () => {
+    mockUnusedEmailAndAuth();
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.partnerUser.findUnique).mockResolvedValue(null);
+
+    const res = await signupPost(makeSignupRequest(validSignupBody));
+    expect(res.status).toBe(500);
+    expect(supabaseAdmin.auth.admin.deleteUser).toHaveBeenCalledExactlyOnceWith(UUIDS.user);
   });
 });
 
