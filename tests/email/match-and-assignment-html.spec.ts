@@ -37,9 +37,29 @@ describe('employer and assignment email HTML escaping', () => {
     });
     expect(html).toContain(`Hi ${ESCAPED},`);
     expect(html).toContain('&lt;b&gt;Jordan&lt;/b&gt;');
-    expect(html).toContain('href="https://example.org/messages&quot; onclick=&quot;alert(1)"');
+    expect(html).toContain('href="https://example.org/messages%22%20onclick=%22alert(1)"');
+    expect(html).not.toContain('onclick="');
     expect(html).not.toContain(HOSTILE);
     expect(html).not.toContain('<b>Jordan</b>');
+  });
+
+  it.each(['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,<script>alert(1)</script>'])(
+    'rejects a %s messages href and falls back to the portal',
+    (messagesUrl) => {
+      const html = counselorAssignedHtml({ firstName: 'Ada', counselorName: 'Jordan', messagesUrl });
+      expect(html).not.toMatch(/href="(?:javascript|data):/i);
+      expect(html).toContain('href="https://www.workforceap.org/dashboard/messages"');
+    },
+  );
+
+  it('falls back to the tenant domain when the messages href is unsafe', () => {
+    const html = counselorAssignedHtml({
+      firstName: 'Ada',
+      counselorName: 'Jordan',
+      messagesUrl: 'javascript:alert(1)',
+      branding: { domain: 'https://aaul.example.com' } as never,
+    });
+    expect(html).toContain('href="https://aaul.example.com/dashboard/messages"');
   });
 
   it('escapes job posting fields in approval, rejection and submitted alerts', () => {

@@ -6,6 +6,9 @@
  */
 
 import { escapeHtml } from '@/lib/email/escapeHtml';
+import { escapeSafeEmailHref } from '@/lib/email/safeHttpHref';
+
+const COUNSELOR_FALLBACK_URL = 'https://www.workforceap.org/counselor';
 
 function n(v: number): string {
   return escapeHtml(String(Math.max(0, Math.floor(Number(v) || 0))));
@@ -60,9 +63,9 @@ export function counselorAtRiskAlertHtml(params: {
     <p style="margin:0 0 0.5rem;font-weight:600;">Risk factors:</p>
     ${factorsList}
     <p style="margin-top:1.5rem;display:flex;gap:0.75rem;flex-wrap:wrap;">
-      <a href="${escapeHtml(messageUrl)}" style="display:inline-block;padding:0.6rem 1rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.9rem;font-weight:600;">Message member</a>
-      <a href="${escapeHtml(profileUrl)}" style="display:inline-block;padding:0.6rem 1rem;background:#f8f5f3;color:#231f20;text-decoration:none;border-radius:6px;font-size:0.9rem;font-weight:600;border:1px solid #e5e5e5;">View profile</a>
-      <a href="${escapeHtml(dashboardUrl)}" style="display:inline-block;padding:0.6rem 1rem;background:#f8f5f3;color:#231f20;text-decoration:none;border-radius:6px;font-size:0.9rem;font-weight:600;border:1px solid #e5e5e5;">Open at-risk dashboard</a>
+      <a href="${escapeSafeEmailHref(messageUrl, COUNSELOR_FALLBACK_URL)}" style="display:inline-block;padding:0.6rem 1rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.9rem;font-weight:600;">Message member</a>
+      <a href="${escapeSafeEmailHref(profileUrl, COUNSELOR_FALLBACK_URL)}" style="display:inline-block;padding:0.6rem 1rem;background:#f8f5f3;color:#231f20;text-decoration:none;border-radius:6px;font-size:0.9rem;font-weight:600;border:1px solid #e5e5e5;">View profile</a>
+      <a href="${escapeSafeEmailHref(dashboardUrl, COUNSELOR_FALLBACK_URL)}" style="display:inline-block;padding:0.6rem 1rem;background:#f8f5f3;color:#231f20;text-decoration:none;border-radius:6px;font-size:0.9rem;font-weight:600;border:1px solid #e5e5e5;">Open at-risk dashboard</a>
     </p>
     <p style="margin-top:1rem;font-size:0.8rem;color:#8a7d7f;">Please acknowledge this alert in the counselor portal within 48 hours. If not acknowledged, it will be escalated to the admin team.</p>
   `.trim();
@@ -112,7 +115,7 @@ export function counselorAtRiskBatchHtml(params: {
             <p style="margin:0 0 0.25rem;font-size:0.85rem;color:#584144;"><strong>Factors:</strong></p>
             ${factorsList}
             <p style="margin:0.5rem 0 0;">
-              <a href="${escapeHtml(m.profileUrl)}" style="display:inline-block;padding:0.5rem 0.75rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.85rem;">View profile</a>
+              <a href="${escapeSafeEmailHref(m.profileUrl, COUNSELOR_FALLBACK_URL)}" style="display:inline-block;padding:0.5rem 0.75rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.85rem;">View profile</a>
             </p>
           </div>
         </div>
@@ -125,7 +128,7 @@ export function counselorAtRiskBatchHtml(params: {
     <p><strong>${escapeHtml(subjectLine)}</strong> — the following ${memberCount === 1 ? 'member has' : 'members have'} been flagged as critical at-risk (score ≥ 70) and need outreach today:</p>
     ${memberCards}
     <p style="margin-top:1.5rem;">
-      <a href="${escapeHtml(dashboardUrl)}" style="display:inline-block;padding:0.75rem 1.25rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.95rem;font-weight:600;">Open at-risk dashboard</a>
+      <a href="${escapeSafeEmailHref(dashboardUrl, COUNSELOR_FALLBACK_URL)}" style="display:inline-block;padding:0.75rem 1.25rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.95rem;font-weight:600;">Open at-risk dashboard</a>
     </p>
     <p style="margin-top:1rem;font-size:0.8rem;color:#8a7d7f;">Please acknowledge these alerts in the counselor portal within 48 hours. Unacknowledged alerts will be escalated to the admin team.</p>
   `.trim();

@@ -10,6 +10,7 @@
  */
 
 import { escapeHtml } from '@/lib/email/escapeHtml';
+import { escapeSafeEmailHref } from '@/lib/email/safeHttpHref';
 
 export type ApplicantChaseStage = 'day10' | 'day20';
 
@@ -30,7 +31,7 @@ export const APPLICANT_CHASE_TITLE: Record<ApplicantChaseStage, string> = {
  */
 export function applicantChaseHtml(params: { firstName: string; stage: ApplicantChaseStage; programUrl: string }): string {
   const first = escapeHtml(params.firstName);
-  const program = escapeHtml(params.programUrl);
+  const program = escapeSafeEmailHref(params.programUrl, 'https://www.workforceap.org/dashboard/program');
   const contact = `<p>Questions, or has your situation changed? Reply to this email, call <a href="tel:+15127771808">(512) 777-1808</a> or write to <a href="mailto:info@workforceap.org">info@workforceap.org</a>.</p>`;
 
   if (params.stage === 'day10') {
