@@ -51,23 +51,26 @@ async function handle(_request: Request) {
         { aiJobMatches: { some: {} } },
       ],
     },
-    select: { id: true, email: true, fullName: true, enrolledProgram: true },
+    select: { id: true, email: true, fullName: true, enrolledProgram: true, organizationId: true },
     take: 1000,
   });
 
-  let notificationsCreated = 0;
-  let emailsAccepted = 0;
-  let emailsSkipped = 0;
-  let emailFailures = 0;
-  for (const member of candidates) {
-    if (!member.enrolledProgram) continue;
-    try {
-      const programSlug = member.enrolledProgram.toLowerCase();
-      const jobs = await prisma.job.findMany({
+  // One job query per distinct (organizationId, programSlug); jobs never
+  // cross tenants. A failed lookup is cached as an error so every member in
+  // that group is reported through captureApiError like before.
+  const now = new Date();
+  type JobRow = { id: string; title: string; location: string | null; employer: { companyName: string } };
+  const jobsByGroup = new Map<string, Promise<JobRow[]>>();
+  const loadJobs = (organizationId: string, programSlug: string): Promise<JobRow[]> => {
+    const key = `${organizationId}\0${programSlug}`;
+    let pending = jobsByGroup.get(key);
+    if (!pending) {
+      pending = prisma.job.findMany({
         where: {
+          organizationId,
           status: 'live',
           updatedAt: { gte: since },
-          OR: [{ expiresAt: null }, { expiresAt: { gte: new Date() } }],
+          OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
           suggestedPrograms: { has: programSlug },
         },
         orderBy: { updatedAt: 'desc' },
@@ -79,6 +82,22 @@ async function handle(_request: Request) {
           employer: { select: { companyName: true } },
         },
       });
+      // Avoid an unhandled rejection before the member loop awaits it.
+      pending.catch(() => {});
+      jobsByGroup.set(key, pending);
+    }
+    return pending;
+  };
+
+  let notificationsCreated = 0;
+  let emailsAccepted = 0;
+  let emailsSkipped = 0;
+  let emailFailures = 0;
+  for (const member of candidates) {
+    const programSlug = member.enrolledProgram?.trim().toLowerCase();
+    if (!programSlug || !member.organizationId) continue;
+    try {
+      const jobs = await loadJobs(member.organizationId, programSlug);
       if (jobs.length === 0) continue;
 
       const jobSummaries = jobs.map((j) => ({
