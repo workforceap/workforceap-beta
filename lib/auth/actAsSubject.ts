@@ -1,5 +1,10 @@
 import { prisma } from '@/lib/db/prisma';
 import { isAdmin, isAdminInOrg, isSuperAdmin } from '@/lib/auth/roles';
+import { createSupabaseServerClient } from '@/lib/auth/server';
+import { isStaffMfaEnforcementEnabled } from '@/lib/auth/mfaConfig';
+import { getAdminMfaTrustCookieName, verifyAdminMfaTrustToken } from '@/lib/auth/mfaTrust';
+import { getClientIpFromRequest } from '@/lib/http/clientIp';
+import { cookies, headers } from 'next/headers';
 
 /**
  * Resolves the subject of an AI tool run when a counselor or admin runs the
@@ -25,7 +30,45 @@ import { isAdmin, isAdminInOrg, isSuperAdmin } from '@/lib/auth/roles';
 export type ActOnBehalfResolution =
   | { ok: true; subjectUserId: string; isOnBehalf: false; actorUserId: string; actorName: string | null }
   | { ok: true; subjectUserId: string; isOnBehalf: true; actorUserId: string; actorName: string | null }
-  | { ok: false; status: 401 | 403 | 404; error: string };
+  | { ok: false; status: 401 | 403 | 404 | 503; error: string; code?: string };
+
+type StaffMfaFailure = Extract<ActOnBehalfResolution, { ok: false }>;
+
+/**
+ * Acting on behalf of a member is a staff action reached through member-facing
+ * routes (/api/ai/*), which the middleware staff MFA gate does not cover.
+ * Mirrors requireAgreementStaffMfa: AAL2, or AAL1 plus an enrolled factor and a
+ * valid trusted-device cookie. A provider failure is a 503, never an allow.
+ */
+async function requireOnBehalfStaffMfa(actorUserId: string): Promise<StaffMfaFailure | null> {
+  if (!isStaffMfaEnforcementEnabled()) return null;
+  let assurance;
+  try {
+    const supabase = await createSupabaseServerClient({ preservePkce: true });
+    const result = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (!result.error) assurance = result.data;
+  } catch { /* A provider failure must not turn the MFA check into an allow. */ }
+  if (!assurance || (assurance.currentLevel !== 'aal1' && assurance.currentLevel !== 'aal2')) {
+    return { ok: false, status: 503, code: 'MFA_UNAVAILABLE', error: 'Unable to verify MFA. Please try again.' };
+  }
+  if (assurance.currentLevel === 'aal2') return null;
+  const enrolled = assurance.nextLevel === 'aal2';
+  if (enrolled) {
+    const trusted = await (async () => {
+      const [cookieStore, requestHeaders] = await Promise.all([cookies(), headers()]);
+      // Headers adapter for the shared IP resolver only; nothing is fetched.
+      const request = new Request('https://act-on-behalf-mfa.invalid', { headers: requestHeaders });
+      return verifyAdminMfaTrustToken({
+        token: cookieStore.get(getAdminMfaTrustCookieName())?.value,
+        userId: actorUserId, userAgent: requestHeaders.get('user-agent'), ip: getClientIpFromRequest(request),
+      });
+    })().catch(() => false);
+    if (trusted) return null;
+  }
+  return enrolled
+    ? { ok: false, status: 403, code: 'MFA_REQUIRED', error: 'MFA required' }
+    : { ok: false, status: 403, code: 'MFA_SETUP_REQUIRED', error: 'MFA setup required' };
+}
 
 export async function resolveActOnBehalf(
   actorUserId: string,
@@ -45,6 +88,10 @@ export async function resolveActOnBehalf(
       actorName: actor?.fullName ?? null,
     };
   }
+
+  // On-behalf-of: staff MFA first, so an AAL1 session learns nothing about the subject.
+  const mfaFailure = await requireOnBehalfStaffMfa(actorUserId);
+  if (mfaFailure) return mfaFailure;
 
   // On-behalf-of: validate authority
   const subject = await prisma.user.findUnique({
