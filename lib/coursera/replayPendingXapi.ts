@@ -37,12 +37,25 @@ export type ReplayPendingXapiResult = {
  * Drain `xapi_statements` rows still marked unprocessed (e.g. webhook arrived
  * before identity mapping existed, or transient failure after persist).
  */
-export async function replayPendingXapiStatements(limit = 150): Promise<ReplayPendingXapiResult> {
+export async function replayPendingXapiStatements(
+  limit = 150,
+  options: { organizationId?: string } = {},
+): Promise<ReplayPendingXapiResult> {
+  // An org-admin replay must only drain its own tenant's statements; omit
+  // organizationId only for the cron / super-admin global pass.
+  const orgId =
+    typeof options.organizationId === 'string' && options.organizationId.trim() !== ''
+      ? options.organizationId.trim()
+      : null;
   const orgsRepaired = await reconcileBeforeReplay();
   const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
   const rows = await prisma.$transaction((tx) =>
     tx.xapiStatement.findMany({
-      where: { processed: false, createdAt: { gte: ninetyDaysAgo } },
+      where: {
+        processed: false,
+        createdAt: { gte: ninetyDaysAgo },
+        ...(orgId ? { organizationId: orgId } : {}),
+      },
       orderBy: { createdAt: 'asc' },
       take: limit,
     }),
