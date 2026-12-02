@@ -3,6 +3,7 @@ import { getUser } from '@/lib/auth/server';
 import { isAdmin } from '@/lib/auth/roles';
 import { generateWioaReport } from '@/lib/cron/wioa-report';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
+import { getActorOrganizationId } from '@/lib/tenant/organization';
 
 /**
  * POST /api/admin/reports/wioa/generate
@@ -18,7 +19,8 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
 async function _POST(req: NextRequest) {
   try {
     const user = await getUser();
-    if (!user || !(await isAdmin(user.id))) {
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (!(await isAdmin(user.id))) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -31,15 +33,14 @@ async function _POST(req: NextRequest) {
           }
         : undefined;
 
-    const report = await generateWioaReport(period);
+    // The report covers the admin's own organization only.
+    const organizationId = await getActorOrganizationId(user.id);
+    const report = await generateWioaReport(period, { organizationId });
 
     return NextResponse.json({ success: true, report });
   } catch (error) {
     console.error('/api/admin/reports/wioa/generate POST error:', error);
-    return NextResponse.json(
-      { error: 'Failed to generate report', detail: error instanceof Error ? error.message : 'unknown' },
-      { status: 500 },
-    );
+    return NextResponse.json({ error: 'Failed to generate report' }, { status: 500 });
   }
 }
 
