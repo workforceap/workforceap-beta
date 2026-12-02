@@ -17,6 +17,8 @@ import {
 // Server-only: holds the answer key. Used here to pre-compute per-question
 // correctness so AssessmentsTable (client) doesn't need to ship the key.
 import { ASSESSMENT_QUESTIONS, type QuestionChoice } from '@/lib/assessment/answer-key';
+import { wapatFromAnswers } from '@/lib/assessment/reviewRows';
+import type { WapatResult } from '@/lib/assessment/wapat';
 
 export async function generateMetadata(): Promise<Metadata> {
   return buildPageMetadataAsync({
@@ -92,7 +94,7 @@ async function renderKit(scope: import("@/lib/tenant/adminPageScope").AdminPageT
   const assessments: AssessmentRow[] = [
     {
       id: 'skills-readiness',
-      assessment: 'Skills & Readiness Assessment',
+      assessment: 'WAPAT (Skills & Readiness)',
       type: 'Knowledge',
       completions,
       avgScore,
@@ -182,7 +184,9 @@ async function renderLegacy({
   // Pre-compute per-question correctness on the server so the client
   // bundle never receives the answer key (AUDIT §C-B3 defense-in-depth).
   const correctnessByUserId: Record<string, Record<number, boolean>> = {};
+  const wapatByUserId: Record<string, WapatResult> = {};
   for (const u of users) {
+    wapatByUserId[u.id] = wapatFromAnswers(u.assessmentAnswers);
     const map: Record<number, boolean> = {};
     const raw = u.assessmentAnswers;
     if (raw && typeof raw === 'object') {
@@ -204,6 +208,7 @@ async function renderLegacy({
             <AssessmentsTable
               users={users}
               correctnessByUserId={correctnessByUserId}
+              wapatByUserId={wapatByUserId}
               highlightUserId={highlightUserId}
               programFilter={programFilter}
               minScore={minScore}
