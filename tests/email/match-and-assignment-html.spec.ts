@@ -37,8 +37,9 @@ describe('employer and assignment email HTML escaping', () => {
     });
     expect(html).toContain(`Hi ${ESCAPED},`);
     expect(html).toContain('&lt;b&gt;Jordan&lt;/b&gt;');
-    expect(html).toContain('href="https://example.org/messages&quot; onclick=&quot;alert(1)"');
+    expect(html).toContain('href="https://example.org/messages%22%20onclick=%22alert(1)"');
     expect(html).not.toContain(HOSTILE);
+    expect(html).not.toContain('onclick="alert');
     expect(html).not.toContain('<b>Jordan</b>');
   });
 
