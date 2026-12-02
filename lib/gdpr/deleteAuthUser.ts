@@ -33,3 +33,43 @@ export async function deleteSupabaseAuthUser(
     return { error };
   }
 }
+
+/**
+ * Blocked-account constraint when the daily purge cannot prove Auth is gone.
+ * Keep this string in sync with `cleanupDeletedAccounts` skip reporting.
+ */
+export const AUTH_IDENTITY_STILL_PRESENT = 'auth_identity_still_present';
+
+export type AuthIdentityReleaseResult =
+  | { ok: true }
+  | { ok: false; constraint: typeof AUTH_IDENTITY_STILL_PRESENT };
+
+/**
+ * Release the login before the retention cron deletes the application row.
+ *
+ * `ensureAppUserProvisioned` treats a missing `users` row as eligible for
+ * recreation. `isApplicationAccountAvailable` only denies a recorded
+ * `deletedAt`. Purging the Prisma row while Auth still accepts the password
+ * therefore resurrects the member on the next sign-in. Fail closed when Auth
+ * cannot be confirmed missing: skip the purge and retry on a later run.
+ */
+export async function releaseAuthIdentityForAccountPurge(
+  userId: string,
+  supabaseAdmin?: SupabaseAdminClient,
+): Promise<AuthIdentityReleaseResult> {
+  try {
+    const admin = supabaseAdmin ?? getSupabaseAdmin();
+    const { data, error: lookupError } = await admin.auth.admin.getUserById(userId);
+    if (lookupError) {
+      if (isSupabaseAuthUserMissing(lookupError)) return { ok: true };
+      return { ok: false, constraint: AUTH_IDENTITY_STILL_PRESENT };
+    }
+    if (!data.user) return { ok: true };
+
+    const { error: deleteError } = await deleteSupabaseAuthUser(userId, admin);
+    if (!deleteError || isSupabaseAuthUserMissing(deleteError)) return { ok: true };
+    return { ok: false, constraint: AUTH_IDENTITY_STILL_PRESENT };
+  } catch {
+    return { ok: false, constraint: AUTH_IDENTITY_STILL_PRESENT };
+  }
+}
