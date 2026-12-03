@@ -9,6 +9,7 @@ import { filterNudgeEligibleUserIds, recordNudgeSent } from '@/lib/cron/nudgeThr
 import { createNotification } from '@/lib/notifications/create';
 import { notifyDiscord } from '@/lib/notify/discord';
 import { CRON_NUDGE_CANDIDATE_CAP } from '@/lib/cron/cronCaps';
+import { noRecentMemberOrTrainingActivityAnd } from '@/lib/cron/memberActivityWhere';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 
 import { createBulkEmailCronPacer } from '@/lib/email/pacing';
@@ -45,7 +46,7 @@ async function handle(_request: Request) {
       // so it let staff back in and dropped not-yet-backfilled members.
       ...MEMBER_ONLY_WHERE,
       AND: [
-        { memberEvents: { none: { createdAt: { gte: sevenDaysAgo } } } },
+        ...noRecentMemberOrTrainingActivityAnd(sevenDaysAgo),
         { memberEvents: { none: { eventName: 'inactive_nudge_sent', createdAt: { gte: sevenDaysAgo } } } },
       ],
     },

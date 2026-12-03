@@ -90,6 +90,27 @@ describe('GET /api/cron/inactive-nudge', () => {
     expect(findManyArgs.where).toMatchObject(MEMBER_ONLY_WHERE);
     expect(findManyArgs.where.AND).toEqual([
       { memberEvents: { none: { createdAt: { gte: expect.any(Date) } } } },
+      { OR: [{ lastLoginAt: null }, { lastLoginAt: { lt: expect.any(Date) } }] },
+      {
+        courseProgress: {
+          none: {
+            OR: [
+              { lastActivityAt: { gte: expect.any(Date) } },
+              { completedAt: { gte: expect.any(Date) } },
+            ],
+          },
+        },
+      },
+      {
+        courseraCourseProgress: {
+          none: {
+            OR: [
+              { lastActivityTime: { gte: expect.any(Date) } },
+              { completionTime: { gte: expect.any(Date) } },
+            ],
+          },
+        },
+      },
       {
         memberEvents: {
           none: {
@@ -226,6 +247,7 @@ describe('inactivity email acceptance', () => {
 
       await inactivityGet(new Request('http://localhost/api/cron/inactivity-nudge') as never);
 
+      const cutoff = new Date('2026-09-06T12:00:00.000Z');
       expect(prisma.user.findMany).toHaveBeenCalledWith({
         where: {
           deletedAt: null,
@@ -234,7 +256,31 @@ describe('inactivity email acceptance', () => {
             { enrolledProgram: { not: null } },
           ],
           notificationsReminders: true,
-          memberEvents: { none: { createdAt: { gte: new Date('2026-09-06T12:00:00.000Z') } } },
+          ...MEMBER_ONLY_WHERE,
+          AND: [
+            { memberEvents: { none: { createdAt: { gte: cutoff } } } },
+            { OR: [{ lastLoginAt: null }, { lastLoginAt: { lt: cutoff } }] },
+            {
+              courseProgress: {
+                none: {
+                  OR: [
+                    { lastActivityAt: { gte: cutoff } },
+                    { completedAt: { gte: cutoff } },
+                  ],
+                },
+              },
+            },
+            {
+              courseraCourseProgress: {
+                none: {
+                  OR: [
+                    { lastActivityTime: { gte: cutoff } },
+                    { completionTime: { gte: cutoff } },
+                  ],
+                },
+              },
+            },
+          ],
         },
         select: { id: true, email: true, fullName: true, enrolledProgram: true, enrolledAt: true },
         take: CRON_NUDGE_CANDIDATE_CAP,
