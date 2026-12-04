@@ -79,7 +79,9 @@ export const TYPE_RULES = {
   gradedWidget: ['plugin', false],
 };
 
-const OPTIONAL_TITLE = /^(?:\[optional\]|\(optional\)|optional:|optional\s+-)/i;
+// A leading bare word "Optional" also marks an item optional ("Optional Module
+// Summary", "Optional refresher: ..."); \b keeps "Optionality ..." required.
+const OPTIONAL_TITLE = /^\s*(?:\[optional\]|\(optional\)|optional\b)/i;
 
 // Manual required flags for otherwise unmarked items, keyed by `${courseId}/${itemId}`.
 // Add a rationale beside each entry. Explicitly optional modules/items always win.

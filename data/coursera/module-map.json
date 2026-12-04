@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-04T22:03:14.848Z",
+  "generatedAt": "2026-12-04T22:54:57.841Z",
   "source": "Anonymous GET https://www.coursera.org/api/onDemandCourseMaterials.v2/?q=slug&slug=<slug>&includes=modules,lessons,items&showLockedItems=true (scripts/coursera/build-module-map.mjs). Structure is what Coursera shows a logged-out visitor with locked items listed; enterprise/program variants of a course can differ. Item ids are the short ids used in xAPI object.id /item/<id>. required flags follow docs/coursera-module-mapping.md and may be edited per item.",
   "stats": {
     "catalogCourses": 162,
@@ -8,7 +8,7 @@
     "coursesSkipped": 0,
     "totalModules": 793,
     "totalItems": 11274,
-    "requiredItems": 10019,
+    "requiredItems": 10016,
     "courseraTypeCounts": {
       "coach": 242,
       "discussionPrompt": 69,
@@ -4689,7 +4689,7 @@
               "name": "Optional Module Summary",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "w7LKk",
@@ -19240,7 +19240,7 @@
               "name": "Optional Self-Reflection: Unstructured data",
               "type": "practice-quiz",
               "courseraType": "ungradedAssignment",
-              "required": true
+              "required": false
             },
             {
               "itemId": "PWTqC",
@@ -19422,7 +19422,7 @@
               "name": "Optional refresher: Alex and the importance of data ethics",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "OPSzY",

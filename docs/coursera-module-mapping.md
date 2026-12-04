@@ -84,8 +84,10 @@ Every item in a module that Coursera flags `optional: true` is not required.
 `requiredItemIds()` also returns `[]` for such a module. No current course has
 an optional module. An item is also **not required**, regardless of type, when
 `isOptional`, `optional`, or `contentSummary.definition.optional` is boolean
-`true`, or its trimmed title starts with `[Optional]`, `(Optional)`, `Optional:`,
-or `Optional -` (case-insensitive; whitespace before the hyphen is accepted).
+`true`, or its title starts with `[Optional]`, `(Optional)`, or the bare word
+`Optional` (case-insensitive, leading whitespace ignored; the word boundary
+covers `Optional:`, `Optional -`, `Optional Module Summary` and
+`Optional refresher: …`, but not a word such as `Optionality`).
 The type table above is otherwise unchanged.
 
 A 2026-12-04 anonymous GET for `ai-for-business-generation-and-prediction`,
@@ -155,10 +157,19 @@ generator exits 0 when at least one course mapped, and exits 1 when none did.
 | courses skipped | 0 |
 | modules | 793 |
 | items | 11,274 |
-| required items | 10,019 |
+| required items | 10,016 |
 
 The optional-item refresh removed 32 explicitly optional-titled items from
 required sets (10,051 → 10,019), without changing course, module, or item coverage.
+Recognising a leading bare `Optional` word then removed three more (10,019 →
+10,016): `v9VtX` "Optional Module Summary", `zX8DT` "Optional Self-Reflection:
+Unstructured data" and `BVQjE` "Optional refresher: Alex and the importance of
+data ethics".
+
+Titles that only END in `(Optional)` (17 items, for example
+`DLU0O` "Using Git Commands from your Desktop (Optional)") are still required.
+The rule matches leading markers only; widen it or add `REQUIRED_OVERRIDES`
+entries if those should not gate module completion.
 
 Item types seen: lecture 5119, supplement 3022, ungradedAssignment 1132,
 staffGraded 705, ungradedWidget 459, ungradedLti 395, coach 242,

@@ -120,6 +120,26 @@ test('bundled map excludes optional-titled material from required items', () => 
   assert.ok(!requiredItemIds(mod).includes(item.itemId));
 });
 
+test('bundled map: a leading bare "Optional" word is not required either', () => {
+  const index = getModuleMapIndex();
+  for (const itemId of ['v9VtX', 'zX8DT', 'BVQjE']) {
+    const course = [...index.courses.values()].find((entry) =>
+      entry.modules.some((mod) => mod.items.some((item) => item.itemId === itemId)));
+    assert.ok(course, `${itemId} should be mapped`);
+    const mod = findModuleForItem(course.courseraCourseId, itemId)!;
+    const item = mod.items.find((entry) => entry.itemId === itemId)!;
+    assert.match(item.name, /^Optional\s/);
+    assert.equal(item.required, false, `${itemId} "${item.name}" should not be required`);
+    assert.ok(!requiredItemIds(mod).includes(itemId));
+  }
+  const leadingOptional = /^\s*(?:\[optional\]|\(optional\)|optional\b)/i;
+  const stillRequired = [...index.courses.values()]
+    .flatMap((course) => course.modules.flatMap((mod) => mod.items))
+    .filter((item) => item.required && leadingOptional.test(item.name))
+    .map((item) => `${item.itemId} ${item.name}`);
+  assert.deepEqual(stillRequired, []);
+});
+
 test('bundled map: Technical Support Fundamentals worked example', () => {
   const course = getCourseModuleMap('7sBiclFIEeetjQ5ppGVTyA');
   assert.ok(course, 'technical-support-fundamentals should be mapped');
