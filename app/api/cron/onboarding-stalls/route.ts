@@ -45,7 +45,13 @@ async function handle(_request: Request) {
   const population = operationalMemberWhere();
   const [interviewRows, wioaRows, noProgramRows] = await Promise.all([
     prisma.user.findMany({
-      where: { ...population, interviewEligible: true, interviewRequestedAt: { not: null, lte: stallThreshold }, interviewCompletedAt: null },
+      where: {
+        ...population, interviewEligible: true, interviewRequestedAt: { not: null, lte: stallThreshold }, interviewCompletedAt: null,
+        // A learner already enrolled in a program is past the interview stage
+        // even when interviewCompletedAt was never stamped; "Let's get
+        // unstuck" to someone mid-training contradicts their dashboard.
+        enrolledProgram: null, courseEnrollments: { none: {} },
+      },
       select: { ...memberSelect, interviewRequestedAt: true },
       orderBy: [{ interviewRequestedAt: 'asc' }, { id: 'asc' }], take: OPERATIONAL_QUEUE_CAP + 1,
     }),

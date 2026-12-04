@@ -9,6 +9,8 @@ export type WeeklyRecapJsonForEmail = {
     aiToolsUsed?: number;
     pathwayStepsCompleted?: number;
     newLiveJobsThisWeek?: number;
+    trainingCoursesActive?: number;
+    trainingCoursesCompleted?: number;
   };
   goalsSnapshot?: Array<{
     title: string;
@@ -69,6 +71,15 @@ export function buildWeeklyRecapEmailSummary(recapData: WeeklyRecapJsonForEmail 
   }
 
   lines.push('This week in review');
+  const coursesActive = review.trainingCoursesActive ?? 0;
+  const coursesCompleted = review.trainingCoursesCompleted ?? 0;
+  if (coursesActive > 0 || coursesCompleted > 0) {
+    lines.push(
+      coursesCompleted > 0
+        ? `• Training courses worked on: ${coursesActive} (${coursesCompleted} finished)`
+        : `• Training courses worked on: ${coursesActive}`,
+    );
+  }
   lines.push(
     `• Applications logged: ${applicationsAdded}`,
     `• Learning resources completed: ${resourcesCompleted}`,

@@ -20,7 +20,7 @@ const state = vi.hoisted(() => ({
   rows: [] as Row[],
   /** contentId → WAP program slug the resolver returns. */
   mapping: {} as Record<string, string>,
-  reports: [] as Array<{ contentId: string; lastActivity: number }>,
+  reports: [] as Array<{ contentId: string; lastActivity?: number; lastActivityAt?: number }>,
   calls: {
     updateMany: [] as unknown[],
     update: [] as Array<{ where: { id: string }; data: Record<string, unknown> }>,
@@ -165,6 +165,7 @@ vi.mock('@/lib/diagnostics', () => ({ recordWorkflowDiagnostic: vi.fn(async () =
 vi.mock('@/lib/audit', () => ({ auditLog: vi.fn(async () => undefined) }));
 
 import { syncUserFromB4B } from '@/lib/coursera/syncUserFromB4B';
+import { upsertMergedCourseProgress } from '@/lib/coursera/upsertMergedCourseProgress';
 import { recordWorkflowDiagnostic } from '@/lib/diagnostics';
 
 // `program-b` has two Coursera courses, so it outranks `program-c` (one).
@@ -300,5 +301,25 @@ describe('syncUserFromB4B keeps an existing primary enrollment', () => {
     expect(primaries()).toEqual(['comptia-a-professional-certificate']);
     expect(result.mapped.primaryProgramSlug).toBe('comptia-a-professional-certificate');
     expect(state.calls.userUpdate).toEqual([]);
+  });
+});
+
+describe('syncUserFromB4B course activity', () => {
+  it('stores the documented lastActivityAt field, not only the legacy lastActivity', async () => {
+    // A report carrying only Coursera's documented field used to persist
+    // CourseProgress.lastActivityAt = null, so every inactivity check treated
+    // an active learner as idle.
+    seed([]);
+    const activityAt = Date.UTC(2026, 11, 2, 15, 0, 0);
+    state.mapping = { 'program-b-course-0': PROGRAM_B };
+    state.reports = [{ contentId: 'program-b-course-0', lastActivityAt: activityAt }];
+    vi.mocked(upsertMergedCourseProgress).mockClear();
+
+    await sync(null);
+
+    const call = vi.mocked(upsertMergedCourseProgress).mock.calls[0];
+    expect(call).toBeDefined();
+    const merged = (call![1] as { merged: { lastActivityAt: Date | null } }).merged;
+    expect(merged.lastActivityAt?.getTime()).toBe(activityAt);
   });
 });

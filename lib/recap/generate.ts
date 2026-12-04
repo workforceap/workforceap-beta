@@ -5,6 +5,10 @@ import { computeReadinessScore, getScoreBreakdowns, sumReadinessPoints } from '@
 import { parseGoalDescription } from '@/lib/member/goalSteps';
 import { buildNextBestActions, type NextBestActionsContext } from '@/lib/member/nextBestActions';
 
+const UPCOMING_SESSIONS_PER_MEMBER = 5;
+/** Training rows touched in one week across a recap batch (≤500 members). */
+const TRAINING_ROWS_CAP = 10_000;
+
 /**
  * A single celebrated win from the member's week. `value` is optional so the
  * UI can render an emphasized number alongside the human label when present.
@@ -109,7 +113,53 @@ function buildGoalProgress(goals: GoalLike[]): RecapGoalProgress[] {
     });
 }
 
+type TrainingActivityRow = {
+  courseKey: string;
+  activityAt: Date | null;
+  completedAt: Date | null;
+};
+
+/**
+ * Courses the member worked on / finished this week, from the portal's
+ * `CourseProgress` and Coursera's per-course reports (`CourseraCourseProgress`).
+ * Before this the recap never looked at training, so a learner studying on
+ * Coursera every day got "every week is a fresh start" with all zeros.
+ */
+export function countTrainingThisWeek(args: {
+  courseProgress: Array<{ programSlug: string; courseSlug: string; courseId?: string | null; lastActivityAt: Date | null; completedAt: Date | null }>;
+  courseraCourseProgress: Array<{ courseraCourseId: string; lastActivityTime: Date | null; completionTime: Date | null }>;
+  weekStart: Date;
+  end: Date;
+}): { coursesActive: number; coursesCompleted: number } {
+  const inWeek = (d: Date | null) => d != null && d >= args.weekStart && d <= args.end;
+  const rows: TrainingActivityRow[] = [
+    ...args.courseProgress.map((r) => ({
+      courseKey: r.courseId?.trim() || `${r.programSlug}:${r.courseSlug}`,
+      activityAt: r.lastActivityAt,
+      completedAt: r.completedAt,
+    })),
+    ...args.courseraCourseProgress.map((r) => ({
+      courseKey: r.courseraCourseId.trim(),
+      activityAt: r.lastActivityTime,
+      completedAt: r.completionTime,
+    })),
+  ];
+  const active = new Set<string>();
+  const completed = new Set<string>();
+  for (const row of rows) {
+    if (inWeek(row.completedAt)) {
+      completed.add(row.courseKey);
+      active.add(row.courseKey);
+    } else if (inWeek(row.activityAt)) {
+      active.add(row.courseKey);
+    }
+  }
+  return { coursesActive: active.size, coursesCompleted: completed.size };
+}
+
 type WinsInput = {
+  trainingCoursesActive?: number;
+  trainingCoursesCompleted?: number;
   applicationsAdded: number;
   resourcesCompleted: number;
   pathwayStepsCompleted: number;
@@ -121,8 +171,26 @@ type WinsInput = {
 };
 
 /** Turn this-week activity into warm, celebratory, past-tense win lines. */
-function buildWins(w: WinsInput): RecapWin[] {
+export function buildWins(w: WinsInput): RecapWin[] {
   const wins: RecapWin[] = [];
+  const coursesCompleted = w.trainingCoursesCompleted ?? 0;
+  const coursesActive = w.trainingCoursesActive ?? 0;
+
+  if (coursesCompleted > 0) {
+    wins.push({
+      key: 'training_completed',
+      value: coursesCompleted,
+      label: coursesCompleted === 1 ? 'Finished a training course' : `Finished ${coursesCompleted} training courses`,
+      icon: 'school',
+    });
+  } else if (coursesActive > 0) {
+    wins.push({
+      key: 'training_active',
+      value: coursesActive,
+      label: coursesActive === 1 ? 'Kept up your training on Coursera' : `Kept up your training in ${coursesActive} courses`,
+      icon: 'school',
+    });
+  }
 
   if (w.goalsCompletedThisWeek > 0) {
     wins.push({
@@ -369,7 +437,7 @@ export async function generateWeeklyRecap(userId: string, weekStart: Date, weekE
     programOr.push({ suggestedPrograms: { hasSome: programSlugs } });
   }
 
-  const [goals, jobApps, aiResults, resourceProgress, pathwayProgress, certs, upcomingSessions, newJobsRaw, memberPoints, pointsTxnsThisWeek] =
+  const [goals, jobApps, aiResults, resourceProgress, pathwayProgress, certs, upcomingSessions, newJobsRaw, memberPoints, pointsTxnsThisWeek, trainingRows, courseraRows] =
     await Promise.all([
       prisma.goal.findMany({ take: 100, where: { userId }, orderBy: { createdAt: 'desc' } }),
       prisma.jobApplication.findMany({ take: 100, where: { userId }, orderBy: { createdAt: 'desc' } }),
@@ -405,7 +473,37 @@ export async function generateWeeklyRecap(userId: string, weekStart: Date, weekE
         where: { userId, createdAt: { gte: weekStart, lte: end } },
         _sum: { points: true },
       }),
+      prisma.courseProgress.findMany({
+        take: 100,
+        where: {
+          userId,
+          OR: [
+            { lastActivityAt: { gte: weekStart, lte: end } },
+            { completedAt: { gte: weekStart, lte: end } },
+          ],
+        },
+        select: { programSlug: true, courseSlug: true, courseId: true, lastActivityAt: true, completedAt: true },
+      }),
+      prisma.courseraCourseProgress.findMany({
+        take: 100,
+        where: {
+          userId,
+          isRemovedFromProgram: false,
+          OR: [
+            { lastActivityTime: { gte: weekStart, lte: end } },
+            { completionTime: { gte: weekStart, lte: end } },
+          ],
+        },
+        select: { courseraCourseId: true, lastActivityTime: true, completionTime: true },
+      }),
     ]);
+
+  const training = countTrainingThisWeek({
+    courseProgress: trainingRows,
+    courseraCourseProgress: courseraRows,
+    weekStart,
+    end,
+  });
 
   const newLiveJobsThisWeek = newJobsRaw.filter(
     (j) =>
@@ -453,6 +551,8 @@ export async function generateWeeklyRecap(userId: string, weekStart: Date, weekE
       aiToolsUsed,
       pathwayStepsCompleted,
       newLiveJobsThisWeek,
+      trainingCoursesActive: training.coursesActive,
+      trainingCoursesCompleted: training.coursesCompleted,
     },
     upcomingCounselorSessions,
     readinessScoreSnapshot: score,
@@ -495,6 +595,8 @@ export async function generateWeeklyRecap(userId: string, weekStart: Date, weekE
   const goalProgress = buildGoalProgress(goals);
 
   const wins = buildWins({
+    trainingCoursesActive: training.coursesActive,
+    trainingCoursesCompleted: training.coursesCompleted,
     applicationsAdded,
     resourcesCompleted,
     pathwayStepsCompleted,
@@ -559,7 +661,7 @@ export type MemberRecapOutput = {
 };
 
 type RecapJsonShape = {
-  weekInReview: { applicationsAdded: number; resourcesCompleted: number; aiToolsUsed: number; pathwayStepsCompleted: number; newLiveJobsThisWeek: number };
+  weekInReview: { applicationsAdded: number; resourcesCompleted: number; aiToolsUsed: number; pathwayStepsCompleted: number; newLiveJobsThisWeek: number; trainingCoursesActive?: number; trainingCoursesCompleted?: number };
   upcomingCounselorSessions: Array<{ at: string; topic: string | null }>;
   readinessScoreSnapshot: number | null;
   goalsSnapshot: Array<{ id: string; title: string; status: string; currentMetricValue: number | null; targetMetricValue: number | null }>;
@@ -629,7 +731,7 @@ export async function generateWeeklyRecaps(
   }
 
   // 3. Batch fetch all related data
-  const [goalsAll, jobAppsAll, aiResultsAll, resourceProgressAll, pathwayProgressAll, certsAll, upcomingSessionsAll, newJobsAll, scoreBreakdowns, memberPointsAll, pointsTxnsThisWeekAll] =
+  const [goalsAll, jobAppsAll, aiResultsAll, resourceProgressAll, pathwayProgressAll, certsAll, upcomingSessionsAll, newJobsAll, scoreBreakdowns, memberPointsAll, pointsTxnsThisWeekAll, trainingAll, courseraAll] =
     await Promise.all([
       prisma.goal.findMany({ take: 1000, where: { userId: { in: memberIds } }, orderBy: { createdAt: 'desc' } }),
       prisma.jobApplication.findMany({ take: 1000, where: { userId: { in: memberIds } }, orderBy: { createdAt: 'desc' } }),
@@ -640,7 +742,10 @@ export async function generateWeeklyRecaps(
       prisma.mentorSession.findMany({
         where: { memberId: { in: memberIds }, scheduledAt: { gte: now }, status: { in: ['PENDING', 'CONFIRMED'] } },
         orderBy: { scheduledAt: 'asc' },
-        take: 5,
+        // Per member, not per batch: a global `take: 5` handed the five
+        // soonest sessions of the whole batch to a few members and dropped
+        // everyone else's. Sliced to 5 per member below.
+        take: memberIds.length * UPCOMING_SESSIONS_PER_MEMBER,
         select: { memberId: true, scheduledAt: true, topic: true },
       }),
       prisma.job.findMany({
@@ -658,6 +763,29 @@ export async function generateWeeklyRecaps(
         where: { userId: { in: memberIds }, createdAt: { gte: weekStart, lte: end } },
         _sum: { points: true },
       }),
+      prisma.courseProgress.findMany({
+        take: TRAINING_ROWS_CAP,
+        where: {
+          userId: { in: memberIds },
+          OR: [
+            { lastActivityAt: { gte: weekStart, lte: end } },
+            { completedAt: { gte: weekStart, lte: end } },
+          ],
+        },
+        select: { userId: true, programSlug: true, courseSlug: true, courseId: true, lastActivityAt: true, completedAt: true },
+      }),
+      prisma.courseraCourseProgress.findMany({
+        take: TRAINING_ROWS_CAP,
+        where: {
+          userId: { in: memberIds },
+          isRemovedFromProgram: false,
+          OR: [
+            { lastActivityTime: { gte: weekStart, lte: end } },
+            { completionTime: { gte: weekStart, lte: end } },
+          ],
+        },
+        select: { userId: true, courseraCourseId: true, lastActivityTime: true, completionTime: true },
+      }),
     ]);
 
   const memberPointsByUser = new Map(memberPointsAll.map((m) => [m.userId, m]));
@@ -671,6 +799,12 @@ export async function generateWeeklyRecaps(
   const pathwayProgressByUser = groupBy(pathwayProgressAll, 'userId');
   const certsByUser = groupBy(certsAll, 'userId');
   const upcomingSessionsByUser = groupBy(upcomingSessionsAll, 'memberId');
+  const trainingByUser = groupBy(trainingAll, 'userId');
+  const courseraByUser = new Map<string, typeof courseraAll>();
+  for (const row of courseraAll) {
+    if (!row.userId) continue;
+    courseraByUser.set(row.userId, [...(courseraByUser.get(row.userId) ?? []), row]);
+  }
 
   const results: MemberRecapOutput[] = [];
 
@@ -699,7 +833,7 @@ export async function generateWeeklyRecaps(
     const resourceProgress = resourceProgressByUser.get(member.id) ?? [];
     const pathwayProgress = pathwayProgressByUser.get(member.id) ?? [];
     const certs = certsByUser.get(member.id) ?? [];
-    const upcomingSessions = (upcomingSessionsByUser.get(member.id) ?? []).map((s) => ({
+    const upcomingSessions = (upcomingSessionsByUser.get(member.id) ?? []).slice(0, UPCOMING_SESSIONS_PER_MEMBER).map((s) => ({
       at: s.scheduledAt.toLocaleString('en-US', {
         weekday: 'short', month: 'short', day: 'numeric',
         hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
@@ -719,12 +853,27 @@ export async function generateWeeklyRecaps(
       (p) => p.status === 'completed' && p.completedAt && p.completedAt >= weekStart && p.completedAt <= end
     ).length;
 
+    const training = countTrainingThisWeek({
+      courseProgress: trainingByUser.get(member.id) ?? [],
+      courseraCourseProgress: courseraByUser.get(member.id) ?? [],
+      weekStart,
+      end,
+    });
+
     const score = scoreBreakdowns.has(member.id)
       ? sumReadinessPoints(scoreBreakdowns.get(member.id)!)
       : null;
 
     const recapData = {
-      weekInReview: { applicationsAdded, resourcesCompleted, aiToolsUsed, pathwayStepsCompleted, newLiveJobsThisWeek },
+      weekInReview: {
+        applicationsAdded,
+        resourcesCompleted,
+        aiToolsUsed,
+        pathwayStepsCompleted,
+        newLiveJobsThisWeek,
+        trainingCoursesActive: training.coursesActive,
+        trainingCoursesCompleted: training.coursesCompleted,
+      },
       upcomingCounselorSessions: upcomingSessions,
       readinessScoreSnapshot: score,
       goalsSnapshot: goals.slice(0, 3).map((g) => ({
@@ -766,6 +915,8 @@ export async function generateWeeklyRecaps(
 
     const goalProgress = buildGoalProgress(goals);
     const wins = buildWins({
+      trainingCoursesActive: training.coursesActive,
+      trainingCoursesCompleted: training.coursesCompleted,
       applicationsAdded,
       resourcesCompleted,
       pathwayStepsCompleted,

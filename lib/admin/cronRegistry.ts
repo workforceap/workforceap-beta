@@ -254,7 +254,7 @@ export const CRON_REGISTRY: CronDef[] = [
     id: 'stale-training-check',
     name: 'Stale Coursera progress flag',
     description:
-      'Flags members whose CourseEnrollment program has no fresh CourseProgress in 7 days (`User.staleTrainingDetectedAt`). Clears when progress resumes or program completes.',
+      'Flags approved members whose CourseEnrollment program has no fresh CourseProgress and no Coursera report activity in 7 days (`User.staleTrainingDetectedAt`, first detection kept). Clears when progress resumes, the program completes, or the enrollment is still awaiting funding approval.',
     schedule: '30 12 * * *',
     scheduleLabel: 'Daily 12:30 PM UTC',
     apiPath: '/api/cron/stale-training-check',
