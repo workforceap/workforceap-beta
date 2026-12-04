@@ -36,7 +36,7 @@ const FIELDS = [
   'moduleIds',
   'onDemandCourseMaterialModules.v1(name,slug,lessonIds,optional)',
   'onDemandCourseMaterialLessons.v1(name,itemIds)',
-  'onDemandCourseMaterialItems.v2(name,slug,contentSummary,isLocked,lessonId,moduleId,timeCommitment)',
+  'onDemandCourseMaterialItems.v2(name,slug,contentSummary,isLocked,lessonId,moduleId,timeCommitment,isOptional,optional)',
 ].join(',');
 
 /**
@@ -79,10 +79,16 @@ export const TYPE_RULES = {
   gradedWidget: ['plugin', false],
 };
 
-export function classifyItem(typeName, moduleOptional) {
+const OPTIONAL_TITLE = /^(?:\[optional\]|\(optional\)|optional:|optional\s+-)/i;
+
+// Manual required flags for otherwise unmarked items, keyed by `${courseId}/${itemId}`.
+// Add a rationale beside each entry. Explicitly optional modules/items always win.
+const REQUIRED_OVERRIDES = new Map();
+
+export function classifyItem(typeName, optional, requiredOverride) {
   const rule = TYPE_RULES[typeName];
   const [type, required] = rule ?? ['other', false];
-  return { type, required: moduleOptional ? false : required };
+  return { type, required: !optional && (requiredOverride ?? required) };
 }
 
 /** Unique {courseId, slug, name} rows from the catalog source (regex, no TS runtime needed). */
@@ -123,8 +129,11 @@ export function buildCourse(catalogRow, body) {
         const item = itemsById.get(itemId);
         if (!item) throw new Error(`item ${itemId} missing from linked items`);
         const courseraType = item.contentSummary?.typeName ?? 'unknown';
-        const { type, required } = classifyItem(courseraType, moduleOptional);
-        items.push({ itemId, name: String(item.name ?? '').trim(), type, courseraType, required });
+        const name = String(item.name ?? '').trim();
+        const optional = moduleOptional || item.isOptional === true || item.optional === true ||
+          item.contentSummary?.definition?.optional === true || OPTIONAL_TITLE.test(name);
+        const { type, required } = classifyItem(courseraType, optional, REQUIRED_OVERRIDES.get(`${element.id}/${itemId}`));
+        items.push({ itemId, name, type, courseraType, required });
       }
     }
     modules.push({

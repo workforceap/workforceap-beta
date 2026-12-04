@@ -107,6 +107,19 @@ test('bundled module-map.json validates and covers catalog courses', () => {
   }
 });
 
+test('bundled map excludes optional-titled material from required items', () => {
+  const course = [...getModuleMapIndex().courses.values()].find(
+    (entry) => entry.courseraSlug === 'ai-for-business-generation-and-prediction',
+  );
+  assert.ok(course, 'AI for Business course should be mapped');
+  const mod = findModuleForItem(course.courseraCourseId, 'qhszr');
+  const item = mod?.items.find((entry) => entry.itemId === 'qhszr');
+  assert.ok(mod && item, 'live optional-titled reading fixture should exist');
+  assert.match(item.name, /^\[Optional\]/i);
+  assert.equal(item.required, false);
+  assert.ok(!requiredItemIds(mod).includes(item.itemId));
+});
+
 test('bundled map: Technical Support Fundamentals worked example', () => {
   const course = getCourseModuleMap('7sBiclFIEeetjQ5ppGVTyA');
   assert.ok(course, 'technical-support-fundamentals should be mapped');

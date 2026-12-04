@@ -26,7 +26,7 @@ https://www.coursera.org/api/onDemandCourseMaterials.v2/?q=slug&slug=<slug>
   &includes=modules,lessons,items
   &fields=moduleIds,onDemandCourseMaterialModules.v1(name,slug,lessonIds,optional),
           onDemandCourseMaterialLessons.v1(name,itemIds),
-          onDemandCourseMaterialItems.v2(name,slug,contentSummary,isLocked,lessonId,moduleId,timeCommitment)
+          onDemandCourseMaterialItems.v2(name,slug,contentSummary,isLocked,lessonId,moduleId,timeCommitment,isOptional,optional)
   &showLockedItems=true
 ```
 
@@ -55,7 +55,7 @@ The generator walks the response in Coursera's order:
 | `modules[].items[].itemId` | Coursera short item id, the same `<id>` as in xAPI `…/item/<id>` |
 | `modules[].items[].type` | normalized type (table below) |
 | `modules[].items[].courseraType` | raw `contentSummary.typeName`, kept so reviewers can see where each type came from |
-| `modules[].items[].required` | see the rule below; can be edited per item |
+| `modules[].items[].required` | see the rule and per-item generator overrides below |
 
 A course goes into `skipped` (with a reason) in either of two cases: the fetch
 failed or the response was malformed, or Coursera returned a course id that
@@ -82,7 +82,24 @@ mapped, because their item events would carry a different course id.
 
 Every item in a module that Coursera flags `optional: true` is not required.
 `requiredItemIds()` also returns `[]` for such a module. No current course has
-an optional module.
+an optional module. An item is also **not required**, regardless of type, when
+`isOptional`, `optional`, or `contentSummary.definition.optional` is boolean
+`true`, or its trimmed title starts with `[Optional]`, `(Optional)`, `Optional:`,
+or `Optional -` (case-insensitive; whitespace before the hyphen is accepted).
+The type table above is otherwise unchanged.
+
+A 2026-12-04 anonymous GET for `ai-for-business-generation-and-prediction`,
+requesting `isOptional` and `optional` in `fields`, returned neither field on
+any of its 30 items, nor `contentSummary.definition.optional`. In particular,
+`qhszr` is `[Optional] The Generative AI Lab Playground` with no optional flag.
+The title fallback is therefore needed; flag support also handles payloads
+where the provider supplies those booleans.
+
+For manual corrections, edit `REQUIRED_OVERRIDES` in the generator (currently
+empty): entries are `["<courseraCourseId>/<itemId>", false]` (or `true`) with an
+adjacent evidence/rationale comment. Overrides apply to otherwise unmarked
+items; explicit optional items/modules always stay non-required. Regenerate
+rather than hand-editing the generated JSON, so corrections survive refresh.
 
 Things to know about this rule:
 
@@ -125,9 +142,9 @@ node scripts/test-unit.mjs --only lib/coursera/moduleMap.test.ts
 
 Re-run the generator after you add courses to the catalog, or when Coursera
 restructures a course (`contentVersion` changes). Check the `skipped` array and
-the `stats` block, then commit the JSON. A full run overwrites the whole file,
-so re-apply any hand edits to `required` afterwards. The generator exits 0 when
-at least one course mapped, and exits 1 when none did.
+the `stats` block, then commit the JSON. A full run overwrites the whole file;
+keep manual corrections in `REQUIRED_OVERRIDES` before regenerating. The
+generator exits 0 when at least one course mapped, and exits 1 when none did.
 
 ## Coverage (generated 2026-12-04)
 
@@ -138,7 +155,10 @@ at least one course mapped, and exits 1 when none did.
 | courses skipped | 0 |
 | modules | 793 |
 | items | 11,274 |
-| required items | 10,051 |
+| required items | 10,019 |
+
+The optional-item refresh removed 32 explicitly optional-titled items from
+required sets (10,051 → 10,019), without changing course, module, or item coverage.
 
 Item types seen: lecture 5119, supplement 3022, ungradedAssignment 1132,
 staffGraded 705, ungradedWidget 459, ungradedLti 395, coach 242,

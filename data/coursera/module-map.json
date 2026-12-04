@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-04T21:23:37.947Z",
+  "generatedAt": "2026-12-04T22:03:14.848Z",
   "source": "Anonymous GET https://www.coursera.org/api/onDemandCourseMaterials.v2/?q=slug&slug=<slug>&includes=modules,lessons,items&showLockedItems=true (scripts/coursera/build-module-map.mjs). Structure is what Coursera shows a logged-out visitor with locked items listed; enterprise/program variants of a course can differ. Item ids are the short ids used in xAPI object.id /item/<id>. required flags follow docs/coursera-module-mapping.md and may be edited per item.",
   "stats": {
     "catalogCourses": 162,
@@ -8,7 +8,7 @@
     "coursesSkipped": 0,
     "totalModules": 793,
     "totalItems": 11274,
-    "requiredItems": 10051,
+    "requiredItems": 10019,
     "courseraTypeCounts": {
       "coach": 242,
       "discussionPrompt": 69,
@@ -543,7 +543,7 @@
               "name": "[Optional] The Generative AI Lab Playground",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "a0nem",
@@ -4311,7 +4311,7 @@
               "name": "Optional: Basics of GraphQL",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "X0foj",
@@ -15113,7 +15113,7 @@
               "name": "[Optional] The GPT Generative AI Lab Playground",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "j7m8z",
@@ -31324,7 +31324,7 @@
               "name": "[Optional] GitHub Copilot",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "HuaG2",
@@ -32702,7 +32702,7 @@
               "name": "Optional - Learn from Figma - Use a design system library",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "Sr1H3",
@@ -36557,7 +36557,7 @@
               "name": "(Optional) Publish your Portfolio to Github Pages",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "z1PCu",
@@ -38266,7 +38266,7 @@
               "name": "[Optional] Hands-on Lab: Create an IBM account",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             }
           ]
         },
@@ -41146,14 +41146,14 @@
               "name": "Optional: IBM Technical Support Professional Certificate",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "TVvsu",
               "name": "Optional: Professional Certificate: Overview of Courses",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "bwq4J",
@@ -42291,14 +42291,14 @@
               "name": "Optional: IBM Technical Support Professional Certificate",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "6CTuu",
               "name": "Optional: Professional Certificate: Overview of Courses",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "0Op4h",
@@ -43074,14 +43074,14 @@
               "name": "Optional: IBM Technical Support Professional Certificate",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "upuXD",
               "name": "Optional: Professional Certificate: Overview of Courses",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "7pu8D",
@@ -49992,7 +49992,7 @@
               "name": "(Optional): Hands-on Lab: Download & Install Anaconda on Windows",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "dZBwR",
@@ -50041,7 +50041,7 @@
               "name": "[Optional] Download & Install R and RStudio",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "uqGeq",
@@ -62632,7 +62632,7 @@
               "name": "Optional: Upload the customer dataset to BigQuery",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "Ktoxq",
@@ -62674,7 +62674,7 @@
               "name": "Optional: Upload the store transactions dataset to BigQuery",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "OlLEQ",
@@ -68493,7 +68493,7 @@
               "name": "(Optional) Reading: Format Strings in Python",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "2IOGG",
@@ -69081,14 +69081,14 @@
               "name": "(Optional) HTML for Web Scraping",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "GHf2O",
               "name": "(Optional) Web Scraping",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "up3H7",
@@ -69706,7 +69706,7 @@
               "name": "(Optional)Reading: Common Issues in Dash Application",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "jG0EO",
@@ -76179,7 +76179,7 @@
               "name": "[Optional] Hands-on Lab Using IBM DB2",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             }
           ]
         },
@@ -76221,7 +76221,7 @@
               "name": "[Optional] Hands-on Labs Using IBM Db2",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "7hVUX",
@@ -76305,7 +76305,7 @@
               "name": "[Optional] Hands-on Labs Using IBM Db2",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "9epaR",
@@ -76424,7 +76424,7 @@
               "name": "[Optional] Hands-on Labs Using IBM Db2",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "VcDSf",
@@ -76508,7 +76508,7 @@
               "name": "[Optional] Hands-on Labs Using IBM Db2",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "99m1e",
@@ -76620,7 +76620,7 @@
               "name": "[Optional] Hands-on Labs Using IBM Db2",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "3gLUl",
@@ -83977,7 +83977,7 @@
               "name": "[Optional] Design thinking for visualization improvement",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "8nFLr",
@@ -84103,7 +84103,7 @@
               "name": "Optional: Using Tableau Desktop",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "zBZG7",
@@ -85395,7 +85395,7 @@
               "name": "Optional - Read this if it’s your first course in the certificate program",
               "type": "reading",
               "courseraType": "supplement",
-              "required": true
+              "required": false
             },
             {
               "itemId": "tPqVs",
@@ -85626,7 +85626,7 @@
               "name": "Optional - Learn from Figma: Create wireframes for an app",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "4C00B",
@@ -85752,7 +85752,7 @@
               "name": "Optional - Learn from Figma: Create prototypes",
               "type": "lecture",
               "courseraType": "lecture",
-              "required": true
+              "required": false
             },
             {
               "itemId": "r9sJl",
