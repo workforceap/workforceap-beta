@@ -308,6 +308,7 @@ model User {
   referredBy         ReferralConversion?  @relation("ReferralReferee")
   courseProgress           CourseProgress[]
   memberProgramProgress    MemberProgramProgress[]
+  moduleCompletionNotices  ModuleCompletionNotice[]
 
   courseraCourseProgress   CourseraCourseProgress[]
   courseraBadgeProgress    CourseraBadgeProgress[]
@@ -2744,6 +2745,32 @@ model CourseProgress {
   @@map("course_progress")
 }
 
+/// One row per learner per mapped Coursera module. The unique key is claimed
+/// before the module email is sent, so a replay or a second item completion
+/// cannot send it again. A transient send deletes the unsent claim.
+model ModuleCompletionNotice {
+  id                String    @id @default(uuid())
+  userId            String    @map("user_id")
+  programSlug       String    @map("program_slug")
+  courseSlug        String    @map("course_slug")
+  courseraCourseId  String    @map("coursera_course_id")
+  moduleKey         String    @map("module_key")
+  contentVersion    String    @map("content_version")
+  claimedAt         DateTime  @default(now()) @map("claimed_at")
+  sentAt            DateTime? @map("sent_at")
+  emailStatus       String?   @map("email_status")
+  /// Set only after createNotification reports the in-app row was inserted.
+  noticeCreatedAt   DateTime? @map("notice_created_at")
+  /// Lease for creating the in-app notice; a stale lease may be retaken.
+  noticeClaimedAt   DateTime? @map("notice_claimed_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, programSlug, courseSlug, moduleKey])
+  @@index([userId, courseraCourseId])
+  @@map("module_completion_notices")
+}
+
 /// Rolled-up training stats per member + program (from `CourseProgress` and catalog course counts).
 model MemberProgramProgress {
   id                String   @id @default(uuid())
@@ -3420,6 +3447,7 @@ model CourseraCurriculumCourseMapping {
 model CourseraIdentityMapping {
   id               String    @id @default(uuid())
   userId           String    @map("user_id")
+  organizationId   String    @map("organization_id")
   courseraEmail    String?   @map("coursera_email")
   actorIdentifier  String?   @map("actor_identifier")
   actorHomePage    String?   @map("actor_home_page")
@@ -3431,6 +3459,7 @@ model CourseraIdentityMapping {
   updatedAt        DateTime  @updatedAt @map("updated_at")
 
   @@index([userId])
+  @@index([organizationId])
   @@index([actorIdentifier, actorHomePage])
   @@map("coursera_identity_mappings")
 }
@@ -3794,7 +3823,7 @@ model EmailTemplate {
 model Notification {
   id        String   @id @default(uuid())
   userId    String   @map("user_id")
-  type      String   // 'message', 'course_complete', 'job_match', 'survey_due', 'task_assigned', 'broadcast'
+  type      String   // 'message', 'course_complete', 'module_complete', 'job_match', 'survey_due', 'task_assigned', 'broadcast'
   title     String
   body      String
   data      Json?    @map("data") // { link, threadId, jobId, courseId, surveyId, etc. }

@@ -979,6 +979,48 @@ export async function executeMemberMerge(
   }
   if (mergedCourseProgress > 0) repointed.push(`courseProgress(${mergedCourseProgress})`);
 
+  // Module-completion claims share the course-progress rule: the survivor keeps
+  // one row per module, and a row that already sent wins so the merge cannot
+  // make the same module email send again.
+  const secondaryModuleNotices = await tx.moduleCompletionNotice.findMany({
+    where: { userId: secondaryId },
+    take: 500,
+  });
+  let mergedModuleNotices = 0;
+  for (const row of secondaryModuleNotices) {
+    const existing = await tx.moduleCompletionNotice.findUnique({
+      where: {
+        userId_programSlug_courseSlug_moduleKey: {
+          userId: primaryId,
+          programSlug: row.programSlug,
+          courseSlug: row.courseSlug,
+          moduleKey: row.moduleKey,
+        },
+      },
+    });
+    if (!existing) {
+      await tx.moduleCompletionNotice.update({ where: { id: row.id }, data: { userId: primaryId } });
+    } else {
+      const rowSent = row.sentAt != null;
+      const existingSent = existing.sentAt != null;
+      if (rowSent && !existingSent) {
+        await tx.moduleCompletionNotice.update({
+          where: { id: existing.id },
+          data: {
+            sentAt: row.sentAt,
+            emailStatus: row.emailStatus,
+            contentVersion: row.contentVersion,
+            noticeCreatedAt: row.noticeCreatedAt,
+            noticeClaimedAt: row.noticeClaimedAt,
+          },
+        });
+      }
+      await tx.moduleCompletionNotice.delete({ where: { id: row.id } });
+    }
+    mergedModuleNotices += 1;
+  }
+  if (mergedModuleNotices > 0) repointed.push(`moduleCompletionNotice(${mergedModuleNotices})`);
+
   // 3. MemberProgramProgress — merge or repoint
   const secondaryRollups = await tx.memberProgramProgress.findMany({ take: 500, where: { userId: secondaryId } });
   let mergedRollups = 0;
