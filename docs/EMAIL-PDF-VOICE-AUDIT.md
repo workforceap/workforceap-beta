@@ -37,6 +37,7 @@
 | `enrollment-confirmation.ts` | `sendEnrollmentConfirmationEmail` | Admin enrollment / status flows |
 | `course-enrolled.ts` | `sendCourseEnrolledEmail` | `app/api/member/enroll/route.ts` |
 | `course-completed.ts` | `sendCourseCompletedEmail` | `lib/member/courseCompletion.ts`, cron `milestone-celebration` |
+| `module-completed.ts` | `sendModuleCompletedEmail` | Live-observed Coursera module completion; caller passes an explicit `idempotencyKey`; skipped for the final module (`course-completed` covers it) |
 | `weekly-recap.ts` | `sendWeeklyRecapEmail` | Cron `app/api/cron/weekly-recap/route.ts` |
 | `inactive-nudge.ts` | `sendInactiveNudgeEmail` | Crons `inactive-nudge`, `inactivity-nudge`; counselor `app/api/counselor/remind-member/route.ts` |
 | `counselor-assigned.ts` | `sendCounselorAssignedEmail` | `app/api/admin/members/[id]/counselor/route.ts` |
