@@ -139,4 +139,20 @@ describe('Trigger: survey_due', () => {
 
     expect(createNotification).not.toHaveBeenCalled();
   });
+
+  it('only reads placements of live accounts whose placement has not ended', async () => {
+    const { prisma } = await import('@/lib/db/prisma');
+    vi.mocked(prisma.placementRecord.findMany).mockResolvedValue([] as any);
+
+    await sendDuePlacementSurveys();
+
+    const where = vi.mocked(prisma.placementRecord.findMany).mock.calls[0]?.[0]?.where;
+    expect(where).toMatchObject({
+      user: { deletedAt: null },
+      AND: [
+        { OR: [{ retentionStatus: null }, { retentionStatus: { not: 'separated' } }] },
+        { OR: [{ retentionDecision: null }, { retentionDecision: { not: 'not_retained' } }] },
+      ],
+    });
+  });
 });

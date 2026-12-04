@@ -13,7 +13,7 @@ import type { CascadeDispatchState } from '@/lib/milestoneCascade/dispatchState'
 type Row = {
   id: string; status: string; drafts: Prisma.JsonValue; dispatchState: CascadeDispatchState | null;
   expiresAt: Date; sentAt: Date | null; approvedByUserId: string | null;
-  user: { email: string; deletedAt: Date | null; organizationId: string };
+  user: { email: string; deletedAt: Date | null; organizationId: string; notificationsUpdates?: boolean };
 };
 const draft = (subject: string): ActionDraft => ({ type: 'celebrate_milestone', channel: 'email', subject, body: `Message ${subject}`, rationale: 'Synthetic milestone', confidence: 1 });
 let row: Row;
@@ -44,6 +44,14 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('durable milestone dispatch', () => {
+  it('sends nothing to a member who turned off update emails and says why', async () => {
+    row.user.notificationsUpdates = false;
+    await expect(dispatchApprovedCascade(request())).rejects.toMatchObject({ code: 'recipient_opted_out', status: 409 });
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(row.status).toBe('awaiting_approval');
+  });
+
   it('does not record acceptance without a provider receipt', async () => {
     mocks.send.mockResolvedValue({ ok: true });
     const result = await dispatchApprovedCascade(request());

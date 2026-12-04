@@ -121,6 +121,8 @@ vi.mock('@/lib/notifications/create', () =>
 import { completeMemberCourse } from '@/lib/member/courseCompletion';
 import { getDiscoveredProgram, getProgramBySlug } from '@/lib/content/programs';
 import { sendCourseCompletedEmail } from '@/lib/email';
+import { loadValidatedProgramCourses } from '@/lib/coursera/programCourseList';
+import { prisma } from '@/lib/db/prisma';
 import { detectTrainingMilestone } from '@/lib/milestoneCascade/detectCompletionMilestone';
 import {
   claimLiveCourseCompletionEvent,
@@ -255,6 +257,18 @@ describe('Trigger: course_complete', () => {
   });
 
   it('emits live side effects once after enterprise sync completed the progress row without an event', async () => {
+    // Two-course program: net-fund is not the final course, so its own
+    // "You completed" email is expected.
+    const twoCourses = {
+      courses: [
+        { slug: 'net-fund', name: 'Network Fundamentals', estimatedHours: 10, courseraCourseId: 'coursera-123' },
+        { slug: 'net-sec', name: 'Network Security', estimatedHours: 10, courseraCourseId: 'coursera-456' },
+      ],
+      source: 'syllabus',
+      unmappedSlugs: [],
+      staleCourseraIds: [],
+    } as unknown as Awaited<ReturnType<typeof loadValidatedProgramCourses>>;
+    vi.mocked(loadValidatedProgramCourses).mockResolvedValueOnce(twoCourses).mockResolvedValueOnce(twoCourses);
     const enterpriseRows = [{
       courseSlug: 'net-fund',
       status: 'COMPLETED' as const,
@@ -288,6 +302,52 @@ describe('Trigger: course_complete', () => {
         milestoneRef: 'it-cyber::net-fund',
       }),
     );
+  });
+
+  it('sends no per-course email for the final course: the program certificate email celebrates it', async () => {
+    // Single-course program: completing net-fund completes the program.
+    await completeMemberCourse({
+      userId: 'user-1',
+      courseSlug: 'net-fund',
+      source: 'member',
+      notify: true,
+    });
+
+    expect(sendCourseCompletedEmail).not.toHaveBeenCalled();
+    // The rest of the completion still happens.
+    expect(awardPoints).toHaveBeenCalledWith('user-1', 'course_completed', 'net-fund');
+    expect(createNotification).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-1', type: 'course_complete' }));
+  });
+
+  it('sends no per-course email to a member who turned off updates', async () => {
+    const twoCourses = {
+      courses: [
+        { slug: 'net-fund', name: 'Network Fundamentals', estimatedHours: 10, courseraCourseId: 'coursera-123' },
+        { slug: 'net-sec', name: 'Network Security', estimatedHours: 10, courseraCourseId: 'coursera-456' },
+      ],
+      source: 'syllabus',
+      unmappedSlugs: [],
+      staleCourseraIds: [],
+    } as unknown as Awaited<ReturnType<typeof loadValidatedProgramCourses>>;
+    vi.mocked(loadValidatedProgramCourses).mockResolvedValueOnce(twoCourses);
+    vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({
+      id: 'user-1',
+      enrolledProgram: 'it-cyber',
+      email: 'jane@example.com',
+      fullName: 'Jane Doe',
+      organizationId: 'org-1',
+      notificationsUpdates: false,
+    } as never);
+
+    await completeMemberCourse({
+      userId: 'user-1',
+      courseSlug: 'net-fund',
+      source: 'member',
+      notify: true,
+    });
+
+    expect(sendCourseCompletedEmail).not.toHaveBeenCalled();
+    expect(createNotification).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-1', type: 'course_complete' }));
   });
 
   it('emits milestone cascades only from validated completion transitions', async () => {

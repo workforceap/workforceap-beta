@@ -39,6 +39,7 @@ import { refreshMemberProgramProgressRollup } from '@/lib/member/courseProgress'
 import { invalidateLearnerProgressCacheForEmail } from '@/lib/coursera/learnerProgress';
 import { getMilestonesCrossed, trackLearningMilestoneServer } from '@/lib/analytics/track';
 import { extractGradebookCourseScoreScaled } from '@/lib/coursera/courseGradeDisplay';
+import { enrollmentActivityMilliseconds } from '@/lib/coursera/enrollmentReportFields';
 import { upsertEquivalentCourseEnrollment } from '@/lib/member/courseEnrollmentAssignment';
 import {
   matchLearningPathReport,
@@ -427,8 +428,10 @@ export async function syncUserFromB4B(args: {
       const existing = resolvedByTarget.get(key);
       const reportProgress =
         typeof report.overallProgress === 'number' ? report.overallProgress : null;
-      const reportActivity =
-        typeof report.lastActivity === 'number' ? report.lastActivity : null;
+      // Coursera documents `lastActivityAt`; `lastActivity` is the legacy
+      // name. Reading only the legacy field left CourseProgress.lastActivityAt
+      // null for learners whose report carries the documented one.
+      const reportActivity = enrollmentActivityMilliseconds(report);
       resolvedByTarget.set(key, {
         courseraContentId: contentId,
         wapProgramSlug: match.wapProgramSlug,

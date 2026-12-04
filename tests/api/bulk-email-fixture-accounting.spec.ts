@@ -76,7 +76,7 @@ describe('bulk email fixture accounting', () => {
 
   it('job alerts separate in-app processing from fixture-skipped email acceptance', async () => {
     mocks.cronFindFirst.mockResolvedValue(null);
-    mocks.userFindMany.mockResolvedValue([{ id: 'member-1', email: 'fixture@example.com', fullName: 'Member', enrolledProgram: 'program-one', organizationId: 'org-a' }]);
+    mocks.userFindMany.mockResolvedValue([{ id: 'member-1', email: 'fixture@example.com', fullName: 'Member', enrolledProgram: 'program-one', organizationId: 'org-a', notificationsUpdates: true, courseEnrollments: [] }]);
     mocks.jobFindMany.mockResolvedValue([{ id: 'job-1', title: 'Role', location: 'Remote', employer: { companyName: 'Employer' } }]);
     mocks.jobEmail.mockResolvedValue({ ok: false, skipped: true, error: 'fixture_recipient' });
 

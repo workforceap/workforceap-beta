@@ -95,6 +95,13 @@ export async function sendDuePlacementSurveys(
 
     const placements = await prisma.placementRecord.findMany({
       where: {
+        // A deleted account, or a placement already known to have ended, gets
+        // no "how is the new job going?" survey.
+        user: { deletedAt: null },
+        AND: [
+          { OR: [{ retentionStatus: null }, { retentionStatus: { not: 'separated' } }] },
+          { OR: [{ retentionDecision: null }, { retentionDecision: { not: 'not_retained' } }] },
+        ],
         OR: [
           {
             placedAt: { gte, lte },

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { prisma } from '@/lib/db/prisma';
 import { sendCourseAccountabilityEmail } from '@/lib/email';
 import { withCronLogging } from '@/lib/cron/withCronLogging';
@@ -37,7 +38,9 @@ async function handle(_request: Request) {
       createdAt: { gte: sevenDaysAgo, lte: fiveDaysAgo },
       isPrimary: true,
       fundingSource: null,
-      user: { deletedAt: null, courseraEnrollmentApproved: false },
+      // Members who kept "Training reminders" on only: staff, partner and
+      // employer accounts holding an enrollment row are never nudged.
+      user: { deletedAt: null, courseraEnrollmentApproved: false, notificationsReminders: true, ...MEMBER_ONLY_WHERE },
     },
     select: {
       id: true,

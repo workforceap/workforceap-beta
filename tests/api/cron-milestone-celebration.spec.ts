@@ -183,12 +183,35 @@ describe('GET /api/cron/milestone-celebration', () => {
             email: true,
             fullName: true,
             organizationId: true,
+            notificationsUpdates: true,
             courseEnrollments: { select: { programSlug: true, curriculumVersion: true } },
           },
         },
       },
       take: 100,
     });
+  });
+
+  it('awards the program points but sends no email to a member who turned off updates', async () => {
+    mocks.findMany
+      .mockResolvedValueOnce([
+        completion({
+          user: {
+            email: 'member@example.com',
+            fullName: 'Ada Lovelace',
+            organizationId: 'org-1',
+            notificationsUpdates: false,
+            courseEnrollments: [{ programSlug: 'cyber', curriculumVersion: 'v2' }],
+          },
+        }),
+      ])
+      .mockResolvedValueOnce([{ programSlug: 'cyber', courseSlug: 'course-a' }]);
+
+    const json = await (await GET(request())).json();
+
+    expect(mocks.awardPoints).toHaveBeenCalledTimes(1);
+    expect(json).toMatchObject({ sent: 0, pointsAwardedCount: 1 });
+    expect(mocks.sendCert).not.toHaveBeenCalled();
   });
 
   it('sends 0 full-program cert emails and awards 0 certification_earned points when only 1 of N courses is complete', async () => {

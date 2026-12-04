@@ -35,7 +35,10 @@ export type MemberProgramTrainingView = {
   hasStartedTraining: boolean;
   /** At least one catalog course counts as fully complete (CourseProgress.COMPLETED). */
   hasCompletedFirstCourse: boolean;
-  /** Latest touch from `CourseProgress` / rollup; null if no rows exist yet. */
+  /**
+   * Latest training touch: `CourseProgress`, the program rollup, live B4B
+   * enrollment reports and `CourseraCourseProgress`; null if none exist yet.
+   */
   lastTrainingActivityAt: Date | null;
   /** Mean of catalog-course grades where `CourseProgress.score_scaled` is set (xAPI / B4B / CSV promote). */
   averageGradePercentDisplay: number | null;
@@ -112,7 +115,7 @@ export async function loadMemberProgramTrainingView(args: {
     : null;
   const courseList = validatedCourseList?.courses ?? program.courses;
 
-  const [rows, rollup] = await Promise.all([
+  const [rows, rollup, courseraActivity] = await Promise.all([
     prisma.courseProgress.findMany({
       take: 500,
       where: { userId: args.userId, programSlug: { in: programSlugs } },
@@ -131,6 +134,19 @@ export async function loadMemberProgramTrainingView(args: {
       orderBy: { lastUpdatedAt: 'desc' },
       select: { lastUpdatedAt: true },
     }),
+    // Coursera's per-course report rows (CSV import / enterprise export) carry
+    // the learner's own activity time. A learner studying daily on Coursera
+    // with no fresh CourseProgress row must not read as idle (Olubodun A.,
+    // #2991 follow-up). Best effort: an extra signal never breaks the view.
+    Promise.resolve()
+      .then(() =>
+        prisma.courseraCourseProgress.findMany({
+          take: 100,
+          where: { userId: args.userId, isRemovedFromProgram: false },
+          select: { lastActivityTime: true, completionTime: true },
+        }),
+      )
+      .catch(() => [] as Array<{ lastActivityTime: Date | null; completionTime: Date | null }>),
   ]);
 
   let lastTrainingActivityAt: Date | null = null;
@@ -145,6 +161,13 @@ export async function loadMemberProgramTrainingView(args: {
       lastTrainingActivityAt = rollup.lastUpdatedAt;
     }
   }
+  for (const row of courseraActivity ?? []) {
+    for (const at of [row.lastActivityTime, row.completionTime]) {
+      if (at && (!lastTrainingActivityAt || at > lastTrainingActivityAt)) {
+        lastTrainingActivityAt = at;
+      }
+    }
+  }
 
   const reconciliation = reconcileProgramProgress({
     validatedCourses: courseList,
@@ -156,6 +179,23 @@ export async function loadMemberProgramTrainingView(args: {
       status: row.status,
     })),
   });
+  // Live B4B enrollment reports carry per-course activity too. The at-risk
+  // scorer and the G5 retention classifier both read lastTrainingActivityAt,
+  // so ignoring these left B4B-only learners looking idle and sent them
+  // "come back" / "stuck" emails.
+  for (const reconciled of reconciliation.rows) {
+    const providerActivity = reconciled.courseraCourseId
+      ? args.b4bProgress?.get(reconciled.courseraCourseId)?.lastActivityAt ?? null
+      : null;
+    if (
+      providerActivity instanceof Date
+      && Number.isFinite(providerActivity.getTime())
+      && (!lastTrainingActivityAt || providerActivity > lastTrainingActivityAt)
+    ) {
+      lastTrainingActivityAt = providerActivity;
+    }
+  }
+
   const localBySlug = new Map(rows.map((row) => [row.courseSlug, row]));
   const localByCourseId = new Map(
     rows.filter((row) => Boolean(row.courseId)).map((row) => [row.courseId as string, row]),

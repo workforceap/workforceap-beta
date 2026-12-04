@@ -21,7 +21,6 @@ export type StaleTrainingCronResult = {
   newlyFlagged: number;
   cleared: number;
   unchangedStale: number;
-  reStamped: number;
 };
 
 async function loadActiveCourseEnrollments() {
@@ -54,12 +53,19 @@ async function loadActiveCourseEnrollments() {
 
 /**
  * Members with `CourseEnrollment` whose per-program `CourseProgress` has not
- * been updated in {@link STALE_DAYS} get `User.staleTrainingDetectedAt` set (once).
- * Cleared when progress is fresh or program appears complete via rollup.
- * Already-stale members get their timestamp re-stamped each run so the
- * re-sync cron sees them as still needing attention.
+ * been updated in {@link STALE_DAYS}, and who show no Coursera report activity
+ * (`CourseraCourseProgress.lastActivityTime` / `completionTime`) in that
+ * window either, get `User.staleTrainingDetectedAt` set once. The timestamp is
+ * the first detection and is never moved forward while the member stays
+ * stale: `classifyMember` and the attention rules measure "stalled for N days"
+ * from it, so re-stamping it daily kept that age at 0.
  *
- * Batched query version: replaces per-enrollment N+1 with 4-6 total queries.
+ * Only members whose Coursera enrollment is approved can be stale. A member
+ * still waiting on funding approval cannot start training, so the flag is
+ * never set for them and is cleared if an earlier run set it.
+ *
+ * Cleared when progress is fresh or the program appears complete via rollup.
+ * Batched query version: replaces per-enrollment N+1 with a handful of queries.
  */
 export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCronResult> {
   const cutoff = new Date(Date.now() - STALE_DAYS * 86_400_000);
@@ -67,7 +73,7 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
   const enrollments = await loadActiveCourseEnrollments();
 
   if (enrollments.length === 0) {
-    return { enrollmentsChecked: 0, newlyFlagged: 0, cleared: 0, unchangedStale: 0, reStamped: 0 };
+    return { enrollmentsChecked: 0, newlyFlagged: 0, cleared: 0, unchangedStale: 0 };
   }
 
   const enrollmentScopes = Array.from(
@@ -145,24 +151,40 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
     }
   }
 
-  // Batch 3: staleTrainingDetectedAt for all enrolled users
+  // Batch 3: staleTrainingDetectedAt + funding approval for all enrolled users
   const userIds = [...new Set(enrollments.map((e) => e.userId))];
   const users = await prisma.user.findMany({
     where: { id: { in: userIds } },
-    select: { id: true, staleTrainingDetectedAt: true },
+    select: { id: true, staleTrainingDetectedAt: true, courseraEnrollmentApproved: true },
   });
   const userMap = new Map(users.map((u) => [u.id, u.staleTrainingDetectedAt]));
+  const approvedUserIds = new Set(
+    users.filter((u) => u.courseraEnrollmentApproved === true).map((u) => u.id),
+  );
+
+  // Batch 4: latest Coursera report activity per user. Report rows are keyed
+  // by Coursera's program, not ours, so any recent activity counts for the
+  // member as a whole: a learner studying on Coursera is not stalled.
+  const courseraActivity = await prisma.courseraCourseProgress.groupBy({
+    by: ['userId'],
+    where: { userId: { in: userIds }, isRemovedFromProgram: false },
+    _max: { lastActivityTime: true, completionTime: true },
+  });
+  const usersActiveOnCoursera = new Set<string>();
+  for (const row of courseraActivity) {
+    if (!row.userId) continue;
+    const latest = [row._max.lastActivityTime, row._max.completionTime]
+      .filter((d): d is Date => d instanceof Date)
+      .reduce<Date | null>((max, d) => (!max || d > max ? d : max), null);
+    if (latest && latest >= cutoff) usersActiveOnCoursera.add(row.userId);
+  }
 
   let newlyFlagged = 0;
   let cleared = 0;
   let unchangedStale = 0;
-  let reStamped = 0;
 
   const toClear = new Set<string>();
   const toFlag = new Set<string>();
-  // Members already flagged as stale who are still stale: re-stamp so the
-  // re-sync cron sees them as pending on every check cycle.
-  const toReStamp = new Set<string>();
   const usersWithStaleIncompleteEnrollment = new Set<string>();
 
   for (const { userId, programSlug, curriculumVersion } of enrollments) {
@@ -181,7 +203,10 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
   // first, then choose exactly one action for the member. Any stale incomplete
   // enrollment wins over another enrollment that is fresh or complete.
   for (const userId of userIds) {
-    const shouldBeStale = usersWithStaleIncompleteEnrollment.has(userId);
+    const shouldBeStale =
+      approvedUserIds.has(userId)
+      && !usersActiveOnCoursera.has(userId)
+      && usersWithStaleIncompleteEnrollment.has(userId);
     const alreadyStale = userMap.get(userId);
     if (!shouldBeStale) {
       if (alreadyStale) toClear.add(userId);
@@ -189,17 +214,16 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
     }
 
     if (alreadyStale) {
-      // Member is still stale — re-stamp staleTrainingDetectedAt so the
-      // downstream re-sync cron keeps picking them up for another sync attempt.
+      // Still stale: keep the first detection date so "stalled for N days"
+      // keeps counting.
       unchangedStale += 1;
-      toReStamp.add(userId);
       continue;
     }
 
     toFlag.add(userId);
   }
 
-  // Batch 4: clear stale flag where needed
+  // Batch 5: clear stale flag where needed
   if (toClear.size > 0) {
     const clearRes = await prisma.user.updateMany({
       where: { id: { in: [...toClear] }, staleTrainingDetectedAt: { not: null } },
@@ -208,7 +232,7 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
     cleared = clearRes.count;
   }
 
-  // Batch 5: set stale flag for newly-stale members (only where not yet set)
+  // Batch 6: set stale flag for newly-stale members (only where not yet set)
   if (toFlag.size > 0) {
     const flagRes = await prisma.user.updateMany({
       where: { id: { in: [...toFlag] }, staleTrainingDetectedAt: null },
@@ -217,20 +241,10 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
     newlyFlagged = flagRes.count;
   }
 
-  // Batch 6: re-stamp already-stale members so re-sync cron picks them up again
-  if (toReStamp.size > 0) {
-    const reStampRes = await prisma.user.updateMany({
-      where: { id: { in: [...toReStamp] }, staleTrainingDetectedAt: { not: null } },
-      data: { staleTrainingDetectedAt: new Date() },
-    });
-    reStamped = reStampRes.count;
-  }
-
   return {
     enrollmentsChecked: enrollments.length,
     newlyFlagged,
     cleared,
     unchangedStale,
-    reStamped,
   };
 }

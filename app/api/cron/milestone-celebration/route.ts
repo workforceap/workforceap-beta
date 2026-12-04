@@ -61,6 +61,7 @@ async function handle(_req: NextRequest) {
           email: true,
           fullName: true,
           organizationId: true,
+          notificationsUpdates: true,
           courseEnrollments: { select: { programSlug: true, curriculumVersion: true } },
         },
       },
@@ -134,6 +135,9 @@ async function handle(_req: NextRequest) {
       // program certificate was already celebrated on a prior run, or the
       // award itself failed — either way, don't resend.
       if (!pointsResult.awarded) continue;
+
+      // The points stand; the email honours "Updates from WorkforceAP".
+      if (completion.user.notificationsUpdates === false) continue;
 
       // Only include real, consented testimonials in member-facing email.
       // Static testimonials are kept empty until real, consented quotes are

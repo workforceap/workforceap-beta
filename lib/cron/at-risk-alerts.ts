@@ -17,6 +17,7 @@
  * different question and shares the weekly route.
  */
 
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { prisma } from '@/lib/db/prisma';
 import { CRON_SCOPED_LOOKUP_CAP } from '@/lib/db/scanCaps';
 import {
@@ -106,6 +107,11 @@ export async function runMemberRetentionNudges(pacer: BulkEmailCronPacer): Promi
     take: 500,
     where: {
       deletedAt: null,
+      // "Training reminders" opt-out, same as inactive-nudge / inactivity-nudge.
+      notificationsReminders: true,
+      // Check-in / come-back / stuck copy is written for learners: staff,
+      // partner, employer and role-less accounts are never nudged.
+      ...MEMBER_ONLY_WHERE,
       // Never-placed members get the full G5 retention loop. Placed members
       // are normally excluded (they have a counselor-tracked placement
       // journey instead), but a placement marked separated/not-retained

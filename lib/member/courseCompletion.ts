@@ -55,6 +55,7 @@ export async function completeMemberCourse(args: {
       email: true,
       fullName: true,
       organizationId: true,
+      notificationsUpdates: true,
       courseEnrollments: {
         select: { programSlug: true, curriculumVersion: true },
       },
@@ -246,17 +247,25 @@ export async function completeMemberCourse(args: {
       console.error('[course-completion] partner email failed:', error);
     }
 
-    try {
-      const memberDelivery = await runBulkEmailOperation(() => sendCourseCompletedEmail({
-        to: dbUser.email,
-        fullName: dbUser.fullName,
-        courseName: matchedCourse.name,
-      }));
-      if (memberDelivery && typeof memberDelivery === 'object' && 'skipped' in memberDelivery && memberDelivery.skipped) {
-        console.warn('[course-completion] member email skipped before provider acceptance');
+    // The final course of a program is celebrated once, by the program
+    // certificate email from /api/cron/milestone-celebration (next morning,
+    // with the +25 points). Sending "You completed <course>" as well meant up
+    // to three celebration emails for one event. Earlier courses still get
+    // their per-course email. Both honour "Updates from WorkforceAP".
+    const programCelebrationFollows = Boolean(program) && milestoneTransitions.includes('program_completed');
+    if (dbUser.notificationsUpdates !== false && !programCelebrationFollows) {
+      try {
+        const memberDelivery = await runBulkEmailOperation(() => sendCourseCompletedEmail({
+          to: dbUser.email,
+          fullName: dbUser.fullName,
+          courseName: matchedCourse.name,
+        }));
+        if (memberDelivery && typeof memberDelivery === 'object' && 'skipped' in memberDelivery && memberDelivery.skipped) {
+          console.warn('[course-completion] member email skipped before provider acceptance');
+        }
+      } catch (error) {
+        console.error('[course-completion] member email failed:', error);
       }
-    } catch (error) {
-      console.error('[course-completion] member email failed:', error);
     }
 
     await createNotification({
