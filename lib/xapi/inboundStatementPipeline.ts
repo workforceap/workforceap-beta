@@ -2,6 +2,7 @@ import 'server-only';
 
 import { isAdmin } from '@/lib/auth/roles';
 import { completeMemberCourse } from '@/lib/member/courseCompletion';
+import { evaluateModuleCompletion } from '@/lib/member/moduleCompletion';
 import { upsertCourseProgressFromXapiStatement } from '@/lib/member/courseProgress';
 import { resolveStaffTrainingPreviewProgramSlug } from '@/lib/member/staffTrainingProgramFallback';
 import { dailyStudyAwardKey } from '@/lib/member/dailyStudyPoints';
@@ -20,6 +21,22 @@ import { detectTrainingMilestone } from '@/lib/milestoneCascade/detectCompletion
 import { resolveInboundCourseScopes } from '@/lib/xapi/resolveInboundCourseScopes';
 import { xapiLearnerActivityAt } from '@/lib/xapi/activityTimestamp';
 
+/** Item id from a Coursera object URL (`.../item/<id>`). Course URLs return null. */
+function itemIdFromObjectId(objectId: string | null | undefined): string | null {
+  if (!objectId) return null;
+  const match = objectId.match(/\/item\/([^/?#]+)/);
+  return match?.[1] ?? null;
+}
+
+/** An item statement counts as complete on the same verbs and result flags as a course. */
+function isItemCompletion(parsed: ParsedXapiStatement): boolean {
+  const verbId = (parsed.verbId ?? '').toLowerCase();
+  return verbId.includes('completed')
+    || verbId.includes('passed')
+    || parsed.resultCompletion === true
+    || parsed.resultSuccess === true;
+}
+
 export type InboundStatementRunResult = {
   completions: Array<Record<string, unknown>>;
   /** Durable classification, also available when a statement has only a hash. */
@@ -37,6 +54,11 @@ export async function handleInboundParsedStatement(
     statementHash?: string | null;
     expectedUserId?: string | null;
     requireOrganizationId?: boolean;
+    /**
+     * Only the live xAPI POST sets this. Replay, auto-heal and backfill leave
+     * it unset so a historical item completion cannot send a module email.
+     */
+    live?: boolean;
   } = {},
 ): Promise<InboundStatementRunResult> {
   const completions: Array<Record<string, unknown>> = [];
@@ -189,6 +211,22 @@ export async function handleInboundParsedStatement(
   }
 
   if (!isXapiCompletionVerb(parsed)) {
+    if (options.live && parsed.activityType === 'item') {
+      const itemId = itemIdFromObjectId(parsed.courseObjectId);
+      const itemCompleted = isItemCompletion(parsed);
+      if (itemId && itemCompleted && parsed.courseraCourseId) {
+        await evaluateModuleCompletion({
+          userId: resolvedUser.userId,
+          courseraCourseId: parsed.courseraCourseId,
+          itemId,
+          learnerActivityAt: xapiLearnerActivityAt(parsed.timestamp),
+          source: 'coursera-webhook',
+          live: true,
+        }).catch((error) => {
+          console.error('[inboundStatementPipeline] module completion failed:', error);
+        });
+      }
+    }
     let progressWritten = false;
     for (const scope of inboundScopes) {
       const progress = await upsertCourseProgressFromXapiStatement({

@@ -11,6 +11,7 @@ import { captureApiError } from '@/lib/observability/captureApiError';
 export type NotificationType =
   | 'message'
   | 'course_complete'
+  | 'module_complete'
   | 'job_match'
   | 'survey_due'
   | 'task_assigned'
