@@ -166,8 +166,10 @@ Recognising a leading bare `Optional` word then removed three more (10,019 →
 Unstructured data" and `BVQjE` "Optional refresher: Alex and the importance of
 data ethics".
 
-Titles that only END in `(Optional)` (17 items, for example
-`DLU0O` "Using Git Commands from your Desktop (Optional)") are still required.
+Seventeen required items still mention "optional" somewhere other than the start
+of the title: 13 end in `(Optional)` (for example `DLU0O` "Using Git Commands
+from your Desktop (Optional)"), 3 read `Activity: Optional - …` (for example
+`bCdzo`), and `YZ0rq` is "About this optional assignment". They stay required.
 The rule matches leading markers only; widen it or add `REQUIRED_OVERRIDES`
 entries if those should not gate module completion.
 
