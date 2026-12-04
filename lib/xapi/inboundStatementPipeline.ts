@@ -221,6 +221,7 @@ export async function handleInboundParsedStatement(
           itemId,
           learnerActivityAt: xapiLearnerActivityAt(parsed.timestamp),
           source: 'coursera-webhook',
+          organizationId: expectedOrganizationId ?? dbUser.organizationId,
           live: true,
         }).catch((error) => {
           console.error('[inboundStatementPipeline] module completion failed:', error);

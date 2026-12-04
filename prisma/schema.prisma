@@ -2759,6 +2759,10 @@ model ModuleCompletionNotice {
   claimedAt         DateTime  @default(now()) @map("claimed_at")
   sentAt            DateTime? @map("sent_at")
   emailStatus       String?   @map("email_status")
+  /// Set only after createNotification reports the in-app row was inserted.
+  noticeCreatedAt   DateTime? @map("notice_created_at")
+  /// Lease for creating the in-app notice; a stale lease may be retaken.
+  noticeClaimedAt   DateTime? @map("notice_claimed_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -3443,6 +3447,7 @@ model CourseraCurriculumCourseMapping {
 model CourseraIdentityMapping {
   id               String    @id @default(uuid())
   userId           String    @map("user_id")
+  organizationId   String    @map("organization_id")
   courseraEmail    String?   @map("coursera_email")
   actorIdentifier  String?   @map("actor_identifier")
   actorHomePage    String?   @map("actor_home_page")
@@ -3454,6 +3459,7 @@ model CourseraIdentityMapping {
   updatedAt        DateTime  @updatedAt @map("updated_at")
 
   @@index([userId])
+  @@index([organizationId])
   @@index([actorIdentifier, actorHomePage])
   @@map("coursera_identity_mappings")
 }

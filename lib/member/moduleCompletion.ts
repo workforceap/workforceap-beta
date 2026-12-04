@@ -14,9 +14,10 @@ import { runBulkEmailOperation } from '@/lib/email/pacing';
 import { sendModuleCompletedEmail as sendModuleCompletedEmailDefault } from '@/lib/email';
 import { createNotification as createNotificationDefault } from '@/lib/notifications/create';
 
-export type ModuleCompletionDeps = {
+type ModuleCompletionDeps = {
   send?: typeof sendModuleCompletedEmailDefault;
   notify?: typeof createNotificationDefault;
+  now?: () => Date;
 };
 
 /**
@@ -52,6 +53,8 @@ export type EvaluateModuleCompletionArgs = {
   itemId: string | null | undefined;
   learnerActivityAt?: Date | null;
   source: ModuleCompletionSource;
+  /** Organization the inbound pipeline already resolved for this statement. */
+  organizationId: string;
   /** Only a live inbound item completion may send. Defaults to false. */
   live?: boolean;
 };
@@ -66,8 +69,15 @@ export type ModuleCompletionDecision =
   | 'duplicate'
   | 'opted-out'
   | 'deleted'
+  | 'other-organization'
   | 'sent'
   | 'send-failed';
+
+type LearnerIdentity = {
+  email: string | null;
+  accountName: string | null;
+  homePage: string | null;
+};
 
 type ModuleCompletionDb = {
   user: {
@@ -79,6 +89,7 @@ type ModuleCompletionDb = {
         deletedAt: true;
         notificationsUpdates: true;
         enrolledProgram: true;
+        organizationId: true;
         courseEnrollments: { select: { programSlug: true; isPrimary: true } };
       };
     }): Promise<{
@@ -87,18 +98,20 @@ type ModuleCompletionDb = {
       deletedAt: Date | null;
       notificationsUpdates: boolean;
       enrolledProgram: string | null;
+      organizationId: string;
       courseEnrollments: Array<{ programSlug: string; isPrimary: boolean }>;
     } | null>;
   };
   courseraIdentityMapping: {
     findMany(args: {
-      where: { userId: string };
-      select: { courseraEmail: true; actorIdentifier: true };
-    }): Promise<Array<{ courseraEmail: string | null; actorIdentifier: string | null }>>;
+      where: { userId: string; organizationId: string };
+      select: { courseraEmail: true; actorIdentifier: true; actorHomePage: true };
+    }): Promise<Array<{ courseraEmail: string | null; actorIdentifier: string | null; actorHomePage: string | null }>>;
   };
   xapiStatement: {
     findMany(args: {
       where: {
+        organizationId: string;
         courseId: string;
         courseItemId: { in: string[] };
         OR: Array<Record<string, unknown>>;
@@ -117,38 +130,80 @@ type ModuleCompletionDb = {
         courseraCourseId: string;
         moduleKey: string;
         contentVersion: string;
+        claimedAt: Date;
+        emailStatus: string;
       };
       skipDuplicates: true;
     }): Promise<{ count: number }>;
     updateMany(args: {
-      where: {
-        userId: string;
-        programSlug: string;
-        courseSlug: string;
-        moduleKey: string;
-        sentAt: null;
-      };
-      data: { sentAt?: Date; emailStatus: string };
-    }): Promise<{ count: number }>;
-    deleteMany(args: {
-      where: {
-        userId: string;
-        programSlug: string;
-        courseSlug: string;
-        moduleKey: string;
-        sentAt: null;
+      where: Record<string, unknown>;
+      data: {
+        sentAt?: Date;
+        emailStatus?: string;
+        claimedAt?: Date;
+        contentVersion?: string;
+        noticeClaimedAt?: Date | null;
+        noticeCreatedAt?: Date;
       };
     }): Promise<{ count: number }>;
+    deleteMany(args: { where: Record<string, unknown> }): Promise<{ count: number }>;
+  };
+  notification: {
+    findFirst(args: {
+      where: Record<string, unknown>;
+      select: { id: true };
+    }): Promise<{ id: string } | null>;
   };
 };
 
-/** Statements store the actor, not the portal user id. Match the portal email plus mapped Coursera emails and account names. */
-function completionIdentityFilter(identities: readonly string[]): Array<Record<string, unknown>> {
-  const unique = [...new Set(identities.map((value) => value.trim().toLowerCase()).filter(Boolean))];
-  return unique.flatMap((value) => [
-    { actorEmail: { equals: value, mode: 'insensitive' as const } },
-    { actorAccountName: { equals: value, mode: 'insensitive' as const } },
-  ]);
+/** A stranded claim older than this may be taken by the next live event. */
+const CLAIM_LEASE_MS = 15 * 60 * 1000;
+
+/** Only these claims may be retaken. 'opted_out', 'sent' and 'skipped' are terminal. */
+const RETRYABLE_EMAIL_STATUS = [null, 'pending'] as const;
+
+/** Terminal: updates were off when the module completed. Never retaken or backfilled. */
+const OPTED_OUT_STATUS = 'opted_out';
+
+function normalizeEmail(value: string | null | undefined): string | null {
+  const trimmed = value?.trim().toLowerCase() ?? '';
+  return trimmed || null;
+}
+
+function normalizeAccount(value: string | null | undefined): string | null {
+  const trimmed = value?.trim() ?? '';
+  return trimmed || null;
+}
+
+/**
+ * Email identities match actorEmail (persisted lowercased). Account identities
+ * match actorAccountName and actorHomePage together, exactly as
+ * lib/xapi/mappings.ts getMappingByActorInOrg pairs them:
+ * `actor_identifier = name AND COALESCE(actor_home_page, '') = homePage`.
+ * persistXapiStatement stores an empty homepage as null, so a mapping without
+ * a homepage matches only statements whose homepage is null.
+ */
+function completionIdentityFilter(identities: readonly LearnerIdentity[]): Array<Record<string, unknown>> {
+  const clauses: Array<Record<string, unknown>> = [];
+  const seen = new Set<string>();
+  for (const identity of identities) {
+    const email = normalizeEmail(identity.email);
+    if (email && !seen.has(`email:${email}`)) {
+      seen.add(`email:${email}`);
+      clauses.push({ actorEmail: { equals: email, mode: 'insensitive' as const } });
+    }
+    const accountName = normalizeAccount(identity.accountName);
+    if (!accountName) continue;
+    const homePage = normalizeAccount(identity.homePage);
+    const accountKey = `account:${accountName}|${homePage ?? ''}`;
+    if (seen.has(accountKey)) continue;
+    seen.add(accountKey);
+    clauses.push({
+      actorAccountName: accountName,
+      actorHomePage: homePage,
+    });
+  }
+  return clauses;
 }
 
 /** Verbs and result flags that count as an item completion, matching statementModel. */
@@ -176,17 +231,20 @@ function isFinalCountedModule(
 
 async function completedItemIdsFor(
   db: ModuleCompletionDb,
-  identities: readonly string[],
+  organizationId: string,
+  identities: readonly LearnerIdentity[],
   courseraCourseId: string,
   itemIds: readonly string[],
 ): Promise<Set<string>> {
-  if (itemIds.length === 0 || identities.length === 0) return new Set();
+  const identity = completionIdentityFilter(identities);
+  if (itemIds.length === 0 || identity.length === 0) return new Set();
   const rows = await db.xapiStatement.findMany({
     where: {
+      organizationId,
       courseId: courseraCourseId,
       courseItemId: { in: [...itemIds] },
       OR: itemCompletionWhere(),
-      AND: [{ OR: completionIdentityFilter(identities) }],
+      AND: [{ OR: identity }],
     },
     select: { courseItemId: true },
     distinct: ['courseItemId'],
@@ -210,6 +268,7 @@ export async function evaluateModuleCompletion(
 ): Promise<{ decision: ModuleCompletionDecision }> {
   const sendModuleCompletedEmail = deps.send ?? sendModuleCompletedEmailDefault;
   const createNotification = deps.notify ?? createNotificationDefault;
+  const now = deps.now ?? (() => new Date());
   try {
     if (args.live !== true) return { decision: 'not-live' };
     const courseraCourseId = args.courseraCourseId?.trim() ?? '';
@@ -232,6 +291,7 @@ export async function evaluateModuleCompletion(
         deletedAt: true,
         notificationsUpdates: true,
         enrolledProgram: true,
+        organizationId: true,
         courseEnrollments: { select: { programSlug: true, isPrimary: true } },
       },
     });
@@ -242,17 +302,26 @@ export async function evaluateModuleCompletion(
       ?? null;
     if (!programSlug) return { decision: 'no-program' };
 
+    const organizationId = args.organizationId.trim();
+    if (!organizationId || user.organizationId !== organizationId) {
+      return { decision: 'other-organization' };
+    }
+
     const mappings = await db.courseraIdentityMapping.findMany({
-      where: { userId: args.userId },
-      select: { courseraEmail: true, actorIdentifier: true },
+      where: { userId: args.userId, organizationId },
+      select: { courseraEmail: true, actorIdentifier: true, actorHomePage: true },
     });
-    const identities = [
-      user.email,
-      ...mappings.flatMap((row) => [row.courseraEmail, row.actorIdentifier]),
-    ].filter((value): value is string => Boolean(value));
+    const identities: LearnerIdentity[] = [
+      { email: user.email, accountName: null, homePage: null },
+      ...mappings.map((row) => ({
+        email: row.courseraEmail,
+        accountName: row.actorIdentifier,
+        homePage: row.actorHomePage,
+      })),
+    ];
 
     const allRequired = course.modules.flatMap((mod) => requiredItemIds(mod));
-    const done = await completedItemIdsFor(db, identities, courseraCourseId, allRequired);
+    const done = await completedItemIdsFor(db, organizationId, identities, courseraCourseId, allRequired);
     if (!moduleIsComplete(required, done)) return { decision: 'incomplete' };
 
     const completedModuleKeys = new Set(
@@ -270,32 +339,122 @@ export async function evaluateModuleCompletion(
       courseSlug: course.courseSlug,
       moduleKey: current.moduleKey,
     };
-    let claimed = 0;
+
+    /**
+     * The in-app notice has its own lease (noticeClaimedAt) and done marker
+     * (noticeCreatedAt), set only after the row exists. It is attempted only
+     * once the email is stamped (sentAt not null), so retrying it never
+     * re-enters the email path. A stale notice lease is retaken like the email
+     * lease. Before inserting, an existing module_complete row for the same
+     * module is reused, so a crash after the insert does not create a second.
+     */
+    const deliverMissingNotice = async (): Promise<void> => {
+      try {
+        const noticeAt = now();
+        const reserved = await db.moduleCompletionNotice.updateMany({
+          where: {
+            ...claimKey,
+            sentAt: { not: null },
+            noticeCreatedAt: null,
+            AND: [{
+              OR: [
+                { noticeClaimedAt: null },
+                { noticeClaimedAt: { lt: new Date(noticeAt.getTime() - CLAIM_LEASE_MS) } },
+              ],
+            }],
+          },
+          data: { noticeClaimedAt: noticeAt },
+        });
+        if (reserved.count !== 1) return;
+
+        const existing = await db.notification.findFirst({
+          where: {
+            userId: args.userId,
+            type: 'module_complete',
+            AND: [
+              { data: { path: ['courseSlug'], equals: course.courseSlug } },
+              { data: { path: ['moduleKey'], equals: current.moduleKey } },
+            ],
+          },
+          select: { id: true },
+        });
+        let created = Boolean(existing);
+        if (!created) {
+          // createNotification swallows insert errors and resolves { ok: false }.
+          const result = await createNotification({
+            userId: args.userId,
+            type: 'module_complete',
+            title: `Module complete: ${current.name}`,
+            body: `You finished ${current.name} in ${course.courseName}.`,
+            data: {
+              programSlug,
+              courseSlug: course.courseSlug,
+              moduleKey: current.moduleKey,
+              link: '/dashboard/program',
+            },
+          }).catch((error: unknown) => {
+            console.error('[module-completion] in-app notification failed:', error);
+            return { ok: false };
+          });
+          created = result?.ok === true;
+        }
+        await db.moduleCompletionNotice.updateMany({
+          where: { ...claimKey, noticeClaimedAt: noticeAt, noticeCreatedAt: null },
+          data: created ? { noticeCreatedAt: now() } : { noticeClaimedAt: null },
+        });
+      } catch (error) {
+        // A failed release leaves the notice lease to expire; the next live
+        // event retries the notice only.
+        console.error('[module-completion] in-app notice bookkeeping failed:', error);
+      }
+    };
+
+    // Opt-out is decided when the claim is written, so it is terminal in the
+    // same statement: no later failure can leave it retryable.
+    const claimStatus = user.notificationsUpdates ? 'pending' : OPTED_OUT_STATUS;
+    const claimedAt = now();
+    let ownsClaim = false;
     try {
       const claim = await db.moduleCompletionNotice.createMany({
         data: {
           ...claimKey,
           courseraCourseId,
           contentVersion: course.contentVersion,
+          claimedAt,
+          emailStatus: claimStatus,
         },
         skipDuplicates: true,
       });
-      claimed = claim.count;
+      ownsClaim = claim.count === 1;
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        return { decision: 'duplicate' };
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
+        throw error;
       }
-      throw error;
     }
-    if (claimed === 0) return { decision: 'duplicate' };
+    if (!ownsClaim) {
+      // A crash after the claim, or a delete that failed after a transient
+      // send error, leaves sentAt null. Only a lease older than the window and
+      // still pending (never opted_out/sent/skipped) may be taken, and only by
+      // this single conditional update, so exactly one caller wins.
+      const retaken = await db.moduleCompletionNotice.updateMany({
+        where: {
+          ...claimKey,
+          sentAt: null,
+          claimedAt: { lt: new Date(claimedAt.getTime() - CLAIM_LEASE_MS) },
+          AND: [{ OR: RETRYABLE_EMAIL_STATUS.map((emailStatus) => ({ emailStatus })) }],
+        },
+        data: { claimedAt, contentVersion: course.contentVersion, emailStatus: claimStatus },
+      });
+      ownsClaim = retaken.count === 1;
+    }
+    if (!ownsClaim) {
+      await deliverMissingNotice();
+      return { decision: 'duplicate' };
+    }
 
-    if (!user.notificationsUpdates) {
-      // Keep the claim (sentAt stays null). emailStatus records why nothing
-      // was sent, and a later preference change must not backfill it.
-      await db.moduleCompletionNotice.updateMany({
-        where: { ...claimKey, sentAt: null },
-        data: { emailStatus: 'opted-out' },
-      }).catch(() => undefined);
+    if (claimStatus === OPTED_OUT_STATUS) {
+      // Terminal. sentAt stays null and the lease never retakes this row, even
+      // if the learner later turns updates back on. No email, no notice.
       return { decision: 'opted-out' };
     }
 
@@ -325,8 +484,10 @@ export async function evaluateModuleCompletion(
 
     const transient = !delivery.ok && delivery.skipped !== true;
     if (transient) {
+      // Release only our own claim. If this delete fails, the lease expires
+      // and a later live event retakes it.
       await db.moduleCompletionNotice.deleteMany({
-        where: { ...claimKey, sentAt: null },
+        where: { ...claimKey, sentAt: null, claimedAt },
       }).catch((error) => {
         console.error('[module-completion] failed to release claim:', error);
       });
@@ -344,21 +505,7 @@ export async function evaluateModuleCompletion(
       console.error('[module-completion] sent but could not stamp sentAt:', error);
     });
 
-    await createNotification({
-      userId: args.userId,
-      type: 'module_complete',
-      title: `Module complete: ${current.name}`,
-      body: `You finished ${current.name} in ${course.courseName}.`,
-      data: {
-        programSlug,
-        courseSlug: course.courseSlug,
-        moduleKey: current.moduleKey,
-        link: '/dashboard/program',
-      },
-    }).catch((error: unknown) => {
-      console.error('[module-completion] in-app notification failed:', error);
-    });
-
+    await deliverMissingNotice();
     return { decision: 'sent' };
   } catch (error) {
     console.error('[module-completion] evaluation failed:', error);

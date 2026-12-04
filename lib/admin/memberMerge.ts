@@ -1006,7 +1006,13 @@ export async function executeMemberMerge(
       if (rowSent && !existingSent) {
         await tx.moduleCompletionNotice.update({
           where: { id: existing.id },
-          data: { sentAt: row.sentAt, emailStatus: row.emailStatus, contentVersion: row.contentVersion },
+          data: {
+            sentAt: row.sentAt,
+            emailStatus: row.emailStatus,
+            contentVersion: row.contentVersion,
+            noticeCreatedAt: row.noticeCreatedAt,
+            noticeClaimedAt: row.noticeClaimedAt,
+          },
         });
       }
       await tx.moduleCompletionNotice.delete({ where: { id: row.id } });

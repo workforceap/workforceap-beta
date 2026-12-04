@@ -11,6 +11,8 @@ CREATE TABLE "module_completion_notices" (
     "claimed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "sent_at" TIMESTAMP(3),
     "email_status" TEXT,
+    "notice_created_at" TIMESTAMP(3),
+    "notice_claimed_at" TIMESTAMP(3),
 
     CONSTRAINT "module_completion_notices_pkey" PRIMARY KEY ("id")
 );
