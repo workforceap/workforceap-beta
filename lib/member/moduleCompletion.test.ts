@@ -638,3 +638,56 @@ test('the pipeline passes its resolved organization to the evaluator', () => {
   const call = source.slice(source.indexOf('evaluateModuleCompletion({'));
   assert.match(call.slice(0, 600), /organizationId: expectedOrganizationId \?\? dbUser\.organizationId/);
 });
+
+function completeWholeCourse(course: CourseraModuleMapCourse) {
+  for (const mod of course.modules.filter((entry) => requiredItemIds(entry).length > 0)) {
+    completeItems(requiredItemIds(mod));
+  }
+}
+
+test('a lost notice is retried after every module is complete, without a second email', async () => {
+  reset();
+  const { courseId, course, required } = firstCounted();
+  completeItems(required);
+  notifyResult = { ok: false };
+  assert.equal(await finish(courseId, required[0]!), 'sent');
+  assert.equal(noticeRow()?.noticeCreatedAt, null);
+  notifyResult = { ok: true };
+  completeWholeCourse(course);
+  assert.equal(await finish(courseId, required[0]!), 'duplicate');
+  assert.equal(sends.length, 1, 'no new email');
+  assert.equal(notifications.length, 1, 'the missing notice is created');
+  assert.ok(noticeRow()?.noticeCreatedAt instanceof Date);
+});
+
+test('a stale pending email for an earlier module is recovered after the course is fully complete', async () => {
+  reset();
+  const { courseId, course, first, required } = firstCounted();
+  completeWholeCourse(course);
+  seedClaim(course, first.moduleKey, new Date(now.getTime() - 20 * 60 * 1000), 'pending');
+  assert.equal(await finish(courseId, required[0]!), 'sent');
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0]?.idempotencyKey, `module_completed:user-1:${course.courseSlug}:${first.moduleKey}`);
+  assert.equal(notices.length, 1, 'recovery never inserts a new claim');
+  assert.equal(noticeRow()?.emailStatus, 'sent');
+  assert.equal(notifications.length, 1);
+});
+
+test('once every module is complete, a module with no claim is skipped and never claimed', async () => {
+  reset();
+  const { courseId, course } = fixtureCourse();
+  const counted = course.modules.filter((mod) => requiredItemIds(mod).length > 0);
+  const [first, ...rest] = counted;
+  completeItems(requiredItemIds(first!));
+  assert.equal(await finish(courseId, requiredItemIds(first!)[0]!), 'sent');
+  for (const mod of rest) completeItems(requiredItemIds(mod));
+  const last = rest[rest.length - 1]!;
+  assert.equal(await finish(courseId, requiredItemIds(last)[0]!), 'final-module');
+  assert.equal(sends.length, 1, 'no email for the final module');
+  assert.equal(notices.length, 1, 'no claim row for the final module');
+  assert.equal(notifications.length, 1);
+  now = new Date(now.getTime() + 60 * 60 * 1000);
+  assert.equal(await finish(courseId, requiredItemIds(last)[0]!), 'final-module');
+  assert.equal(sends.length, 1);
+  assert.equal(notices.length, 1);
+});

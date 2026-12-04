@@ -35,6 +35,10 @@ type ModuleCompletionDeps = {
  *
  * The final counted module sends no module email: once every module that has
  * at least one required item is complete, the course-completed email covers it.
+ * That rule only forbids a NEW claim. Work already claimed for a module (a
+ * stale pending email, a sent email whose in-app notice was lost) is still
+ * recovered after the course is complete, because by then every counted
+ * module looks final.
  *
  * Failures are logged and swallowed. xAPI ingestion must not see them.
  */
@@ -329,9 +333,12 @@ export async function evaluateModuleCompletion(
         .filter((mod) => moduleIsComplete(requiredItemIds(mod), done))
         .map((mod) => mod.moduleKey),
     );
-    if (isFinalCountedModule(course, current.moduleKey, completedModuleKeys)) {
-      return { decision: 'final-module' };
-    }
+    // Once every counted module is complete, every one of them looks "final".
+    // That must not strand work claimed earlier, so this does not return
+    // early: it only forbids a NEW claim below. An existing claim for this
+    // module is still recovered (stale pending email retaken under the lease,
+    // missing notice retried); only a module with no claim is skipped.
+    const isFinal = isFinalCountedModule(course, current.moduleKey, completedModuleKeys);
 
     const claimKey = {
       userId: args.userId,
@@ -348,7 +355,8 @@ export async function evaluateModuleCompletion(
      * lease. Before inserting, an existing module_complete row for the same
      * module is reused, so a crash after the insert does not create a second.
      */
-    const deliverMissingNotice = async (): Promise<void> => {
+    /** Resolves true when this call took the notice lease: an existing sent row still needed its notice. */
+    const deliverMissingNotice = async (): Promise<boolean> => {
       try {
         const noticeAt = now();
         const reserved = await db.moduleCompletionNotice.updateMany({
@@ -365,7 +373,7 @@ export async function evaluateModuleCompletion(
           },
           data: { noticeClaimedAt: noticeAt },
         });
-        if (reserved.count !== 1) return;
+        if (reserved.count !== 1) return false;
 
         const existing = await db.notification.findFirst({
           where: {
@@ -402,10 +410,12 @@ export async function evaluateModuleCompletion(
           where: { ...claimKey, noticeClaimedAt: noticeAt, noticeCreatedAt: null },
           data: created ? { noticeCreatedAt: now() } : { noticeClaimedAt: null },
         });
+        return true;
       } catch (error) {
         // A failed release leaves the notice lease to expire; the next live
         // event retries the notice only.
         console.error('[module-completion] in-app notice bookkeeping failed:', error);
+        return true;
       }
     };
 
@@ -414,21 +424,24 @@ export async function evaluateModuleCompletion(
     const claimStatus = user.notificationsUpdates ? 'pending' : OPTED_OUT_STATUS;
     const claimedAt = now();
     let ownsClaim = false;
-    try {
-      const claim = await db.moduleCompletionNotice.createMany({
-        data: {
-          ...claimKey,
-          courseraCourseId,
-          contentVersion: course.contentVersion,
-          claimedAt,
-          emailStatus: claimStatus,
-        },
-        skipDuplicates: true,
-      });
-      ownsClaim = claim.count === 1;
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
-        throw error;
+    // The final module never gets a new claim, so it never gets a new email.
+    if (!isFinal) {
+      try {
+        const claim = await db.moduleCompletionNotice.createMany({
+          data: {
+            ...claimKey,
+            courseraCourseId,
+            contentVersion: course.contentVersion,
+            claimedAt,
+            emailStatus: claimStatus,
+          },
+          skipDuplicates: true,
+        });
+        ownsClaim = claim.count === 1;
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) {
+          throw error;
+        }
       }
     }
     if (!ownsClaim) {
@@ -448,8 +461,10 @@ export async function evaluateModuleCompletion(
       ownsClaim = retaken.count === 1;
     }
     if (!ownsClaim) {
-      await deliverMissingNotice();
-      return { decision: 'duplicate' };
+      const recoveredNotice = await deliverMissingNotice();
+      // Nothing of an earlier claim left to recover: the final module is
+      // skipped, and the course-completed email covers it.
+      return { decision: isFinal && !recoveredNotice ? 'final-module' : 'duplicate' };
     }
 
     if (claimStatus === OPTED_OUT_STATUS) {
