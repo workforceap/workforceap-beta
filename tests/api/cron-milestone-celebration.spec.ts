@@ -73,7 +73,7 @@ vi.mock('@/lib/coursera/programCourseList', () => ({
   loadValidatedProgramCourses: mocks.loadValidatedProgramCourses,
 }));
 
-import { GET } from '@/app/api/cron/milestone-celebration/route';
+import { GET, MILESTONE_CELEBRATION_PAGE_SIZE } from '@/app/api/cron/milestone-celebration/route';
 import { prisma } from '@/lib/db/prisma';
 
 const NOW = new Date('2026-11-01T10:00:00.000Z');
@@ -171,7 +171,7 @@ describe('GET /api/cron/milestone-celebration', () => {
         completedAt: { gte: expectedYesterday() },
         user: { deletedAt: null },
       },
-      orderBy: { completedAt: 'desc' },
+      orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
       select: {
         id: true,
         userId: true,
@@ -187,8 +187,60 @@ describe('GET /api/cron/milestone-celebration', () => {
           },
         },
       },
-      take: 100,
+      take: MILESTONE_CELEBRATION_PAGE_SIZE,
+      skip: 0,
     });
+  });
+
+  it('pages past the first 100 in-window completions so a later full-program finish still gets +25', async () => {
+    const overflowUserId = 'member-overflow';
+    const fillers = Array.from({ length: MILESTONE_CELEBRATION_PAGE_SIZE }, (_, i) =>
+      completion({
+        id: `progress-fill-${i}`,
+        userId: `member-fill-${i}`,
+        programSlug: 'unknown-program',
+        courseSlug: 'filler-course',
+        user: {
+          email: `fill-${i}@example.com`,
+          fullName: `Filler ${i}`,
+          organizationId: 'org-1',
+          courseEnrollments: [],
+        },
+      }),
+    );
+
+    mocks.findMany.mockImplementation(async (args: { skip?: number; where?: { userId?: string; completedAt?: unknown } }) => {
+      if (args.where?.userId === overflowUserId) {
+        return [{ programSlug: 'cyber', courseSlug: 'course-a' }];
+      }
+      if (args.where?.completedAt) {
+        if ((args.skip ?? 0) === 0) return fillers;
+        if (args.skip === MILESTONE_CELEBRATION_PAGE_SIZE) {
+          return [completion({ id: 'progress-overflow', userId: overflowUserId })];
+        }
+        return [];
+      }
+      return [];
+    });
+
+    const json = await (await GET(request())).json();
+
+    expect(json).toMatchObject({
+      sent: 1,
+      total: MILESTONE_CELEBRATION_PAGE_SIZE + 1,
+      pointsAwardedCount: 1,
+    });
+    expect(mocks.awardPoints).toHaveBeenCalledWith(
+      overflowUserId,
+      'certification_earned',
+      'cyber',
+      25,
+      expect.objectContaining({ note: expect.stringContaining('Cybersecurity') }),
+    );
+    expect(mocks.sendCert).toHaveBeenCalledTimes(1);
+    expect(prisma.courseProgress.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skip: MILESTONE_CELEBRATION_PAGE_SIZE, take: MILESTONE_CELEBRATION_PAGE_SIZE }),
+    );
   });
 
   it('sends 0 full-program cert emails and awards 0 certification_earned points when only 1 of N courses is complete', async () => {

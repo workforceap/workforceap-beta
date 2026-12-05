@@ -15,6 +15,8 @@ import { createBulkEmailCronPacer } from '@/lib/email/pacing';
 import { persistEvent } from '@/lib/events/track';
 
 export const maxDuration = 300;
+/** Completions in the window are paged; a single `take` used to drop later rows forever. */
+export const MILESTONE_CELEBRATION_PAGE_SIZE = 100;
 /**
  * GET /api/cron/milestone-celebration
  *
@@ -29,6 +31,13 @@ export const maxDuration = 300;
    * courses are celebrated individually via `sendCourseCompletedEmail` +
    * `'course_completed'` points in `lib/member/courseCompletion.ts`).
    *
+   * Pagination: every in-window row is scanned. `completedAt` is first stamped
+   * on the COMPLETED transition (`syncUserFromB4B` uses `new Date()`), so a
+   * Coursera backfill can put hundreds of historical finishes into this
+   * one-day window. A lone `take: 100` would never retry the overflow: the
+   * next run's `yesterday` midnight has already moved past those rows, and
+   * `certification_earned` is only awarded here.
+   *
    * Idempotency: `awardPoints` is idempotent per (userId, event, entityId), and
    * `entityId` here is `canonicalProgramSlug` — so a learner receives the
    * full-program certificate celebration at most once per completed program.
@@ -42,40 +51,43 @@ async function handle(_req: NextRequest) {
   yesterday.setDate(yesterday.getDate() - 1);
   yesterday.setHours(0, 0, 0, 0);
 
-
-  const completions = await prisma.courseProgress.findMany({
-    where: {
-      status: 'COMPLETED',
-      completedAt: { gte: yesterday },
-      user: { deletedAt: null },
-    },
-    orderBy: { completedAt: 'desc' },
-    select: {
-      id: true,
-      userId: true,
-      programSlug: true,
-      courseSlug: true,
-      completedAt: true,
-      user: {
-        select: {
-          email: true,
-          fullName: true,
-          organizationId: true,
-          courseEnrollments: { select: { programSlug: true, curriculumVersion: true } },
-        },
-      },
-    },
-    take: 100,
-  });
-
   let sent = 0;
   let pointsAwardedCount = 0;
+  let scanned = 0;
   const seenUserPrograms = new Set<string>();
   // One syllabus lookup per (org, program, curriculum) per run.
   const requiredSlugsBySyllabus = new Map<string, string[]>();
 
-  for (const completion of completions) {
-    try {
+  for (let skip = 0; ; skip += MILESTONE_CELEBRATION_PAGE_SIZE) {
+    const completions = await prisma.courseProgress.findMany({
+      where: {
+        status: 'COMPLETED',
+        completedAt: { gte: yesterday },
+        user: { deletedAt: null },
+      },
+      orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        userId: true,
+        programSlug: true,
+        courseSlug: true,
+        completedAt: true,
+        user: {
+          select: {
+            email: true,
+            fullName: true,
+            organizationId: true,
+            courseEnrollments: { select: { programSlug: true, curriculumVersion: true } },
+          },
+        },
+      },
+      take: MILESTONE_CELEBRATION_PAGE_SIZE,
+      skip,
+    });
+    scanned += completions.length;
+
+    for (const completion of completions) {
+      try {
       if (!completion.user?.email) continue;
 
       const program = getProgramBySlug(completion.programSlug);
@@ -175,6 +187,9 @@ async function handle(_req: NextRequest) {
     } catch {
       /* non-fatal */
     }
+    }
+
+    if (completions.length < MILESTONE_CELEBRATION_PAGE_SIZE) break;
   }
 
   // Referral settlement (WAP-32): pay pending member referrals whose referee
@@ -188,7 +203,7 @@ async function handle(_req: NextRequest) {
     console.error('[milestone-celebration] referral settlement failed:', error);
   }
 
-  const runResult = { sent, total: completions.length, pointsAwardedCount, referralSettlement, emailPacing: emailPacer.summary() };
+  const runResult = { sent, total: scanned, pointsAwardedCount, referralSettlement, emailPacing: emailPacer.summary() };
   await setCronRecordsProcessed(sent);
   await logCronRun('cron_milestone_celebration', runResult);
   return NextResponse.json(runResult);
