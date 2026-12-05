@@ -130,8 +130,9 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
     });
   }
 
-  // Login / platform recency — active Coursera training counts even when the
-  // learner went straight to Coursera.org without opening the portal.
+  // Login / platform recency — real Coursera lastActivityAt counts even when
+  // the learner went straight to Coursera.org without opening the portal.
+  // lastTrainingActivityAt must not be Prisma @updatedAt (B4B rollup refresh).
   const trainingLastActivityAt = trainingView?.lastTrainingActivityAt ?? null;
   const effectiveLastActiveAt =
     engagement.lastLoginAt && trainingLastActivityAt
