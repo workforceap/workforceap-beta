@@ -4,6 +4,11 @@ vi.mock('@/lib/db/prisma', () => ({
   prisma: {
     user: { findUnique: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
     message: { findFirst: vi.fn().mockResolvedValue(null) },
+    courseraCourseProgress: {
+      aggregate: vi.fn().mockResolvedValue({
+        _max: { lastActivityTime: null, completionTime: null },
+      }),
+    },
   },
 }));
 
@@ -31,6 +36,7 @@ vi.mock('@/lib/member/memberProgramTrainingView', () => ({
 }));
 
 import { prisma } from '@/lib/db/prisma';
+import { fetchLearnerProgressFromB4B } from '@/lib/coursera/learnerProgress';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { getMemberEngagementSignals } from '@/lib/member/memberEngagementSignals';
 import {
@@ -39,6 +45,7 @@ import {
   calculateAtRiskScore,
   classifyMember,
 } from './atRiskScoring';
+import { retentionNudgeKind } from './retentionNudge';
 
 describe('nightly scoring population', () => {
   it('scores only enrolled member-role accounts that are not yet placed', async () => {
@@ -302,5 +309,105 @@ describe('classifyMember — Coursera study suppresses portal-login yellow/red n
       jobApplicationCount: 0,
     });
     expect(neverLoggedIn.reasons).toContain('4 days since last Coursera activity');
+  });
+});
+
+describe('retention nudge — active Coursera learners do not get the stall email', () => {
+  it('does not send the stall email when Coursera study is inside 7 days, even if a cert flag is red and the portal login is old', () => {
+    const res = classifyMember({
+      userId: 'u1',
+      lastLoginAt: daysAgo(21),
+      staleTrainingDetectedAt: daysAgo(30),
+      lastTrainingActivityAt: daysAgo(1),
+      allCoursesComplete: false,
+      earliestCertEarnedAt: daysAgo(45),
+      jobApplicationCount: 0,
+    });
+
+    expect(res.tier).toBe('red');
+    expect(res.reasons.some((reason) => /stalled/i.test(reason))).toBe(false);
+    expect(res.daysSinceTraining).toBe(1);
+    expect(retentionNudgeKind(res)).toBeNull();
+  });
+
+  it('still sends the stall email when training has been idle for 14 days', () => {
+    const res = classifyMember({
+      userId: 'u1',
+      lastLoginAt: daysAgo(16),
+      staleTrainingDetectedAt: null,
+      lastTrainingActivityAt: daysAgo(16),
+      allCoursesComplete: false,
+      earliestCertEarnedAt: null,
+      jobApplicationCount: 0,
+    });
+
+    expect(res.tier).toBe('red');
+    expect(retentionNudgeKind(res)).toBe('stuck');
+  });
+
+  it('keeps the older stall reason when the snapshot has no training clock', () => {
+    expect(retentionNudgeKind({
+      tier: 'red',
+      reasons: ['Coursera progress stalled for 21 days'],
+      daysSinceLogin: 3,
+      daysSinceTraining: null,
+    })).toBe('stuck');
+  });
+});
+
+describe('calculateAtRiskScore — enterprise and live Coursera activity', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(baseUser() as never);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue({ createdAt: new Date() } as never);
+    vi.mocked(prisma.courseraCourseProgress.aggregate).mockResolvedValue({
+      _max: { lastActivityTime: null, completionTime: null },
+    } as never);
+  });
+
+  it('treats a recent enterprise Coursera row as study when portal course progress is old', async () => {
+    const courseraTouch = daysAgo(1);
+    vi.mocked(getMemberEngagementSignals).mockResolvedValueOnce({
+      hasResume: true,
+      jobApplicationCount: 1,
+      counselorUnreadCount: 0,
+      weeklyRecapUnopened: false,
+      lastLoginAt: daysAgo(21),
+    });
+    mockLoadTrainingView.mockResolvedValueOnce({
+      hasStartedTraining: true,
+      allCoursesComplete: false,
+      lastTrainingActivityAt: daysAgo(20),
+    });
+    vi.mocked(prisma.courseraCourseProgress.aggregate).mockResolvedValueOnce({
+      _max: { lastActivityTime: courseraTouch, completionTime: null },
+    } as never);
+
+    const result = await calculateAtRiskScore('u1');
+    expect(result.factors.some((factor) => factor.name === 'NO_LOGIN_14_DAYS' || factor.name === 'NO_COURSE_ACTIVITY_14_DAYS')).toBe(false);
+    expect(result.lastActivityAt).toEqual(courseraTouch);
+  });
+
+  it('treats a live B4B last-activity time as study when local rows are old', async () => {
+    const courseraTouch = daysAgo(1);
+    vi.mocked(getMemberEngagementSignals).mockResolvedValueOnce({
+      hasResume: true,
+      jobApplicationCount: 1,
+      counselorUnreadCount: 0,
+      weeklyRecapUnopened: false,
+      lastLoginAt: daysAgo(21),
+    });
+    mockLoadTrainingView.mockResolvedValueOnce({
+      hasStartedTraining: true,
+      allCoursesComplete: false,
+      lastTrainingActivityAt: daysAgo(20),
+    });
+    vi.mocked(fetchLearnerProgressFromB4B).mockResolvedValueOnce(new Map([
+      ['course-1', { lastActivityAt: courseraTouch }],
+    ]) as never);
+
+    const result = await calculateAtRiskScore('u1');
+    expect(result.factors.some((factor) => factor.name.startsWith('NO_LOGIN_') || factor.name.startsWith('NO_COURSE_ACTIVITY_'))).toBe(false);
+    expect(result.lastActivityAt).toEqual(courseraTouch);
   });
 });
