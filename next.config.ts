@@ -44,6 +44,53 @@ const previewContentSecurityPolicy = contentSecurityPolicy.replace(
 /** True only inside Vercel's build container; GitHub CI and local builds keep both gates. */
 const skipDuplicateBuildChecks = process.env.VERCEL === '1';
 
+// The PDF parser is resolved at runtime inside a worker thread (webpack
+// rewrites require.resolve into a numeric module id, so the path cannot be
+// computed at module scope). That hides the dependency from the file tracer,
+// which would ship a lambda where every PDF fails to parse — so include it
+// explicitly for only the verified API routes that transitively read/extract
+// resume text (keeping the 3.07 MB pdfjs-dist payload out of ~498 other API
+// routes). Next matches keys with picomatch({ dot: true, contains: true }),
+// so `/api/member/resume` covers `/api/member/resume/*` and
+// `/api/counselor/members/*/resume` covers its child routes.
+const PDF_EXTRACTION_TRACE_FILES = [
+  './node_modules/pdfjs-dist/package.json',
+  './node_modules/pdfjs-dist/legacy/build/pdf.mjs',
+  // Even in Node, pdf.mjs dynamically imports this sibling to parse PDFs.
+  './node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs',
+];
+
+const PDF_EXTRACTION_API_ROUTES = [
+  '/api/dashboard/jobs/*/apply',
+  '/api/admin/members/*/resume-urls',
+  '/api/admin/members/*/upload-resume',
+  '/api/ai/cover-letter',
+  '/api/ai/elevator-pitch',
+  '/api/ai/extract-resume-skills',
+  '/api/ai/extract-resume-text',
+  '/api/ai/gap-analyzer',
+  '/api/ai/interview-practice',
+  '/api/ai/interview/*',
+  '/api/ai/job-match-scorer',
+  '/api/ai/job-tailor/*',
+  '/api/ai/linkedin-about',
+  '/api/ai/linkedin-headline',
+  '/api/ai/resume-rewriter',
+  '/api/ai/resume-strength',
+  '/api/ai/salary-negotiation',
+  '/api/counselor/members/*/resume',
+  '/api/counselor/sessions/upload-resume',
+  '/api/counselor/sessions/voice-walkthrough',
+  '/api/employer/applications/*/resume',
+  '/api/member/resume',
+  '/api/member/resume-coach/session',
+  '/api/member/skill-profile',
+] as const;
+
+const pdfExtractionTracingIncludes = Object.fromEntries(
+  PDF_EXTRACTION_API_ROUTES.map((route) => [route, PDF_EXTRACTION_TRACE_FILES]),
+);
+
 const nextConfig: NextConfig = {
   experimental: {
     optimizePackageImports: ['lucide-react', 'recharts', 'react-markdown', 'remark-gfm', '@elevenlabs/client'],
@@ -81,17 +128,7 @@ const nextConfig: NextConfig = {
     // `[game]` is a character class and never matches the route (the files
     // were silently left out of the production bundle and every asset 404ed).
     '/api/admin/game-lab/*/*': ['./assets/game-lab/**/*'],
-    // The PDF parser is resolved at runtime inside a worker thread (webpack
-    // rewrites require.resolve into a numeric module id, so the path cannot be
-    // computed at module scope). That hides the dependency from the file
-    // tracer, which would ship a lambda where every PDF fails to parse — so
-    // include it explicitly for the routes that read resume text.
-    '/api/**': [
-      './node_modules/pdfjs-dist/package.json',
-      './node_modules/pdfjs-dist/legacy/build/pdf.mjs',
-      // Even in Node, pdf.mjs dynamically imports this sibling to parse PDFs.
-      './node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs',
-    ],
+    ...pdfExtractionTracingIncludes,
     '/api/agent-tools/v1/*': [
       './config/agent-knowledge/manifest.v1.json',
       './shared/programSyllabi.ts',

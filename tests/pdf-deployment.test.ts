@@ -1,18 +1,36 @@
 // @vitest-environment node
-import { glob } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import nextConfig from '../next.config';
+import { tracedIncludeFiles } from '../scripts/lib/next-tracing-includes.mjs';
 import { PDF_DEPLOYMENT_RESULT_PREFIX, parsePdfDeploymentResult, pdfDeploymentAssets, verifyPdfDeploymentAssets } from '../scripts/verify-pdf-deployment.mjs';
 
 const root = process.cwd();
+const includes = nextConfig.outputFileTracingIncludes ?? {};
 
-async function configuredPdfAssets() {
-  const files: string[] = [];
-  for (const pattern of nextConfig.outputFileTracingIncludes?.['/api/**'] ?? []) {
-    for await (const file of glob(pattern, { cwd: root })) files.push(path.join(root, file));
-  }
-  return pdfDeploymentAssets(files);
+const REQUIRED_PDF_ENTRIES = [
+  'app/api/member/resume/upload/route',
+  'app/api/member/resume/plain-text/route',
+  'app/api/member/resume/generate/route',
+  'app/api/member/resume/route',
+  'app/api/member/resume-coach/session/route',
+  'app/api/admin/members/[id]/upload-resume/route',
+  'app/api/counselor/sessions/upload-resume/route',
+  'app/api/ai/extract-resume-text/route',
+  'app/api/ai/resume-rewriter/route',
+  'app/api/employer/applications/[id]/resume/route',
+  'app/api/(portal)/dashboard/jobs/[id]/apply/route',
+];
+
+const EXCLUDED_NON_PDF_ENTRIES = [
+  'app/api/health/route',
+  'app/api/cron/smoke-test/route',
+  'app/api/member/enroll/route',
+];
+
+async function configuredPdfAssets(entryName = 'app/api/member/resume/upload/route') {
+  const traced = await tracedIncludeFiles(includes, entryName, root);
+  return pdfDeploymentAssets([...traced].map((file) => path.join(root, file)));
 }
 
 describe('PDF deployment packaging', () => {
@@ -35,6 +53,22 @@ describe('PDF deployment packaging', () => {
     ['invalid text', `${PDF_DEPLOYMENT_RESULT_PREFIX}{"text":42}\n`],
   ])('rejects %s without accepting surrounding output as evidence', (_label, stdout) => {
     expect(() => parsePdfDeploymentResult(stdout)).toThrow();
+  });
+
+  it('scopes pdfjs-dist trace includes to PDF-handling API routes instead of /api/**', async () => {
+    expect(includes['/api/**']).toBeUndefined();
+    for (const entry of REQUIRED_PDF_ENTRIES) {
+      const assets = await configuredPdfAssets(entry);
+      expect(assets.map((a: { relative: string }) => a.relative).sort()).toEqual([
+        'node_modules/pdfjs-dist/legacy/build/pdf.mjs',
+        'node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs',
+        'node_modules/pdfjs-dist/package.json',
+      ]);
+    }
+    for (const entry of EXCLUDED_NON_PDF_ENTRIES) {
+      const assets = await configuredPdfAssets(entry);
+      expect(assets).toEqual([]);
+    }
   });
 
   it('extracts text with only the configured API PDF trace assets, outside the workspace', async () => {
