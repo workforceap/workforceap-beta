@@ -17,6 +17,7 @@ import { z } from 'zod';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { auditLog } from '@/lib/audit';
 import { logAuditEvent } from '@/lib/audit/log';
+import { classifyFailedSignupProvision } from '@/lib/auth/signupAuthCleanup';
 
 const bodySchema = z.object({
   email: z.string().email(),
@@ -24,81 +25,88 @@ const bodySchema = z.object({
 
 class PartnerInviteConflictError extends Error {}
 
-async function ensurePartnerUserLink(userId: string, partnerId: string) {
-  const existing = await prisma.$transaction((tx) => tx.partnerUser.findFirst({
-    where: { userId },
-    select: { id: true, partnerId: true },
-  }));
-
-  if (existing) {
-    if (existing.partnerId !== partnerId) {
-      // Block cross-org partner moves: verify the new partner is in the
-      // same organization as the existing partner before relinking.
-      const [oldPartner, newPartner] = await Promise.all([
-        prisma.$transaction((tx) => tx.partner.findFirst({ where: { id: existing.partnerId }, select: { organizationId: true } })),
-        prisma.$transaction((tx) => tx.partner.findFirst({ where: { id: partnerId }, select: { organizationId: true } })),
-      ]);
-      if (oldPartner?.organizationId && newPartner?.organizationId &&
-          oldPartner.organizationId !== newPartner.organizationId) {
-        throw new PartnerInviteConflictError(
-          `Cross-tenant partner relink blocked: existing partner ${existing.partnerId} ` +
-          `is in org ${oldPartner.organizationId}, target partner ${partnerId} ` +
-          `is in org ${newPartner.organizationId}.`
-        );
-      }
-      await prisma.$transaction((tx) => tx.partnerUser.update({
-        where: { id: existing.id },
-        data: { partnerId },
-      }));
-    }
-    return;
-  }
-
-  await prisma.$transaction((tx) => tx.partnerUser.create({
-    data: { partnerId, userId },
-  }));
-}
-
-async function ensurePartnerInviteUser(params: {
+/**
+ * User row and partner_users link commit together. Invite already created
+ * Auth (and may have emailed a login). Splitting these writes left an Auth
+ * identity whose next layout provision stamped a baseline member with no
+ * partner_users row.
+ */
+async function provisionPartnerInvite(params: {
   userId: string;
   organizationId: string;
   email: string;
   fullName: string;
+  partnerId: string;
 }) {
-  const existing = await prisma.$transaction((tx) => tx.user.findFirst({
-    where: { id: params.userId },
-    select: { id: true, organizationId: true },
-  }));
+  await prisma.$transaction(async (tx) => {
+    const existing = await tx.user.findFirst({
+      where: { id: params.userId },
+      select: { id: true, organizationId: true },
+    });
 
-  if (existing) {
-    // Block cross-organization moves: if the user already exists in a
-    // different org, reject instead of silently overwriting their tenant.
-    if (existing.organizationId && existing.organizationId !== params.organizationId) {
-      throw new PartnerInviteConflictError(
-        `User already belongs to organization ${existing.organizationId}. ` +
-        `Cross-tenant partner invites are not allowed.`
-      );
-    }
-    if (!existing.organizationId) {
-      await prisma.$transaction((tx) => tx.user.update({
-        where: { id: params.userId },
-        data: { organizationId: params.organizationId },
+    if (existing) {
+      if (existing.organizationId && existing.organizationId !== params.organizationId) {
+        throw new PartnerInviteConflictError(
+          `User already belongs to organization ${existing.organizationId}. ` +
+          `Cross-tenant partner invites are not allowed.`,
+        );
+      }
+      if (!existing.organizationId) {
+        await tx.user.update({
+          where: { id: params.userId },
+          data: { organizationId: params.organizationId },
+          select: { id: true },
+        });
+      }
+    } else {
+      await tx.user.create({
+        data: {
+          id: params.userId,
+          organizationId: params.organizationId,
+          email: params.email,
+          fullName: params.fullName,
+        },
         select: { id: true },
-      }));
+      });
     }
-    return;
-  }
 
-  await prisma.$transaction((tx) => tx.user.create({
-    data: {
-      id: params.userId,
-      organizationId: params.organizationId,
-      email: params.email,
-      fullName: params.fullName,
-    },
-    select: { id: true },
-  }));
-}export const POST = withApiGuc(async (request: NextRequest, { params }: { params: Promise<{ id: string }> }) => {
+    const link = await tx.partnerUser.findFirst({
+      where: { userId: params.userId },
+      select: { id: true, partnerId: true },
+    });
+
+    if (link) {
+      if (link.partnerId !== params.partnerId) {
+        const [oldPartner, newPartner] = await Promise.all([
+          tx.partner.findFirst({ where: { id: link.partnerId }, select: { organizationId: true } }),
+          tx.partner.findFirst({ where: { id: params.partnerId }, select: { organizationId: true } }),
+        ]);
+        if (
+          oldPartner?.organizationId &&
+          newPartner?.organizationId &&
+          oldPartner.organizationId !== newPartner.organizationId
+        ) {
+          throw new PartnerInviteConflictError(
+            `Cross-tenant partner relink blocked: existing partner ${link.partnerId} ` +
+            `is in org ${oldPartner.organizationId}, target partner ${params.partnerId} ` +
+            `is in org ${newPartner.organizationId}.`,
+          );
+        }
+        await tx.partnerUser.update({
+          where: { id: link.id },
+          data: { partnerId: params.partnerId },
+        });
+      }
+      return;
+    }
+
+    await tx.partnerUser.create({
+      data: { partnerId: params.partnerId, userId: params.userId },
+    });
+  });
+}
+
+export const POST = withApiGuc(async (request: NextRequest, { params }: { params: Promise<{ id: string }> }) => {
   try {
     const adminUser = await getUser();
     if (!adminUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -180,20 +188,37 @@ async function ensurePartnerInviteUser(params: {
     }
   
     try {
-      await ensurePartnerInviteUser({
+      await provisionPartnerInvite({
         userId: authUserId,
         organizationId: partner.organizationId,
         email,
         fullName: displayName,
+        partnerId,
       });
-  
-      await ensurePartnerUserLink(authUserId, partnerId);
     } catch (e) {
       if (e instanceof PartnerInviteConflictError) {
         return NextResponse.json({ error: 'User already belongs to another organization' }, { status: 409 });
       }
       console.error('Partner invite DB error:', e);
-      return NextResponse.json({ error: 'Failed to link partner user' }, { status: 500 });
+      const classification = await classifyFailedSignupProvision(authUserId, 'partner');
+      switch (classification.kind) {
+        case 'continue':
+          // Lost commit ack: User + PartnerUser are already there. Keep Auth.
+          break;
+        case 'conflict':
+          return NextResponse.json({ error: 'Failed to link partner user' }, { status: 500 });
+        case 'lookup_failed':
+          return NextResponse.json({ error: 'Failed to link partner user' }, { status: 500 });
+        case 'unclaimed':
+          await supabase.auth.admin.deleteUser(authUserId).catch((cleanupError) => {
+            console.error('Failed to clean up auth user after partner invite DB error:', cleanupError);
+          });
+          return NextResponse.json({ error: 'Failed to link partner user' }, { status: 500 });
+        default: {
+          const _exhaustive: never = classification;
+          return _exhaustive;
+        }
+      }
     }
   
     void auditLog({ actorUserId: adminUser.id, action: 'admin_partner_user_invite', targetType: 'partner', targetId: partnerId, metadata: { email, userId: authUserId } }).catch(() => {});
