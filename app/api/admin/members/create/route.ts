@@ -146,6 +146,10 @@ const ETHNICITY_OPTIONS = [
     // Try invite first (sends set-password email). Fall back to createUser if invite not supported.
     let authUser: { id: string; email?: string } | null = null;
     let welcomeEmailSent = false;
+    // inviteUserByEmail can return an existing unconfirmed Auth user with HTTP
+    // success. Only a successful createUser response proves this request minted
+    // the identity; rollback must not delete a login we did not uniquely create.
+    let mintedAuthByThisRequest = false;
   
     const { data: inviteData, error: inviteError } = await supabase.auth.admin.inviteUserByEmail(email, {
       redirectTo: `${siteUrl}/dashboard`,
@@ -175,6 +179,7 @@ const ETHNICITY_OPTIONS = [
         return NextResponse.json({ error: createError.message }, { status: 400 });
       }
       authUser = createData.user;
+      mintedAuthByThisRequest = Boolean(authUser);
       // Optionally trigger password reset so user can set their own.
       // Track E (Sprint E.1 PR 2) — pass orgId so the reset link uses the
       // member's tenant domain instead of the platform default.
@@ -301,8 +306,9 @@ const ETHNICITY_OPTIONS = [
       });
     } catch (dbError) {
       console.error('Admin create member DB error:', dbError);
-      // Only roll back an Auth user nobody owns. A lost commit ack, a concurrent
-      // provisioner, or an unknown lookup must never delete a live login.
+      // Only roll back an Auth user this request uniquely minted. A lost commit
+      // ack, a concurrent provisioner, an invite-returned leftover, or an
+      // unknown lookup must never delete a live login.
       const outcome = await classifyFailedAdminMemberProvision(authUserId, organizationId);
       if (outcome === 'conflict') {
         return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR }, { status: 400 });
@@ -311,9 +317,11 @@ const ETHNICITY_OPTIONS = [
         return NextResponse.json({ error: 'Failed to create member. Please try again.' }, { status: 500 });
       }
       if (outcome === 'unclaimed') {
-        await supabase.auth.admin.deleteUser(authUserId).catch((cleanupError) => {
-          console.error('Failed to clean up auth user after member DB error:', cleanupError);
-        });
+        if (mintedAuthByThisRequest) {
+          await supabase.auth.admin.deleteUser(authUserId).catch((cleanupError) => {
+            console.error('Failed to clean up auth user after member DB error:', cleanupError);
+          });
+        }
         return NextResponse.json({ error: 'Failed to create member. Please try again.' }, { status: 500 });
       }
       // 'continue': the member committed in this org; report success.
