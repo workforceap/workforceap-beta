@@ -6,6 +6,7 @@
  * /api/admin/reports/wioa/generate.
  */
 
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { prisma } from '@/lib/db/prisma';
 
 export type WioaReportProgram = {
@@ -36,26 +37,46 @@ function getPreviousMonthRange(now = new Date()): { start: Date; end: Date } {
   return { start, end };
 }
 
+export type WioaReportOptions = {
+  /**
+   * Restrict every figure to members of this organization. The admin
+   * generate route always passes the actor's org; the monthly cron omits it
+   * and reports platform-wide (members only either way).
+   */
+  organizationId?: string | null;
+};
+
 export async function generateWioaReport(
   period?: { start: Date; end: Date },
+  options?: WioaReportOptions,
 ): Promise<WioaReport> {
   const { start, end } = period ?? getPreviousMonthRange();
   const dateRange = { gte: start, lte: end };
+  const orgId = options?.organizationId ?? null;
+
+  // Funder-facing figures: real members only (no staff, partner or fixture
+  // accounts), inside the requested org when one is given. Every query below
+  // filters through this, directly or via its `user` relation.
+  const userWhere = {
+    deletedAt: null,
+    ...MEMBER_ONLY_WHERE,
+    ...(orgId ? { organizationId: orgId } : {}),
+  };
 
   const totalActiveMembers = await prisma.user.count({
-    where: { deletedAt: null, createdAt: dateRange },
+    where: { ...userWhere, createdAt: dateRange },
   });
 
   const completers = await prisma.courseProgress.groupBy({
     by: ['userId'],
-    where: { status: 'COMPLETED', lastUpdatedAt: dateRange },
+    where: { status: 'COMPLETED', lastUpdatedAt: dateRange, user: userWhere },
     _count: { userId: true },
   });
   const totalCompleters = completers.length;
 
   // Only staff-verified placements count toward the reported totals — an
   // employer marking someone "hired" auto-creates an unverified record.
-  const verifiedInRange = { placedAt: dateRange, startDateVerified: true } as const;
+  const verifiedInRange = { placedAt: dateRange, startDateVerified: true, user: userWhere } as const;
 
   const totalPlacements = await prisma.placementRecord.count({
     where: verifiedInRange,
@@ -70,14 +91,14 @@ export async function generateWioaReport(
   // Enrollments by program in the period
   const enrollmentsByProgram = await prisma.courseEnrollment.groupBy({
     by: ['programSlug'],
-    where: { enrolledAt: dateRange },
+    where: { enrolledAt: dateRange, ...(orgId ? { organizationId: orgId } : {}), user: userWhere },
     _count: { programSlug: true },
   });
 
   // Completers by program in the period
   const completersByProgram = await prisma.courseProgress.groupBy({
     by: ['programSlug'],
-    where: { status: 'COMPLETED', lastUpdatedAt: dateRange },
+    where: { status: 'COMPLETED', lastUpdatedAt: dateRange, user: userWhere },
     _count: { programSlug: true },
   });
 

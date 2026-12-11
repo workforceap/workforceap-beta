@@ -58,13 +58,24 @@ const patchSchema = z.object({
   }
   if (parsed.data.partnerId !== undefined) {
     data.partnerId = parsed.data.partnerId;
-    if (parsed.data.partnerId && subgroup.type === 'partner') {
-      const partnerId = parsed.data.partnerId;
-      const partner = await prisma.$transaction((tx) => tx.partner.findFirst({
-        where: { id: partnerId, active: true, ...(orgId ? { organizationId: orgId } : {}) },
-      }));
-      if (!partner) return NextResponse.json({ error: 'Invalid or inactive partner' }, { status: 400 });
-    }
+  }
+  // Validate any partner the row will point at, whatever the stored or new
+  // type: an explicit partnerId, or the stored one when a non-partner row is
+  // promoted to type 'partner'. `partnerId: null` clears without a lookup.
+  const partnerIdToCheck =
+    parsed.data.partnerId != null
+      ? parsed.data.partnerId
+      : parsed.data.partnerId === undefined &&
+          parsed.data.type === 'partner' &&
+          subgroup.type !== 'partner' &&
+          subgroup.partnerId
+        ? subgroup.partnerId
+        : null;
+  if (partnerIdToCheck) {
+    const partner = await prisma.$transaction((tx) => tx.partner.findFirst({
+      where: { id: partnerIdToCheck, active: true, ...(orgId ? { organizationId: orgId } : {}) },
+    }));
+    if (!partner) return NextResponse.json({ error: 'Invalid or inactive partner' }, { status: 400 });
   }
   if (parsed.data.description !== undefined) data.description = parsed.data.description;
 

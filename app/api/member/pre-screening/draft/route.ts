@@ -89,8 +89,8 @@ export const GET = withApiGuc(_GET);async function _PUT(request: Request) {
       hearAbout: d.hearAbout ?? null,
       hearAboutOther: d.hearAboutOther ?? null,
       workforceAssistance: wa ?? null,
-      phone: d.phone ?? null,
-      address: d.address ?? null,
+      phone: d.phone || null,
+      address: d.address || null,
     },
     update: {
       ...(d.employmentStatus !== undefined ? { employmentStatus: d.employmentStatus || null } : {}),

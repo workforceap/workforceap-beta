@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -8,8 +9,10 @@ const mocks = vi.hoisted(() => ({
   superAdmin: vi.fn(),
   org: vi.fn(),
   findMany: vi.fn(),
+  findUnique: vi.fn(),
   update: vi.fn(),
   create: vi.fn(),
+  deleteMany: vi.fn(),
   profileCreate: vi.fn(),
   counselorFind: vi.fn(),
   assignmentCreate: vi.fn(),
@@ -21,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   track: vi.fn(),
   audit: vi.fn(),
   event: vi.fn(),
+  txClient: { value: null as unknown },
 }));
 
 vi.mock('@/lib/db/withRequestGuc', () => ({ withApiGuc: (handler: unknown) => handler }));
@@ -33,17 +37,31 @@ vi.mock('@/lib/auth/roles', () => ({
 vi.mock('@/lib/tenant/organization', () => ({ getActorOrganizationId: mocks.org }));
 vi.mock('@/lib/tenant/withTenantScope', () => ({
   crossTenantOK: (fn: () => unknown) => fn(),
-  withTenantScope: async (_org: string, fn: (db: { user: { create: typeof mocks.create } }) => unknown) =>
-    fn({ user: { create: mocks.create } }),
+  // Records which client the scoped User.create ran on so tests can prove it
+  // shares the provisioning transaction with the profile write.
+  withTenantScope: async (
+    _org: string,
+    fn: (db: { user: { create: (args: unknown) => unknown } }) => unknown,
+    client?: unknown,
+  ) => fn({ user: { create: (args: unknown) => mocks.create(args, client) } }),
 }));
 vi.mock('@/lib/db/prisma', () => ({
   prisma: {
-    user: { findMany: mocks.findMany, update: mocks.update },
-    $transaction: async (fn: (tx: unknown) => unknown) => fn({
-      profile: { create: mocks.profileCreate },
-      counselor: { findUnique: mocks.counselorFind },
-      counselorAssignment: { create: mocks.assignmentCreate },
-    }),
+    user: {
+      findMany: mocks.findMany,
+      findUnique: mocks.findUnique,
+      update: mocks.update,
+      deleteMany: mocks.deleteMany,
+    },
+    $transaction: async (fn: (tx: unknown) => unknown) => {
+      const tx = {
+        profile: { create: (args: unknown) => mocks.profileCreate(args, tx) },
+        counselor: { findUnique: mocks.counselorFind },
+        counselorAssignment: { create: mocks.assignmentCreate },
+      };
+      mocks.txClient.value = tx;
+      return fn(tx);
+    },
   },
 }));
 vi.mock('@/lib/supabase-admin', () => ({
@@ -85,6 +103,7 @@ beforeEach(() => {
   mocks.superAdmin.mockResolvedValue(false);
   mocks.org.mockResolvedValue('org-a');
   mocks.findMany.mockResolvedValue([]);
+  mocks.findUnique.mockResolvedValue(null);
   mocks.update.mockResolvedValue({});
   mocks.create.mockResolvedValue({ id: 'walk-in-new' });
   mocks.profileCreate.mockResolvedValue({});
@@ -153,13 +172,17 @@ describe('walk-in email identity matching', () => {
     expect(mocks.deleteUser).not.toHaveBeenCalled();
     expect(mocks.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ email: 'm_johnson@school.org', organizationId: 'org-a' }),
-    });
+    }, expect.anything());
   });
 
-  it('frees a deleted mixed-case row and may clear the leftover auth user', async () => {
+  it('frees a deleted mixed-case row and re-invites when that Auth id is still the User primary key', async () => {
     mocks.findMany.mockResolvedValueOnce([
-      { id: 'deleted-member', email: MIXED_CASE_EMAIL, deletedAt: new Date('2026-01-01') },
+      { id: EXISTING_AUTH_ID, email: MIXED_CASE_EMAIL, deletedAt: new Date('2026-01-01') },
     ]);
+    mocks.findUnique.mockResolvedValueOnce({
+      id: EXISTING_AUTH_ID,
+      deletedAt: new Date('2026-01-01'),
+    });
     mocks.invite
       .mockResolvedValueOnce({
         data: { user: null },
@@ -170,13 +193,234 @@ describe('walk-in email identity matching', () => {
     const response = await POST(request());
     expect(response.status).toBe(200);
     expect(mocks.update).toHaveBeenCalledExactlyOnceWith({
-      where: { id: 'deleted-member' },
-      data: { email: expect.stringMatching(/^deleted_deleted-member_\d+_member@school\.org@deleted\.invalid$/) },
+      where: { id: EXISTING_AUTH_ID },
+      data: { email: expect.stringMatching(/^deleted_existing-auth-id_\d+_member@school\.org@deleted\.invalid$/) },
     });
     expect(mocks.findAuthByEmail).toHaveBeenCalledExactlyOnceWith(expect.anything(), NORMALIZED_EMAIL);
     expect(mocks.deleteUser).toHaveBeenCalledExactlyOnceWith(EXISTING_AUTH_ID);
     expect(mocks.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ id: 'walk-in-new', email: NORMALIZED_EMAIL }),
+    }, expect.anything());
+  });
+
+  it('adopts leftover Auth when invite collides and no User row claims that id yet', async () => {
+    mocks.invite.mockResolvedValue({
+      data: { user: null },
+      error: { message: 'already registered', code: 'user_already_exists' },
     });
+
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      memberId: EXISTING_AUTH_ID,
+      email: MIXED_CASE_EMAIL,
+    });
+    expect(mocks.findAuthByEmail).toHaveBeenCalledExactlyOnceWith(expect.anything(), NORMALIZED_EMAIL);
+    expect(mocks.findUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { id: EXISTING_AUTH_ID },
+      select: { id: true, deletedAt: true },
+    });
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+    expect(mocks.invite).toHaveBeenCalledTimes(1);
+    expect(mocks.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ id: EXISTING_AUTH_ID, email: NORMALIZED_EMAIL }),
+    }, expect.anything());
+  });
+
+  it('does not delete auth when invite collides with an active member under a different app email', async () => {
+    mocks.invite.mockResolvedValue({
+      data: { user: null },
+      error: { message: 'already registered', code: 'user_already_exists' },
+    });
+    mocks.findUnique.mockResolvedValueOnce({ id: EXISTING_AUTH_ID, deletedAt: null });
+
+    const response = await POST(request('alice.new@school.org'));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: 'A member with this email already exists.',
+      existingMemberId: EXISTING_AUTH_ID,
+    });
+    expect(mocks.findAuthByEmail).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'alice.new@school.org');
+    expect(mocks.findUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { id: EXISTING_AUTH_ID },
+      select: { id: true, deletedAt: true },
+    });
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the auth-id claim lookup cannot run', async () => {
+    mocks.invite.mockResolvedValue({
+      data: { user: null },
+      error: { message: 'already registered', code: 'user_already_exists' },
+    });
+    mocks.findUnique.mockRejectedValueOnce(new Error('db unavailable'));
+
+    const response = await POST(request('alice.new@school.org'));
+    expect(response.status).toBe(500);
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('does not delete auth when a concurrent walk-in already claimed the Auth id', async () => {
+    mocks.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+        meta: { target: ['id'] },
+      }),
+    );
+    mocks.findUnique.mockResolvedValueOnce({ id: 'walk-in-new', deletedAt: null });
+
+    const response = await POST(request());
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: 'A member with this email already exists.',
+      existingMemberId: 'walk-in-new',
+    });
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('refuses Auth cleanup on a primary-key collision even when the claim lookup is empty', async () => {
+    mocks.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+        meta: { target: ['users_pkey'] },
+      }),
+    );
+
+    const response = await POST(request());
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: 'A member with this email already exists.',
+      existingMemberId: 'walk-in-new',
+    });
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('creates the User row on the same transaction client as the profile', async () => {
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect(mocks.txClient.value).not.toBeNull();
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith(
+      { data: expect.objectContaining({ id: 'walk-in-new', organizationId: 'org-a' }) },
+      mocks.txClient.value,
+    );
+    expect(mocks.profileCreate).toHaveBeenCalledExactlyOnceWith(
+      { data: { userId: 'walk-in-new' } },
+      mocks.txClient.value,
+    );
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('keeps a concurrent sibling\'s member and Auth when the rolled-back profile write fails', async () => {
+    mocks.profileCreate.mockRejectedValueOnce(new Error('deadlock detected'));
+    mocks.findUnique.mockResolvedValueOnce({ id: 'walk-in-new', deletedAt: null });
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Failed to provision member account' });
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('releases only Auth when the provision transaction rolls back and no row claims the id', async () => {
+    mocks.profileCreate.mockRejectedValueOnce(new Error('connection reset'));
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Failed to provision member account' });
+    expect(mocks.findUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'walk-in-new' },
+      select: { id: true, deletedAt: true },
+    });
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).toHaveBeenCalledExactlyOnceWith('walk-in-new');
+  });
+
+  it('fails closed after a rolled-back profile write when the claim lookup cannot run', async () => {
+    mocks.profileCreate.mockRejectedValueOnce(new Error('connection reset'));
+    mocks.findUnique.mockRejectedValueOnce(new Error('db unavailable'));
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('never deletes adopted Auth when provisioning fails before a sibling commits', async () => {
+    mocks.invite.mockResolvedValue({
+      data: { user: null },
+      error: { message: 'already registered', code: 'user_already_exists' },
+    });
+    mocks.profileCreate.mockRejectedValueOnce(new Error('connection reset'));
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(mocks.findUnique).toHaveBeenCalledTimes(2);
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('never deletes adopted Auth on an email collision', async () => {
+    mocks.invite.mockResolvedValue({
+      data: { user: null },
+      error: { message: 'already registered', code: 'user_already_exists' },
+    });
+    mocks.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+        meta: { target: ['email'] },
+      }),
+    );
+
+    const response = await POST(request());
+    expect(response.status).toBe(409);
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('deletes unused Auth on an email collision with a different member', async () => {
+    mocks.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+        meta: { target: ['email'] },
+      }),
+    );
+
+    const response = await POST(request());
+    expect(response.status).toBe(409);
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).toHaveBeenCalledExactlyOnceWith('walk-in-new');
+  });
+
+  it('fails closed on a non-unique create error when the claim lookup cannot run', async () => {
+    mocks.create.mockRejectedValueOnce(new Error('db timeout'));
+    mocks.findUnique.mockRejectedValueOnce(new Error('db unavailable'));
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('does not delete Auth when a concurrent sibling already claimed the id after a non-unique create error', async () => {
+    mocks.create.mockRejectedValueOnce(new Error('db timeout'));
+    mocks.findUnique.mockResolvedValueOnce({ id: 'walk-in-new', deletedAt: null });
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('deletes only unused Auth when User.create never landed and no row claims the id', async () => {
+    mocks.create.mockRejectedValueOnce(new Error('db timeout'));
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).toHaveBeenCalledExactlyOnceWith('walk-in-new');
   });
 });

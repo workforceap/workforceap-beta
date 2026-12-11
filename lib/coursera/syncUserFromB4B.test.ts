@@ -7,6 +7,7 @@ import {
   computeCourseProgressUpdate,
   decideEnrolledProgramSync,
   mergeB4BProgressSignals,
+  planCourseraSyncPrimary,
   type ExistingCourseProgress,
 } from './b4bSync';
 
@@ -249,4 +250,67 @@ test('existingEnrolledProgram is non-null and diverges → action "mismatch", ne
   // Explicitly assert the decision is NOT a "set" — this is the load-bearing
   // assertion for the audit fix.
   assert.notEqual(decision.action, 'set');
+});
+
+test('retired alias of enrolledProgram is a match, not a mismatch', () => {
+  assert.deepEqual(
+    decideEnrolledProgramSync({
+      existingEnrolledProgram: 'comptia-a-plus',
+      chosenProgramSlug: 'comptia-a-professional-certificate',
+    }),
+    { action: 'none' },
+  );
+});
+
+/**
+ * `planCourseraSyncPrimary` reads the existing primary CourseEnrollment as
+ * well as the pointer. The wiring into `syncUserFromB4B` is pinned by
+ * `tests/lib/coursera-sync-primary-enrollment.spec.ts`.
+ */
+test('existing primary enrollment is never moved, even with a null pointer', () => {
+  const plan = planCourseraSyncPrimary({
+    existingEnrolledProgram: null,
+    existingPrimaryProgram: 'program-c',
+    chosenProgramSlug: 'program-b',
+  });
+  assert.equal(plan.movePrimary, false);
+  assert.equal(plan.primaryProgramSlug, 'program-c');
+  assert.deepEqual(plan.enrolledProgram, {
+    action: 'mismatch',
+    existingEnrolledProgram: 'program-c',
+    suggestedProgramSlug: 'program-b',
+  });
+});
+
+test('existing primary that matches Coursera may fill a null pointer', () => {
+  const plan = planCourseraSyncPrimary({
+    existingEnrolledProgram: null,
+    existingPrimaryProgram: 'comptia-a-plus',
+    chosenProgramSlug: 'comptia-a-professional-certificate',
+  });
+  assert.equal(plan.movePrimary, false);
+  assert.equal(plan.primaryProgramSlug, 'comptia-a-plus');
+  assert.equal(plan.enrolledProgram.action, 'set');
+});
+
+test('no primary and a disagreeing pointer → nothing becomes primary', () => {
+  const plan = planCourseraSyncPrimary({
+    existingEnrolledProgram: 'program-a',
+    existingPrimaryProgram: null,
+    chosenProgramSlug: 'program-b',
+  });
+  assert.equal(plan.movePrimary, false);
+  assert.equal(plan.primaryProgramSlug, null);
+  assert.equal(plan.enrolledProgram.action, 'mismatch');
+});
+
+test('no primary and a null pointer → Coursera winner becomes primary', () => {
+  const plan = planCourseraSyncPrimary({
+    existingEnrolledProgram: null,
+    existingPrimaryProgram: null,
+    chosenProgramSlug: 'program-b',
+  });
+  assert.equal(plan.movePrimary, true);
+  assert.equal(plan.primaryProgramSlug, 'program-b');
+  assert.deepEqual(plan.enrolledProgram, { action: 'set', programSlug: 'program-b' });
 });

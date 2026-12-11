@@ -32,7 +32,13 @@ vi.mock('@/lib/member/memberProgramTrainingView', () => ({
 
 import { prisma } from '@/lib/db/prisma';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
-import { AT_RISK_SCORING_POPULATION_WHERE, calculateAllAtRiskScores, calculateAtRiskScore } from './atRiskScoring';
+import { getMemberEngagementSignals } from '@/lib/member/memberEngagementSignals';
+import {
+  AT_RISK_SCORING_POPULATION_WHERE,
+  calculateAllAtRiskScores,
+  calculateAtRiskScore,
+  classifyMember,
+} from './atRiskScoring';
 
 describe('nightly scoring population', () => {
   it('scores only enrolled member-role accounts that are not yet placed', async () => {
@@ -154,5 +160,147 @@ describe('funding-pending training assignment', () => {
     mockLoadTrainingView.mockResolvedValue({ hasStartedTraining: true, allCoursesComplete: false, lastTrainingActivityAt: daysAgo(20) });
     const result = await calculateAtRiskScore('u1');
     expect(result.factors.find((factor) => factor.name === 'NO_COURSE_ACTIVITY_14_DAYS')?.weight).toBe(25);
+  });
+});
+
+describe('calculateAtRiskScore — Coursera training activity vs portal login recency', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(baseUser() as never);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue({ createdAt: new Date() } as never);
+  });
+
+  it('suppresses NO_LOGIN_7_DAYS and NO_LOGIN_14_DAYS and updates lastActivityAt when learner studied on Coursera 1 day ago without portal login', async () => {
+    const courseraTouch = daysAgo(1);
+    vi.mocked(getMemberEngagementSignals).mockResolvedValueOnce({
+      hasResume: true,
+      jobApplicationCount: 1,
+      counselorUnreadCount: 0,
+      weeklyRecapUnopened: false,
+      lastLoginAt: daysAgo(21),
+    });
+    mockLoadTrainingView.mockResolvedValueOnce({
+      hasStartedTraining: true,
+      allCoursesComplete: false,
+      lastTrainingActivityAt: courseraTouch,
+    });
+
+    const result = await calculateAtRiskScore('u1');
+    expect(result.factors.some((f) => f.name === 'NO_LOGIN_7_DAYS' || f.name === 'NO_LOGIN_14_DAYS')).toBe(false);
+    expect(result.lastActivityAt).toEqual(courseraTouch);
+    expect(result.score).toBe(0);
+  });
+
+  it('still applies NO_LOGIN_14_DAYS and NO_COURSE_ACTIVITY_14_DAYS when both portal login and Coursera training are idle', async () => {
+    vi.mocked(getMemberEngagementSignals).mockResolvedValueOnce({
+      hasResume: true,
+      jobApplicationCount: 1,
+      counselorUnreadCount: 0,
+      weeklyRecapUnopened: false,
+      lastLoginAt: daysAgo(16),
+    });
+    mockLoadTrainingView.mockResolvedValueOnce({
+      hasStartedTraining: true,
+      allCoursesComplete: false,
+      lastTrainingActivityAt: daysAgo(16),
+    });
+
+    const result = await calculateAtRiskScore('u1');
+    expect(result.factors.some((f) => f.name === 'NO_LOGIN_14_DAYS')).toBe(true);
+    expect(result.factors.some((f) => f.name === 'NO_COURSE_ACTIVITY_14_DAYS')).toBe(true);
+  });
+});
+
+describe('classifyMember — Coursera study suppresses portal-login yellow/red nudges', () => {
+  it('keeps learner green with Active 1d ago when studying on Coursera 1 day ago with no portal login', () => {
+    const res = classifyMember({
+      userId: 'u1',
+      lastLoginAt: null,
+      staleTrainingDetectedAt: null,
+      lastTrainingActivityAt: daysAgo(1),
+      allCoursesComplete: false,
+      earliestCertEarnedAt: null,
+      jobApplicationCount: 0,
+    });
+
+    expect(res.tier).toBe('green');
+    expect(res.reasons).toEqual(['Active 1d ago']);
+  });
+
+  it('keeps learner green when portal login was 5 days ago (or 12 days ago) but Coursera training was 2 days ago', () => {
+    const fiveDayLogin = classifyMember({
+      userId: 'u1',
+      lastLoginAt: daysAgo(5),
+      staleTrainingDetectedAt: null,
+      lastTrainingActivityAt: daysAgo(2),
+      allCoursesComplete: false,
+      earliestCertEarnedAt: null,
+      jobApplicationCount: 0,
+    });
+    expect(fiveDayLogin.tier).toBe('green');
+    expect(fiveDayLogin.reasons).toEqual(['Active 2d ago']);
+
+    const twelveDayLogin = classifyMember({
+      userId: 'u1',
+      lastLoginAt: daysAgo(12),
+      staleTrainingDetectedAt: null,
+      lastTrainingActivityAt: daysAgo(2),
+      allCoursesComplete: false,
+      earliestCertEarnedAt: null,
+      jobApplicationCount: 0,
+    });
+    expect(twelveDayLogin.tier).toBe('green');
+    expect(twelveDayLogin.reasons).toEqual(['Active 2d ago']);
+  });
+
+  it('flags yellow and red when both portal login and Coursera training are idle', () => {
+    const yellowRes = classifyMember({
+      userId: 'u1',
+      lastLoginAt: daysAgo(4),
+      staleTrainingDetectedAt: null,
+      lastTrainingActivityAt: daysAgo(4),
+      allCoursesComplete: false,
+      earliestCertEarnedAt: null,
+      jobApplicationCount: 0,
+    });
+    expect(yellowRes.tier).toBe('yellow');
+    expect(yellowRes.reasons).toContain('4 days since last login');
+
+    const redRes = classifyMember({
+      userId: 'u1',
+      lastLoginAt: daysAgo(10),
+      staleTrainingDetectedAt: null,
+      lastTrainingActivityAt: daysAgo(10),
+      allCoursesComplete: false,
+      earliestCertEarnedAt: null,
+      jobApplicationCount: 0,
+    });
+    expect(redRes.tier).toBe('red');
+    expect(redRes.reasons).toContain('No login in 10 days');
+  });
+
+  it('stays monotonic: Coursera 4 days ago is yellow whether the portal login is 5 days, 12 days, or never', () => {
+    for (const lastLoginAt of [daysAgo(5), daysAgo(12), null]) {
+      const res = classifyMember({
+        userId: 'u1',
+        lastLoginAt,
+        staleTrainingDetectedAt: null,
+        lastTrainingActivityAt: daysAgo(4),
+        allCoursesComplete: false,
+        earliestCertEarnedAt: null,
+        jobApplicationCount: 0,
+      });
+      expect(res.tier).toBe('yellow');
+    }
+    const neverLoggedIn = classifyMember({
+      userId: 'u1',
+      lastLoginAt: null,
+      staleTrainingDetectedAt: null,
+      lastTrainingActivityAt: daysAgo(4),
+      allCoursesComplete: false,
+      earliestCertEarnedAt: null,
+      jobApplicationCount: 0,
+    });
+    expect(neverLoggedIn.reasons).toContain('4 days since last Coursera activity');
   });
 });

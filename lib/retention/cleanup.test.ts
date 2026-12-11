@@ -9,6 +9,7 @@ import {
   WORKFLOW_DIAGNOSTIC_RETENTION_DAYS,
   getCutoffDate,
 } from './config';
+import { ANONYMIZED_EMAIL_SUFFIX } from '@/lib/member/deletedEmail';
 
 const mockDeleteMany = vi.fn();
 const mockFindMany = vi.fn();
@@ -16,6 +17,7 @@ const mockCount = vi.fn();
 const mockAuditEventDeleteMany = vi.fn();
 const mockAnonymizeMember = vi.fn();
 const mockDeleteUserStorageObjects = vi.fn();
+const mockReleaseAuthIdentity = vi.fn();
 const mockRetainAgreements = vi.fn();
 const mockClaimErasure = vi.fn();
 const mockQueryRaw = vi.fn();
@@ -44,7 +46,10 @@ const workflowDiagnosticOverride: {
 vi.mock('@/lib/member/anonymizeMember', () => ({
   anonymizeMember: (...args: unknown[]) => mockAnonymizeMember(...args),
 }));
-
+vi.mock('@/lib/gdpr/deleteAuthUser', () => ({
+  AUTH_IDENTITY_STILL_PRESENT: 'auth_identity_still_present',
+  releaseAuthIdentityForAccountPurge: (...args: unknown[]) => mockReleaseAuthIdentity(...args),
+}));
 vi.mock('@/lib/gdpr/deleteUserStorage', () => ({
   deleteUserStorageObjects: (...args: unknown[]) => mockDeleteUserStorageObjects(...args),
 }));
@@ -315,6 +320,7 @@ describe('email-failure snapshot before the workflow_diagnostics purge (WAP-163)
 
   beforeEach(() => {
     vi.resetAllMocks();
+    mockReleaseAuthIdentity.mockResolvedValue({ ok: true });
     opLog.length = 0;
     diagnostics = seedRows();
     snapshotTable = [];
@@ -621,6 +627,7 @@ describe('cleanupDeletedAccounts', () => {
     mockAnonymizeMember.mockResolvedValue(null);
     mockQueryRaw.mockResolvedValue([{ submissions: false, locks: false }]);
     mockDeleteUserStorageObjects.mockResolvedValue({ ok: true, deleted: [] });
+    mockReleaseAuthIdentity.mockResolvedValue({ ok: true });
   });
 
   it('hard-deletes soft-deleted users past retention, one transaction per account', async () => {
@@ -634,7 +641,10 @@ describe('cleanupDeletedAccounts', () => {
     expect(result).toEqual({ deleted: 2, blocked: [] });
     expect(mockFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { deletedAt: { not: null, lt: expect.any(Date) } },
+        where: {
+          deletedAt: { not: null, lt: expect.any(Date) },
+          NOT: { email: { endsWith: ANONYMIZED_EMAIL_SUFFIX } },
+        },
         select: { id: true },
         take: 1000,
       }),
@@ -645,6 +655,19 @@ describe('cleanupDeletedAccounts', () => {
     // A purged account is gone; only held accounts go through the anonymiser.
     expect(mockAnonymizeMember).not.toHaveBeenCalled();
     expect(mockDeleteUserStorageObjects).not.toHaveBeenCalled();
+  });
+
+  it('excludes GDPR enrollment-preserving anonymizations from the purge selection', async () => {
+    mockFindMany.mockResolvedValueOnce([]);
+    await cleanupDeletedAccounts();
+    expect(mockFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          NOT: { email: { endsWith: ANONYMIZED_EMAIL_SUFFIX } },
+        }),
+      }),
+    );
+    expect(mockDeleteMany).not.toHaveBeenCalled();
   });
 
   it.each(['agreement revision', 'completed erasure fence'])('retains %s and cleans ordinary storage before purging an account', async () => {
@@ -658,6 +681,7 @@ describe('cleanupDeletedAccounts', () => {
       return { ok: true, deleted: [] };
     });
     mockRetainAgreements.mockImplementation(async () => { order.push('agreements:retain'); });
+    mockReleaseAuthIdentity.mockImplementation(async () => { order.push('auth:release'); return { ok: true }; });
     mockAuditEventDeleteMany.mockImplementation(async () => { order.push('audit:delete'); return { count: 0 }; });
     mockDeleteMany.mockImplementation(async () => { order.push('user:cascade'); return { count: 1 }; });
 
@@ -665,7 +689,7 @@ describe('cleanupDeletedAccounts', () => {
     expect(mockDeleteUserStorageObjects).toHaveBeenCalledWith('u1', { claimAgreementErasure: expect.any(Function) });
     await mockDeleteUserStorageObjects.mock.calls[0][1].claimAgreementErasure('u1');
     expect(mockClaimErasure).toHaveBeenCalledWith('u1', expect.anything(), { deletedBefore: expect.any(Date) });
-    expect(order).toEqual(['storage:clean', 'agreements:retain', 'audit:delete', 'user:cascade']);
+    expect(order).toEqual(['storage:clean', 'agreements:retain', 'auth:release', 'audit:delete', 'user:cascade']);
     expect(mockRetainAgreements).toHaveBeenCalledWith('u1', expect.anything());
     const ownershipSql = (mockQueryRaw.mock.calls[1][0] as TemplateStringsArray).join('?');
     expect(ownershipSql).toContain('enrollment_agreement_submissions');
@@ -816,7 +840,11 @@ describe('cleanupDeletedAccounts', () => {
     expect(mockFindMany).toHaveBeenCalledTimes(2);
     expect(mockFindMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        where: { deletedAt: { not: null, lt: expect.any(Date) }, id: { notIn: ['held'] } },
+        where: {
+          deletedAt: { not: null, lt: expect.any(Date) },
+          NOT: { email: { endsWith: ANONYMIZED_EMAIL_SUFFIX } },
+          id: { notIn: ['held'] },
+        },
       }),
     );
     // WAP-169: the row that stays behind is scrubbed through the shared
@@ -861,6 +889,45 @@ describe('cleanupDeletedAccounts', () => {
     expect(mockDeleteMany).not.toHaveBeenCalled();
     expect(mockAuditEventDeleteMany).not.toHaveBeenCalled();
   });
+  it('does not purge when a surviving Auth identity cannot be released', async () => {
+    mockFindMany.mockResolvedValueOnce([{ id: 'u1' }]);
+    mockReleaseAuthIdentity.mockResolvedValueOnce({ ok: false, constraint: 'auth_identity_still_present' });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(cleanupDeletedAccounts()).resolves.toEqual({
+        deleted: 0,
+        blocked: [{ id: 'u1', constraint: 'auth_identity_still_present' }],
+      });
+      expect(mockReleaseAuthIdentity).toHaveBeenCalledExactlyOnceWith('u1');
+      expect(mockDeleteMany).not.toHaveBeenCalled();
+      expect(mockAuditEventDeleteMany).not.toHaveBeenCalled();
+      expect(mockAnonymizeMember).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('releases Auth before the Prisma cascade so a leftover login cannot recreate the member', async () => {
+    mockFindMany.mockResolvedValueOnce([{ id: 'u1' }]).mockResolvedValueOnce([]);
+    const order: string[] = [];
+    mockReleaseAuthIdentity.mockImplementation(async () => {
+      order.push('auth:release');
+      return { ok: true };
+    });
+    mockAuditEventDeleteMany.mockImplementation(async () => {
+      order.push('audit_events');
+      return { count: 0 };
+    });
+    mockDeleteMany.mockImplementation(async () => {
+      order.push('users');
+      return { count: 1 };
+    });
+
+    await expect(cleanupDeletedAccounts()).resolves.toEqual({ deleted: 1, blocked: [] });
+    expect(mockReleaseAuthIdentity).toHaveBeenCalledExactlyOnceWith('u1');
+    expect(order).toEqual(['auth:release', 'audit_events', 'users']);
+  });
+
   it('does not count a subject restored during remote storage work as purged', async () => {
     mockFindMany.mockResolvedValueOnce([{ id: 'restored' }]);
     mockQueryRaw.mockResolvedValueOnce([{ submissions: true, locks: true }]).mockResolvedValueOnce([{ present: true }]);
@@ -953,6 +1020,7 @@ describe('cleanupUnmatchedCourseraXapiEvents (WAP-33)', () => {
 describe('runDataCleanup', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mockReleaseAuthIdentity.mockResolvedValue({ ok: true });
     mockQueryRaw.mockImplementation(async (sql: TemplateStringsArray) =>
       sql.join('?').includes('enrollment_agreement_submissions')
         ? [{ submissions: false, locks: false }]

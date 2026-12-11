@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { portalStaffMessageHtml } from './portal-staff-message';
 
+const HOSTILE_HREFS = ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', '  javascript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'vbscript:msgbox(1)', '//evil.example/x'];
+
 test('greets the member and names the staff sender', () => {
   const html = portalStaffMessageHtml({
     firstName: 'Michael',
@@ -47,4 +49,29 @@ test('uses org primary color for the CTA accent when branding is supplied', () =
     },
   });
   assert.match(html, /color: #004B87/);
+});
+
+const AAUL_BRANDING = {
+  orgId: 'org-aaul',
+  name: 'AAUL',
+  logoUrl: 'https://cdn.example.com/aaul-logo.png',
+  primaryColor: '#004B87',
+  supportEmail: 'help@aaul.example',
+  domain: 'https://aaul.example',
+  domainLabel: 'aaul.example',
+};
+
+test('replaces unsafe-scheme messagesUrl with a safe https link', () => {
+  for (const bad of HOSTILE_HREFS) {
+    const html = portalStaffMessageHtml({ firstName: 'A', staffName: 'S', bodyPreview: 'hi', messagesUrl: bad });
+    assert.doesNotMatch(html, /javascript:|vbscript:|data:text|\/\/evil\.example/i, bad);
+    assert.match(html, /href="https:\/\/[^"]+"/, bad);
+  }
+});
+
+test('falls back to the tenant domain for an unsafe messagesUrl and keeps a valid tenant link', () => {
+  const fallback = portalStaffMessageHtml({ firstName: 'A', staffName: 'S', bodyPreview: 'hi', messagesUrl: 'javascript:alert(1)', branding: AAUL_BRANDING });
+  assert.match(fallback, /href="https:\/\/aaul\.example\/"/);
+  const kept = portalStaffMessageHtml({ firstName: 'A', staffName: 'S', bodyPreview: 'hi', messagesUrl: 'https://aaul.example/messages?x=1&y=2', branding: AAUL_BRANDING });
+  assert.match(kept, /href="https:\/\/aaul\.example\/messages\?x=1&amp;y=2"/);
 });
