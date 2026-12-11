@@ -108,6 +108,7 @@ import { GET as pipelineSurveys } from '@/app/api/admin/pipeline/surveys/route';
 import { POST as resendSurvey } from '@/app/api/admin/placement-surveys/resend/route';
 import { POST as runCron } from '@/app/api/cron/placement-survey/route';
 import { prisma } from '@/lib/db/prisma';
+import { createNotification } from '@/lib/notifications/create';
 import { getUser } from '@/lib/auth/server';
 import { requireAdminOrCounselor, isAdmin, isCounselor } from '@/lib/auth/roles';
 import { runDailyPlacementSurveyCron } from '@/lib/cron/placement-surveys';
@@ -1443,13 +1444,105 @@ describe('escalateStalePlacementSurveys', () => {
             active: true,
             counselor: {
               active: true,
-              user: { email: { not: '' } },
+              user: { deletedAt: null, email: { not: '' } },
             },
           },
         },
       },
     });
+    // The loaded assignment uses the same filter as the queue membership.
+    expect((findCall as any).include.user.select.counselorAssignments.where).toEqual(
+      (findCall.where as any).user.counselorAssignments.some,
+    );
     expect(sendPlacementSurveyEscalationEmail).not.toHaveBeenCalled();
+  });
+
+  it('does not send or stamp when the loaded counselor account is soft-deleted', async () => {
+    const { escalateStalePlacementSurveys } = (await vi.importActual(
+      '@/lib/cron/placement-surveys'
+    )) as typeof import('@/lib/cron/placement-surveys');
+
+    vi.mocked(prisma.placementSurvey.findMany).mockResolvedValue([{
+      id: 'survey-deleted-counselor',
+      sentAt: new Date(Date.now() - 8 * 86_400_000),
+      wave: 'thirty_day',
+      user: {
+        id: 'user-3', fullName: 'Cara', email: 'cara@example.com',
+        counselorAssignments: [{ counselor: { user: {
+          id: 'counselor-deleted', email: 'gone@example.com', fullName: 'Gone', deletedAt: new Date('2026-01-01'),
+        } } }],
+      },
+      placement: { employerName: 'Acme', jobTitle: 'Dev', startDate: new Date() },
+    }] as any);
+
+    const result = await escalateStalePlacementSurveys();
+
+    expect(result.alerted).toEqual([]);
+    expect(result.skipped).toEqual([{ userId: 'user-3', reason: 'No active counselor email' }]);
+    expect(sendPlacementSurveyEscalationEmail).not.toHaveBeenCalled();
+    expect(createNotification).not.toHaveBeenCalled();
+    expect(prisma.placementSurvey.update).not.toHaveBeenCalled();
+    expect(prisma.placementSurvey.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('skips a deleted counselor, sends once to an eligible one, and sends nothing on replay', async () => {
+    const { escalateStalePlacementSurveys } = (await vi.importActual(
+      '@/lib/cron/placement-surveys'
+    )) as typeof import('@/lib/cron/placement-surveys');
+
+    // In-memory rows; findMany applies the function's own where/include
+    // filters, so a filter dropped from the query fails here.
+    const assignment = (id: string, deletedAt: Date | null) => ({
+      active: true,
+      counselor: { active: true, user: { id, email: `${id}@example.com`, fullName: id, deletedAt } },
+    });
+    const rows = [
+      { id: 'survey-deleted', escalatedAt: null as Date | null, user: { id: 'member-a', assignments: [assignment('deleted-counselor', new Date('2026-01-01'))] } },
+      { id: 'survey-eligible', escalatedAt: null as Date | null, user: { id: 'member-b', assignments: [assignment('live-counselor', null)] } },
+    ];
+    const matches = (a: any, where: any) =>
+      a.active === where.active &&
+      a.counselor.active === where.counselor.active &&
+      a.counselor.user.email !== where.counselor.user.email.not &&
+      (!('deletedAt' in where.counselor.user) || a.counselor.user.deletedAt === where.counselor.user.deletedAt);
+    vi.mocked(prisma.placementSurvey.findMany).mockImplementation((async (args: any) => {
+      const some = args.where.user.counselorAssignments.some;
+      const loaded = args.include.user.select.counselorAssignments;
+      return rows
+        .filter((row) => row.escalatedAt === args.where.escalatedAt)
+        .filter((row) => row.user.assignments.some((a) => matches(a, some)))
+        .map((row) => ({
+          id: row.id,
+          wave: 'thirty_day',
+          sentAt: new Date(Date.now() - 8 * 86_400_000),
+          user: {
+            id: row.user.id, fullName: row.user.id, email: `${row.user.id}@example.com`,
+            counselorAssignments: row.user.assignments.filter((a) => matches(a, loaded.where)).slice(0, loaded.take),
+          },
+          placement: { employerName: 'Acme', jobTitle: 'Dev', startDate: new Date() },
+        }));
+    }) as any);
+    vi.mocked(prisma.placementSurvey.update).mockImplementation((async (args: any) => {
+      const row = rows.find((r) => r.id === args.where.id)!;
+      Object.assign(row, args.data);
+      return row;
+    }) as any);
+    vi.mocked(sendPlacementSurveyEscalationEmail).mockResolvedValue({ ok: true });
+
+    const first = await escalateStalePlacementSurveys();
+
+    expect(first.alerted).toEqual([{ userId: 'member-b', counselorEmail: 'live-counselor@example.com' }]);
+    expect(sendPlacementSurveyEscalationEmail).toHaveBeenCalledTimes(1);
+    expect(sendPlacementSurveyEscalationEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'live-counselor@example.com' }));
+    expect(rows[0].escalatedAt).toBeNull();
+    expect(rows[1].escalatedAt).toBeInstanceOf(Date);
+
+    const replay = await escalateStalePlacementSurveys();
+
+    expect(replay).toEqual({ alerted: [], skipped: [], emailFailures: [] });
+    expect(sendPlacementSurveyEscalationEmail).toHaveBeenCalledTimes(1);
+    expect(prisma.placementSurvey.update).toHaveBeenCalledTimes(1);
+    expect(rows[0].escalatedAt).toBeNull();
   });
 
   it('does not stamp escalatedAt when a loaded row has no counselor email', async () => {
