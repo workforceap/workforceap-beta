@@ -364,6 +364,45 @@ describe('walk-in email identity matching', () => {
     expect(mocks.deleteUser).not.toHaveBeenCalled();
   });
 
+  it('never deletes Auth when invite succeeds by returning a preexisting unconfirmed user', async () => {
+    mocks.findAuthByEmail.mockResolvedValue({ id: 'walk-in-new', email: MIXED_CASE_EMAIL });
+    mocks.profileCreate.mockRejectedValueOnce(new Error('connection reset'));
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Failed to provision member account' });
+    expect(mocks.findAuthByEmail).toHaveBeenCalledExactlyOnceWith(expect.anything(), NORMALIZED_EMAIL);
+    expect(mocks.createUser).not.toHaveBeenCalled();
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('never deletes Auth after invite success when the preexisting lookup cannot run', async () => {
+    mocks.findAuthByEmail.mockRejectedValueOnce(new Error('auth listUsers unavailable'));
+    mocks.create.mockRejectedValueOnce(new Error('db timeout'));
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(mocks.createUser).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('never deletes Auth on an email collision when invite succeeded with a preexisting user', async () => {
+    mocks.findAuthByEmail.mockResolvedValue({ id: 'walk-in-new', email: MIXED_CASE_EMAIL });
+    mocks.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+        meta: { target: ['email'] },
+      }),
+    );
+
+    const response = await POST(request());
+    expect(response.status).toBe(409);
+    expect(mocks.createUser).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
   it('never deletes adopted Auth on an email collision', async () => {
     mocks.invite.mockResolvedValue({
       data: { user: null },
