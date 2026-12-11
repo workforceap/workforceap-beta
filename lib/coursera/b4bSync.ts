@@ -13,6 +13,7 @@ import { CourseProgressStatus } from '@prisma/client';
 import {
   canonicalizeProgramSlug,
   programSlugReadCandidates,
+  programSlugsEquivalent,
 } from '@/lib/content/programSlug';
 import { prisma } from '@/lib/db/prisma';
 import { COURSERA_B4B_REPORT_CAP, COURSERA_B4B_USER_LOOKUP_CAP } from '@/lib/db/scanCaps';
@@ -620,7 +621,8 @@ export type EnrolledProgramSyncDecision =
  * Program A.
  *
  * Rule: auto-sync may only SET `enrolledProgram` when it is currently
- * `null`. It must never overwrite a non-null value — if the Coursera
+ * `null` (and `planCourseraSyncPrimary` withholds even that when a primary
+ * `CourseEnrollment` names a different program). It must never overwrite a non-null value — if the Coursera
  * signal disagrees with a non-null existing value, that's a `mismatch` for
  * staff to see (via `recordWorkflowDiagnostic` + an `auditLog` entry in the
  * caller), not a silent write.
@@ -633,13 +635,69 @@ export function decideEnrolledProgramSync(args: {
   if (existingEnrolledProgram === null) {
     return { action: 'set', programSlug: chosenProgramSlug };
   }
-  if (existingEnrolledProgram === chosenProgramSlug) {
+  if (programSlugsEquivalent(existingEnrolledProgram, chosenProgramSlug)) {
     return { action: 'none' };
   }
   return {
     action: 'mismatch',
     existingEnrolledProgram,
     suggestedProgramSlug: chosenProgramSlug,
+  };
+}
+
+export type CourseraPrimaryPlan = {
+  /**
+   * True only when this run may clear `isPrimary` and make the chosen
+   * Coursera program primary. When false the caller must not clear primary
+   * and must omit `isPrimary` from every candidate's `update` payload, so an
+   * existing primary that is also a Coursera candidate is never demoted.
+   */
+  movePrimary: boolean;
+  /** What to do with the leftover `User.enrolledProgram` pointer. */
+  enrolledProgram: EnrolledProgramSyncDecision;
+  /** The member's primary program after the sync, or null when none. */
+  primaryProgramSlug: string | null;
+};
+
+/**
+ * Decide whether `syncUserFromB4B` may move `CourseEnrollment.isPrimary`.
+ *
+ * Dashboard, training and xAPI credit follow the primary `CourseEnrollment`,
+ * so the protection must read it, not only the leftover `User.enrolledProgram`
+ * pointer:
+ *
+ *   - An existing primary enrollment is staff's assignment. Coursera activity
+ *     never clears or replaces it, even when `enrolledProgram` is null. A
+ *     different Coursera winner is reported as a mismatch.
+ *   - With no primary enrollment, a non-null `enrolledProgram` that disagrees
+ *     with Coursera is a mismatch: no row becomes primary.
+ *   - Only with no primary enrollment and a null or matching pointer may the
+ *     Coursera winner become primary.
+ *
+ * Retired aliases of the same program count as a match.
+ */
+export function planCourseraSyncPrimary(args: {
+  existingEnrolledProgram: string | null;
+  existingPrimaryProgram: string | null;
+  chosenProgramSlug: string;
+}): CourseraPrimaryPlan {
+  const { existingEnrolledProgram, existingPrimaryProgram, chosenProgramSlug } = args;
+  if (existingPrimaryProgram !== null) {
+    const enrolledProgram = programSlugsEquivalent(existingPrimaryProgram, chosenProgramSlug)
+      ? decideEnrolledProgramSync({ existingEnrolledProgram, chosenProgramSlug })
+      : {
+          action: 'mismatch' as const,
+          existingEnrolledProgram: existingEnrolledProgram ?? existingPrimaryProgram,
+          suggestedProgramSlug: chosenProgramSlug,
+        };
+    return { movePrimary: false, enrolledProgram, primaryProgramSlug: existingPrimaryProgram };
+  }
+  const enrolledProgram = decideEnrolledProgramSync({ existingEnrolledProgram, chosenProgramSlug });
+  const movePrimary = enrolledProgram.action !== 'mismatch';
+  return {
+    movePrimary,
+    enrolledProgram,
+    primaryProgramSlug: movePrimary ? chosenProgramSlug : null,
   };
 }
 

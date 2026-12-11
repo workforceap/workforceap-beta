@@ -10,6 +10,7 @@ import { findRecentAiToolsForApplicationFeedback } from '@/lib/member/applicatio
 import { awardPoints } from '@/lib/member/points';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
+import { isHttpOrHttpsUrl } from '@/lib/validation/safeHttpUrl';
 
 /**
  * Log an external job application — Member Apply Loop.
@@ -34,7 +35,11 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
 const bodySchema = z.object({
   company: z.string().min(1, 'Company is required').max(200),
   role: z.string().min(1, 'Role is required').max(200),
-  url: z.string().url().max(2000).optional().or(z.literal('')),
+  url: z
+    .string()
+    .max(2000)
+    .refine((value) => value.trim() === '' || isHttpOrHttpsUrl(value), 'Enter a valid http(s) URL')
+    .optional(),
   source: z.enum(['INDEED', 'LINKEDIN', 'GLASSDOOR', 'ZIPRECRUITER', 'WORKINTEXAS', 'AUSTINJOBS', 'DIRECT', 'OTHER']).default('OTHER'),
   notes: z.string().max(2000).optional(),
 });

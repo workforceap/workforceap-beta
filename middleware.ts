@@ -100,7 +100,7 @@ const ADMIN_API_PATHS = ['/api/admin'];
  * `getUser()`/Supabase session auth (directly or via a shared handler
  * factory) before touching request data.
  */
-const TENANT_API_PATHS = ['/api/member', '/api/employer', '/api/partner', '/api/counselor', '/api/enrollment-agreements'];
+const TENANT_API_PATHS = ['/api/member', '/api/employer', '/api/partner', '/api/counselor', '/api/enrollment-agreements', '/api/staff'];
 
 /** Routes under TENANT_API_PATHS that must stay reachable without a session. */
 const TENANT_API_PUBLIC_ALLOWLIST = new Set([
@@ -157,7 +157,9 @@ function isStaffOnlyApiPath(pathname: string) {
 function isStaffMfaPath(pathname: string) {
   return isAdminPath(pathname) || isAdminApiPath(pathname) || isStaffOnlyApiPath(pathname) ||
     pathname === '/counselor' || pathname.startsWith('/counselor/') ||
-    pathname === '/api/counselor' || pathname.startsWith('/api/counselor/');
+    pathname === '/api/counselor' || pathname.startsWith('/api/counselor/') ||
+    // Staff lab-review queue and grading: staff-only, same AAL2 gate as /api/counselor.
+    pathname === '/api/staff' || pathname.startsWith('/api/staff/');
 }
 
 function isTenantApiPath(pathname: string) {

@@ -11,6 +11,7 @@ import { resolveProgramTitle } from '@/lib/billing/packetDocument';
 import { programSlugsEquivalent } from '@/lib/content/programSlug';
 import { resolveActiveDashboardProgram } from '@/lib/member/resolveActiveDashboardProgram';
 import { resolveProgramTerms } from '@/lib/billing/twoStage/hours';
+import { loadBoardCounselorDirectory } from '@/lib/billing/twoStage/loadBoardCounselorDirectory';
 import TwoStageBillingCase, { type EnrolledProgram } from './TwoStageBillingCase';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -64,7 +65,7 @@ export default async function AdminMemberBillingPage({ params }: { params: Promi
     }
   }
 
-  const [packets, counselor] = await Promise.all([
+  const [packets, counselor, boardCounselorDirectory] = await Promise.all([
     withAdminPageScope(scope, (db) =>
       db.trainingBillingPacket.findMany({
         where: { memberId: member.id, organizationId: member.organizationId },
@@ -73,6 +74,7 @@ export default async function AdminMemberBillingPage({ params }: { params: Promi
       }),
     ),
     resolveAssignedCounselorContact(member.id),
+    loadBoardCounselorDirectory(member.organizationId, user),
   ]);
 
   return (
@@ -93,10 +95,12 @@ export default async function AdminMemberBillingPage({ params }: { params: Promi
       />
       <TwoStageBillingCase
         memberId={member.id}
+        organizationId={member.organizationId}
         memberName={member.fullName}
         memberEmail={member.email}
         counselor={counselor ? { name: counselor.fullName, email: counselor.email } : null}
         enrolledPrograms={enrolledPrograms}
+        boardCounselorDirectory={boardCounselorDirectory}
       />
       {packets.length > 0 ? (
         <section className="portal-profile-section-card">

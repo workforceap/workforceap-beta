@@ -9,6 +9,8 @@ import { filterNudgeEligibleUserIds, recordNudgeSent } from '@/lib/cron/nudgeThr
 import { createNotification } from '@/lib/notifications/create';
 import { notifyDiscord } from '@/lib/notify/discord';
 import { CRON_NUDGE_CANDIDATE_CAP } from '@/lib/cron/cronCaps';
+import { noRecentMemberOrTrainingActivityAnd } from '@/lib/cron/memberActivityWhere';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 
 import { createBulkEmailCronPacer } from '@/lib/email/pacing';
 
@@ -32,9 +34,10 @@ async function handle(_req: NextRequest) {
   // Recipient is anyone with at least one row in `course_enrollments`
   // (covers multi-program users whose `enrolledProgram` may be null), OR
   // who still has the legacy `enrolledProgram` pointer set (covers
-  // unmigrated single-program users). Anti-join replaces the old
-  // `take: 100` active-user scan, which could misclassify members as
-  // inactive once more than 100 people had recent events.
+  // unmigrated single-program users). Anti-join (`memberEvents: { none: ... }`
+  // + login/training activity via `noRecentMemberOrTrainingActivityAnd`)
+  // replaces the old `take: 100` active-user scan, which could misclassify
+  // members as inactive once more than 100 people had recent events.
   const candidates = await prisma.user.findMany({
     where: {
       deletedAt: null,
@@ -43,7 +46,8 @@ async function handle(_req: NextRequest) {
         { enrolledProgram: { not: null } },
       ],
       notificationsReminders: true,
-      memberEvents: { none: { createdAt: { gte: fourteenDaysAgo } } },
+      ...MEMBER_ONLY_WHERE,
+      AND: noRecentMemberOrTrainingActivityAnd(fourteenDaysAgo),
     },
     select: { id: true, email: true, fullName: true, enrolledProgram: true, enrolledAt: true },
     take: CRON_NUDGE_CANDIDATE_CAP,

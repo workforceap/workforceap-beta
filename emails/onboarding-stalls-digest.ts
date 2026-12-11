@@ -4,6 +4,7 @@
  */
 
 import { escapeHtml } from '@/lib/email/escapeHtml';
+import { safeEmailBaseUrl, safeEmailHref } from '@/lib/email/safeEmailHref';
 import { WIOA_QUEUE_AGE_ALERT_DAYS } from '@/lib/wioa/wioaQueueAge';
 
 type NamedMember = { id: string; fullName: string | null; email: string | null };
@@ -16,10 +17,11 @@ function memberList(members: NamedMember[], adminBaseUrl: string): string {
   if (members.length === 0) {
     return '<p style="margin:0;font-size:0.85rem;color:#584144;">None.</p>';
   }
+  const safeBase = safeEmailBaseUrl(adminBaseUrl);
   const rows = members
     .map((m) => {
       const label = escapeHtml(m.fullName?.trim() || m.email || 'Unknown member');
-      const url = `${adminBaseUrl}/${encodeURIComponent(m.id)}`;
+      const url = `${safeBase}/${encodeURIComponent(m.id)}`;
       return `<li style="margin-bottom:0.35rem;"><a href="${escapeHtml(url)}" style="color:#ad2c4d;text-decoration:none;font-weight:600;">${label}</a></li>`;
     })
     .join('');
@@ -96,7 +98,7 @@ export function onboardingStallsDigestHtml(params: {
       </div>
       <div style="padding:0.75rem 1rem;">
         ${memberList(interviewMembers, memberAdminBaseUrl)}
-        <p style="margin:0.75rem 0 0;"><a href="${escapeHtml(interviewQueueLink)}" style="display:inline-block;padding:0.5rem 0.75rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.85rem;">Open interview-ready queue</a></p>
+        <p style="margin:0.75rem 0 0;"><a href="${escapeHtml(safeEmailHref(interviewQueueLink))}" style="display:inline-block;padding:0.5rem 0.75rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.85rem;">Open interview-ready queue</a></p>
       </div>
     </div>
     <div style="margin-bottom:1.5rem;border:1px solid #e5e5e5;border-radius:12px;overflow:hidden;">
@@ -106,7 +108,7 @@ export function onboardingStallsDigestHtml(params: {
       <div style="padding:0.75rem 1rem;">
         ${oldestPendingLine(wioaOldestPendingDays)}
         ${memberList(wioaMembers, memberAdminBaseUrl)}
-        <p style="margin:0.75rem 0 0;"><a href="${escapeHtml(wioaQueueLink)}" style="display:inline-block;padding:0.5rem 0.75rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.85rem;">Open WIOA screening queue</a></p>
+        <p style="margin:0.75rem 0 0;"><a href="${escapeHtml(safeEmailHref(wioaQueueLink))}" style="display:inline-block;padding:0.5rem 0.75rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.85rem;">Open WIOA screening queue</a></p>
       </div>
     </div>
     <div style="margin-bottom:1rem;border:1px solid #e5e5e5;border-radius:12px;overflow:hidden;">
@@ -115,7 +117,7 @@ export function onboardingStallsDigestHtml(params: {
       </div>
       <div style="padding:0.75rem 1rem;">
         ${memberList(noProgramMembers, memberAdminBaseUrl)}
-        <p style="margin:0.75rem 0 0;"><a href="${escapeHtml(membersQueueLink)}" style="display:inline-block;padding:0.5rem 0.75rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.85rem;">Open members list</a></p>
+        <p style="margin:0.75rem 0 0;"><a href="${escapeHtml(safeEmailHref(membersQueueLink))}" style="display:inline-block;padding:0.5rem 0.75rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.85rem;">Open members list</a></p>
       </div>
     </div>
   `.trim();

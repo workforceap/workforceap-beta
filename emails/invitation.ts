@@ -5,6 +5,7 @@
  */
 
 import { escapeHtml } from '@/lib/email/escapeHtml';
+import { safeEmailBaseUrl } from '@/lib/email/safeEmailHref';
 import type { OrganizationBranding } from '@/lib/tenant/organizationBranding';
 
 export function invitationHtml(params: {
@@ -26,7 +27,7 @@ export function invitationHtml(params: {
         : normalizedRole === 'counselor'
           ? 'Counselor portal: set up your counselor profile, see the members assigned to you, message them, and log session notes as you help them finish.'
           : 'Student portal with training access.';
-  const invitePath = `${branding?.domain ?? 'https://www.workforceap.org'}/invite`;
+  const invitePath = `${safeEmailBaseUrl(branding?.domain)}/invite`;
   const loginCodeBlock = loginCode
     ? `
     <p style="margin:16px 0 4px;"><strong>Your login code:</strong></p>

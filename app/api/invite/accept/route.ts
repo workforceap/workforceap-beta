@@ -84,6 +84,27 @@ class InviteAcceptAlreadyEnrolledError extends Error {
   readonly code = 'ALREADY_ENROLLED' as const;
 }
 
+/** Live assignment inside the accept transaction — not the pre-Auth email snapshot. */
+async function loadInviteAcceptProgramAssignment(tx: InviteTx, userId: string) {
+  // Serialize with admin/counselor program assignment, which updates this
+  // `users` row. An unlocked read at transaction start loses a concurrent
+  // assignment that commits before this transaction's later enrolledProgram
+  // write (PostgreSQL READ COMMITTED). Zero rows is a new-user setup: nothing
+  // to lock, and staff cannot assign a member who does not exist yet.
+  await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+  const existingById = await tx.user.findFirst({
+    where: { id: userId },
+    select: {
+      enrolledProgram: true,
+      courseEnrollments: { where: { isPrimary: true }, take: 1, select: { programSlug: true } },
+    },
+  });
+  return {
+    enrolledProgram: existingById?.enrolledProgram ?? null,
+    primaryProgramSlug: existingById?.courseEnrollments?.[0]?.programSlug ?? null,
+  };
+}
+
 const inviteAcceptExistingUserSelect = {
   id: true,
   fullName: true,
@@ -560,11 +581,12 @@ async function acceptExistingUser(
       const profileDecision = await assertInviteAcceptProfileRole(tx, user.id, invitation.role);
 
       txStep = 'resolve_existing_program';
+      const programAssignment = await loadInviteAcceptProgramAssignment(tx, user.id);
       const programDecision = decideInviteAcceptExistingProgram({
         invitationRole: invitation.role,
         invitationProgramSlug: invitation.programSlug,
-        enrolledProgram: user.enrolledProgram,
-        primaryProgramSlug: user.courseEnrollments?.[0]?.programSlug ?? null,
+        enrolledProgram: programAssignment.enrolledProgram,
+        primaryProgramSlug: programAssignment.primaryProgramSlug,
       });
       if (programDecision === 'refuse') {
         throw new InviteAcceptAlreadyEnrolledError();
@@ -893,18 +915,12 @@ async function finishNewUserDbSetup(
       const profileDecision = await assertInviteAcceptProfileRole(tx, authUserId, invitation.role);
 
       txStep = 'resolve_existing_program';
-      const existingById = await tx.user.findFirst({
-        where: { id: authUserId },
-        select: {
-          enrolledProgram: true,
-          courseEnrollments: { where: { isPrimary: true }, take: 1, select: { programSlug: true } },
-        },
-      });
+      const programAssignment = await loadInviteAcceptProgramAssignment(tx, authUserId);
       const programDecision = decideInviteAcceptExistingProgram({
         invitationRole: invitation.role,
         invitationProgramSlug: invitation.programSlug,
-        enrolledProgram: existingById?.enrolledProgram ?? null,
-        primaryProgramSlug: existingById?.courseEnrollments?.[0]?.programSlug ?? null,
+        enrolledProgram: programAssignment.enrolledProgram,
+        primaryProgramSlug: programAssignment.primaryProgramSlug,
       });
       if (programDecision === 'refuse') {
         throw new InviteAcceptAlreadyEnrolledError();
