@@ -38,7 +38,13 @@ vi.mock('@/lib/tenant/withTenantScope', () => ({
   crossTenantOK: (fn: () => unknown) => fn(),
 }));
 vi.mock('@/lib/db/withRequestGuc', () => ({ withApiGuc: (handler: unknown) => handler }));
-vi.mock('@/lib/db/prisma', () => ({ prisma: { $transaction: mocks.transaction } }));
+vi.mock('@/lib/db/prisma', () => ({
+  prisma: {
+    $transaction: mocks.transaction,
+    // add-to-wap refuses existing app emails and Auth ids before provisioning.
+    user: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
+  },
+}));
 vi.mock('@/lib/observability/captureApiError', () => ({ captureApiError: mocks.captureApiError }));
 vi.mock('@/lib/audit', () => ({ auditLog: vi.fn(async () => undefined) }));
 vi.mock('@/lib/audit/log', () => ({ logAuditEvent: vi.fn(async () => undefined) }));
