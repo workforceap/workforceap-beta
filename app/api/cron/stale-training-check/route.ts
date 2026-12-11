@@ -14,7 +14,8 @@ export const maxDuration = 300;
  * GET /api/cron/stale-training-check
  *
  * Daily: members with `CourseEnrollment` but no fresh `CourseProgress` (7d)
- * get `User.staleTrainingDetectedAt` set once; cleared when progress updates
+ * get `User.staleTrainingDetectedAt` set once (approved enrollments only; recent
+ * Coursera report activity counts as fresh); cleared when progress updates
  * or program rollup hits 100% average.
  */
 async function handle(_request: Request) {

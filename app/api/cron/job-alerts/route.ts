@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { prisma } from '@/lib/db/prisma';
 import { createNotification } from '@/lib/notifications/create';
 import { notifyDiscord } from '@/lib/notify/discord';
@@ -44,14 +45,43 @@ async function handle(_request: Request) {
   const candidates = await prisma.user.findMany({
     where: {
       deletedAt: null,
-      enrolledProgram: { not: null },
-      OR: [
-        { savedJobs: { some: {} } },
-        { jobPostingApplications: { some: {} } },
-        { aiJobMatches: { some: {} } },
+      // Job alerts are member mail: staff, partner and employer accounts with
+      // saved jobs (e.g. from testing the board) are not job seekers.
+      ...MEMBER_ONLY_WHERE,
+      AND: [
+        // Enrolled by either the canonical CourseEnrollment rows or the legacy
+        // pointer; multi-program members may have only the former.
+        { OR: [{ enrolledProgram: { not: null } }, { courseEnrollments: { some: {} } }] },
+        {
+          OR: [
+            { savedJobs: { some: {} } },
+            { jobPostingApplications: { some: {} } },
+            { aiJobMatches: { some: {} } },
+          ],
+        },
+        // A placed member is no longer job searching, unless the placement
+        // ended (same re-entry rule as the G5 retention nudges).
+        {
+          OR: [
+            { placementRecord: null },
+            { placementRecord: { OR: [{ retentionStatus: 'separated' }, { retentionDecision: 'not_retained' }] } },
+          ],
+        },
       ],
     },
-    select: { id: true, email: true, fullName: true, enrolledProgram: true, organizationId: true },
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+      enrolledProgram: true,
+      organizationId: true,
+      notificationsUpdates: true,
+      courseEnrollments: {
+        orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
+        take: 1,
+        select: { programSlug: true },
+      },
+    },
     take: 1000,
   });
 
@@ -94,7 +124,7 @@ async function handle(_request: Request) {
   let emailsSkipped = 0;
   let emailFailures = 0;
   for (const member of candidates) {
-    const programSlug = member.enrolledProgram?.trim().toLowerCase();
+    const programSlug = (member.courseEnrollments[0]?.programSlug ?? member.enrolledProgram)?.trim().toLowerCase();
     if (!programSlug || !member.organizationId) continue;
     try {
       const jobs = await loadJobs(member.organizationId, programSlug);
@@ -120,7 +150,8 @@ async function handle(_request: Request) {
       });
 
       notificationsCreated++;
-      if (member.email) {
+      // The in-app notification stays; the email honours "Updates from WorkforceAP".
+      if (member.email && member.notificationsUpdates) {
         const delivery = await emailPacer.run(() => sendJobAlertDigestEmail({
           to: member.email,
           firstName: (member.fullName ?? '').trim().split(/\s+/)[0] || 'there',

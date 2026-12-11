@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { prisma } from '@/lib/db/prisma';
 import { sendWeeklyRecapEmail } from '@/lib/email';
 import { buildWeeklyRecapEmailSummary } from '@/lib/recap/buildWeeklyRecapEmailSummary';
@@ -42,6 +43,9 @@ async function handle(_request: Request) {
     where: {
       deletedAt: null,
       notificationsUpdates: true,
+      // Recaps are written for learners; staff, partner and employer accounts
+      // that happen to hold an enrollment row are not members.
+      ...MEMBER_ONLY_WHERE,
       OR: [
         { courseEnrollments: { some: {} } },
         { enrolledProgram: { not: null } },

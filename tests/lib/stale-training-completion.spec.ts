@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   progressGroupBy: vi.fn(),
   userFindMany: vi.fn(),
   userUpdateMany: vi.fn(),
+  courseraGroupBy: vi.fn(),
 }));
 
 vi.mock('@/lib/db/prisma', () => ({
@@ -13,6 +14,7 @@ vi.mock('@/lib/db/prisma', () => ({
     courseEnrollment: { findMany: mocks.enrollmentFindMany },
     memberProgramProgress: { findMany: mocks.rollupFindMany },
     courseProgress: { groupBy: mocks.progressGroupBy },
+    courseraCourseProgress: { groupBy: mocks.courseraGroupBy },
     user: {
       findMany: mocks.userFindMany,
       updateMany: mocks.userUpdateMany,
@@ -47,6 +49,7 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
       },
     ]);
     mocks.progressGroupBy.mockResolvedValue([]);
+    mocks.courseraGroupBy.mockResolvedValue([]);
     mocks.userUpdateMany.mockResolvedValue({ count: 1 });
   });
 
@@ -59,12 +62,12 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
       },
     ]);
     mocks.userFindMany.mockResolvedValue([
-      { id: USER_ID, staleTrainingDetectedAt: new Date('2026-08-01T00:00:00.000Z') },
+      { id: USER_ID, staleTrainingDetectedAt: new Date('2026-08-01T00:00:00.000Z'), courseraEnrollmentApproved: true },
     ]);
 
     const result = await runStaleCourseraTrainingCheck();
 
-    expect(result).toMatchObject({ cleared: 1, newlyFlagged: 0, reStamped: 0 });
+    expect(result).toMatchObject({ cleared: 1, newlyFlagged: 0 });
     expect(mocks.rollupFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -94,12 +97,12 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
       },
     ]);
     mocks.userFindMany.mockResolvedValue([
-      { id: USER_ID, staleTrainingDetectedAt: null },
+      { id: USER_ID, staleTrainingDetectedAt: null, courseraEnrollmentApproved: true },
     ]);
 
     const result = await runStaleCourseraTrainingCheck();
 
-    expect(result).toMatchObject({ newlyFlagged: 1, cleared: 0, reStamped: 0 });
+    expect(result).toMatchObject({ newlyFlagged: 1, cleared: 0 });
     expect(mocks.userUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: { staleTrainingDetectedAt: expect.any(Date) },
@@ -147,7 +150,7 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
           : [],
       );
       mocks.userFindMany.mockResolvedValue([
-        { id: USER_ID, staleTrainingDetectedAt: new Date('2026-08-01T00:00:00.000Z') },
+        { id: USER_ID, staleTrainingDetectedAt: new Date('2026-08-01T00:00:00.000Z'), courseraEnrollmentApproved: true },
       ]);
 
       const result = await runStaleCourseraTrainingCheck();
@@ -156,16 +159,9 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
         cleared: 0,
         newlyFlagged: 0,
         unchangedStale: 1,
-        reStamped: 1,
       });
-      expect(mocks.userUpdateMany).toHaveBeenCalledTimes(1);
-      expect(mocks.userUpdateMany).toHaveBeenCalledWith({
-        where: {
-          id: { in: [USER_ID] },
-          staleTrainingDetectedAt: { not: null },
-        },
-        data: { staleTrainingDetectedAt: expect.any(Date) },
-      });
+      // The first detection date is kept: no daily re-stamp.
+      expect(mocks.userUpdateMany).not.toHaveBeenCalled();
     },
   );
 
@@ -191,6 +187,7 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
       [...firstPage, finalEnrollment].map((enrollment) => ({
         id: enrollment.userId,
         staleTrainingDetectedAt: null,
+        courseraEnrollmentApproved: true,
       })),
     );
     mocks.userUpdateMany.mockResolvedValue({ count: 501 });
@@ -201,7 +198,6 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
       enrollmentsChecked: 501,
       newlyFlagged: 501,
       cleared: 0,
-      reStamped: 0,
     });
     expect(mocks.enrollmentFindMany).toHaveBeenCalledTimes(2);
     expect(mocks.enrollmentFindMany.mock.calls[0]?.[0]).toEqual(
@@ -219,5 +215,55 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
         skip: 1,
       }),
     );
+  });
+
+  it('never flags a member still waiting on funding approval, and clears an old flag', async () => {
+    mocks.rollupFindMany.mockResolvedValue([]);
+    mocks.userFindMany.mockResolvedValue([
+      { id: USER_ID, staleTrainingDetectedAt: new Date('2026-08-01T00:00:00.000Z'), courseraEnrollmentApproved: false },
+    ]);
+
+    const result = await runStaleCourseraTrainingCheck();
+
+    expect(result).toMatchObject({ newlyFlagged: 0, cleared: 1, unchangedStale: 0 });
+    expect(mocks.userUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.userUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { staleTrainingDetectedAt: null } }),
+    );
+  });
+
+  it('does not flag a member with recent Coursera report activity and no fresh CourseProgress', async () => {
+    mocks.rollupFindMany.mockResolvedValue([]);
+    mocks.userFindMany.mockResolvedValue([
+      { id: USER_ID, staleTrainingDetectedAt: null, courseraEnrollmentApproved: true },
+    ]);
+    mocks.courseraGroupBy.mockResolvedValue([
+      { userId: USER_ID, _max: { lastActivityTime: new Date(), completionTime: null } },
+    ]);
+
+    const result = await runStaleCourseraTrainingCheck();
+
+    expect(result).toMatchObject({ newlyFlagged: 0, cleared: 0, unchangedStale: 0 });
+    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.courseraGroupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        by: ['userId'],
+        where: { userId: { in: [USER_ID] }, isRemovedFromProgram: false },
+      }),
+    );
+  });
+
+  it('still flags a member whose only Coursera report activity is older than the window', async () => {
+    mocks.rollupFindMany.mockResolvedValue([]);
+    mocks.userFindMany.mockResolvedValue([
+      { id: USER_ID, staleTrainingDetectedAt: null, courseraEnrollmentApproved: true },
+    ]);
+    mocks.courseraGroupBy.mockResolvedValue([
+      { userId: USER_ID, _max: { lastActivityTime: new Date('2026-01-01T00:00:00.000Z'), completionTime: null } },
+    ]);
+
+    const result = await runStaleCourseraTrainingCheck();
+
+    expect(result).toMatchObject({ newlyFlagged: 1 });
   });
 });

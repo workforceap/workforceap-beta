@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
   getProgramBySlug: vi.fn(),
   loadValidatedProgramCourses: vi.fn(),
+  courseraFindMany: vi.fn(),
 }));
 
 vi.mock('@/lib/db/prisma', () => ({
@@ -15,6 +16,7 @@ vi.mock('@/lib/db/prisma', () => ({
     user: { findUnique: mocks.userFindUnique },
     courseProgress: { findMany: mocks.findMany },
     memberProgramProgress: { findFirst: mocks.findFirst },
+    courseraCourseProgress: { findMany: mocks.courseraFindMany },
   },
 }));
 
@@ -69,6 +71,7 @@ describe('loadMemberProgramTrainingView canonical reads', () => {
           ],
     }));
     mocks.findFirst.mockResolvedValue(null);
+    mocks.courseraFindMany.mockResolvedValue([]);
     mocks.findMany.mockResolvedValue([
       {
         programSlug: 'comptia-a-plus',
@@ -191,5 +194,71 @@ describe('loadMemberProgramTrainingView canonical reads', () => {
     expect(result).toBeNull();
     expect(mocks.loadValidatedProgramCourses).not.toHaveBeenCalled();
     expect(mocks.findMany).not.toHaveBeenCalled();
+  });
+
+  describe('lastTrainingActivityAt', () => {
+    // The local CourseProgress row in beforeEach was last touched 2026-08-29.
+    const LOCAL = new Date('2026-08-29T12:00:00.000Z');
+
+    it('takes newer activity from a live B4B enrollment report', async () => {
+      const providerAt = new Date('2026-12-02T15:00:00.000Z');
+      const b4bProgress: LearnerProgressByContent = new Map([
+        ['id-2', {
+          contentId: 'id-2', contentType: 'Course', programId: 'P1',
+          isCompleted: false, overallProgress: 40, lastActivityAt: providerAt,
+        }],
+      ]);
+      const result = await loadMemberProgramTrainingView({
+        userId: 'member-1',
+        programSlug: 'comptia-a-professional-certificate',
+        b4bProgress,
+        readOnlyAudit: true,
+      });
+      expect(result?.lastTrainingActivityAt?.toISOString()).toBe(providerAt.toISOString());
+    });
+
+    it('ignores B4B activity for a course outside this program', async () => {
+      const b4bProgress: LearnerProgressByContent = new Map([
+        ['other-program-course', {
+          contentId: 'other-program-course', contentType: 'Course', programId: 'P9',
+          isCompleted: false, overallProgress: 40, lastActivityAt: new Date('2026-12-02T15:00:00.000Z'),
+        }],
+      ]);
+      const result = await loadMemberProgramTrainingView({
+        userId: 'member-1',
+        programSlug: 'comptia-a-professional-certificate',
+        b4bProgress,
+        readOnlyAudit: true,
+      });
+      expect(result?.lastTrainingActivityAt?.toISOString()).toBe(LOCAL.toISOString());
+    });
+
+    it('takes newer activity or completion from CourseraCourseProgress', async () => {
+      const reportAt = new Date('2026-12-01T09:00:00.000Z');
+      mocks.courseraFindMany.mockResolvedValue([
+        { lastActivityTime: new Date('2026-11-01T09:00:00.000Z'), completionTime: null },
+        { lastActivityTime: null, completionTime: reportAt },
+      ]);
+      const result = await loadMemberProgramTrainingView({
+        userId: 'member-1',
+        programSlug: 'comptia-a-professional-certificate',
+        readOnlyAudit: true,
+      });
+      expect(result?.lastTrainingActivityAt?.toISOString()).toBe(reportAt.toISOString());
+      expect(mocks.courseraFindMany.mock.calls[0]?.[0]?.where).toEqual({
+        userId: 'member-1',
+        isRemovedFromProgram: false,
+      });
+    });
+
+    it('keeps the local activity when the Coursera report read fails', async () => {
+      mocks.courseraFindMany.mockRejectedValue(new Error('db down'));
+      const result = await loadMemberProgramTrainingView({
+        userId: 'member-1',
+        programSlug: 'comptia-a-professional-certificate',
+        readOnlyAudit: true,
+      });
+      expect(result?.lastTrainingActivityAt?.toISOString()).toBe(LOCAL.toISOString());
+    });
   });
 });

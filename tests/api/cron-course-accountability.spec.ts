@@ -14,6 +14,7 @@ import { prisma } from '@/lib/db/prisma';
 import { sendCourseAccountabilityEmail } from '@/lib/email';
 import { createNotification } from '@/lib/notifications/create';
 import { filterNudgeEligibleUserIds, recordNudgeSent } from '@/lib/cron/nudgeThrottle';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 
 const candidate = (id: string) => ({ id, userId: id, programSlug: 'it-support', isPrimary: true, fundingSource: null, user: { email: `${id}@example.org`, fullName: 'Jordan Example', deletedAt: null, courseraEnrollmentApproved: false } });
 const request = () => new Request('http://localhost/api/cron/course-accountability');
@@ -37,7 +38,7 @@ describe('reserved-seat funding-update cron', () => {
     vi.mocked(prisma.courseEnrollment.findMany).mockResolvedValue([eligible, approved, funded, secondary, unknown] as never);
     const result = await GET(request());
     expect(await result.json()).toMatchObject({ sent: 1, counselorFollowups: 1 });
-    expect(prisma.courseEnrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ isPrimary: true, fundingSource: null, user: { deletedAt: null, courseraEnrollmentApproved: false } }) }));
+    expect(prisma.courseEnrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ isPrimary: true, fundingSource: null, user: { deletedAt: null, courseraEnrollmentApproved: false, notificationsReminders: true, ...MEMBER_ONLY_WHERE } }) }));
     expect(sendCourseAccountabilityEmail).toHaveBeenCalledExactlyOnceWith({ to: 'eligible@example.org', fullName: 'Jordan Example', programName: 'IT Support' });
     expect(createNotification).toHaveBeenCalledWith(expect.objectContaining({ title: 'Your IT Support training seat is reserved', data: { link: '/dashboard/program' } }));
     expect(JSON.stringify(vi.mocked(createNotification).mock.calls)).not.toMatch(/haven't started|pick up where|Ready to start/);

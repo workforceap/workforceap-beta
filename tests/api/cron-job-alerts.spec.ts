@@ -70,6 +70,7 @@ vi.mock('@/lib/email/pacing', () => ({
 
 import { GET } from '@/app/api/cron/job-alerts/route';
 import { prisma } from '@/lib/db/prisma';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 
 const NOW = new Date('2026-11-01T10:00:00.000Z');
 
@@ -90,6 +91,8 @@ function member(overrides: Record<string, unknown> = {}) {
     fullName: 'Ada Lovelace',
     enrolledProgram: 'Cyber',
     organizationId: 'org-a',
+    notificationsUpdates: true,
+    courseEnrollments: [],
     ...overrides,
   };
 }
@@ -133,14 +136,37 @@ describe('GET /api/cron/job-alerts', () => {
     expect(prisma.user.findMany).toHaveBeenCalledWith({
       where: {
         deletedAt: null,
-        enrolledProgram: { not: null },
-        OR: [
-          { savedJobs: { some: {} } },
-          { jobPostingApplications: { some: {} } },
-          { aiJobMatches: { some: {} } },
+        ...MEMBER_ONLY_WHERE,
+        AND: [
+          { OR: [{ enrolledProgram: { not: null } }, { courseEnrollments: { some: {} } }] },
+          {
+            OR: [
+              { savedJobs: { some: {} } },
+              { jobPostingApplications: { some: {} } },
+              { aiJobMatches: { some: {} } },
+            ],
+          },
+          {
+            OR: [
+              { placementRecord: null },
+              { placementRecord: { OR: [{ retentionStatus: 'separated' }, { retentionDecision: 'not_retained' }] } },
+            ],
+          },
         ],
       },
-      select: { id: true, email: true, fullName: true, enrolledProgram: true, organizationId: true },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        enrolledProgram: true,
+        organizationId: true,
+        notificationsUpdates: true,
+        courseEnrollments: {
+          orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
+          take: 1,
+          select: { programSlug: true },
+        },
+      },
       take: 1000,
     });
     expect(json.sinceIso).toBe(expectedSevenDaysAgo().toISOString());
@@ -332,5 +358,31 @@ describe('GET /api/cron/job-alerts', () => {
     });
     expect(mocks.notify).toHaveBeenCalledTimes(3);
     expect(json.notificationsCreated).toBe(3);
+  });
+
+  it('notifies in-app but sends no email to a member who turned off updates', async () => {
+    mocks.userFindMany.mockResolvedValue([member({ notificationsUpdates: false })]);
+    mocks.jobFindMany.mockResolvedValue([job()]);
+
+    await GET(request());
+
+    expect(mocks.notify).toHaveBeenCalledTimes(1);
+    expect(mocks.email).not.toHaveBeenCalled();
+  });
+
+  it('alerts a member enrolled only through CourseEnrollment, on the primary program', async () => {
+    mocks.userFindMany.mockResolvedValue([
+      member({ enrolledProgram: null, courseEnrollments: [{ programSlug: 'Data-Analytics' }] }),
+    ]);
+    mocks.jobFindMany.mockResolvedValue([job()]);
+
+    await GET(request());
+
+    expect(mocks.jobFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ suggestedPrograms: { has: 'data-analytics' } }),
+      }),
+    );
+    expect(mocks.email).toHaveBeenCalledTimes(1);
   });
 });

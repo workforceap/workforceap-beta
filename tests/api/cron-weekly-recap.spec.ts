@@ -59,6 +59,7 @@ import { generateWeeklyRecaps } from '@/lib/recap/generate';
 import { captureApiError } from '@/lib/observability/captureApiError';
 import { logCronRun } from '@/lib/admin/logCronRun';
 import { setCronRecordsProcessed } from '@/lib/cron/cronExecution';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 
 describe('GET /api/cron/weekly-recap', () => {
   beforeEach(() => {
@@ -139,6 +140,18 @@ describe('GET /api/cron/weekly-recap', () => {
     expect(json.sent).toBe(0);
     expect(json.failed).toBe(1);
     expect(captureApiError).toHaveBeenCalled();
+  });
+
+  it('reads only member accounts (staff with an enrollment row get no recap)', async () => {
+    vi.mocked(prisma.user.findMany).mockResolvedValue([] as any);
+    vi.mocked(generateWeeklyRecaps).mockResolvedValue([] as any);
+
+    await weeklyRecapGET(new Request('http://localhost:3000/api/cron/weekly-recap'));
+    expect(prisma.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ ...MEMBER_ONLY_WHERE, notificationsUpdates: true }),
+      }),
+    );
   });
 
   it('limits to 500 members', async () => {

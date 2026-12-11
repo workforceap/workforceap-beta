@@ -55,6 +55,14 @@ vi.mock('@/lib/coursera/programCourseList', () => ({
         estimatedHours: 10,
         courseraCourseId: 'coursera-course-1',
       },
+      // A second course keeps course-one from being the program's final
+      // course, which is celebrated by the program certificate email instead.
+      {
+        slug: 'course-two',
+        name: 'Course Two',
+        estimatedHours: 10,
+        courseraCourseId: 'coursera-course-2',
+      },
     ],
     source: 'syllabus',
     unmappedSlugs: [],

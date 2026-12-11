@@ -64,9 +64,10 @@ export async function dispatchApprovedCascade(args: {
   const now = new Date();
   const row = await prisma.$transaction(tx => tx.milestoneCascade.findFirst({
     where: { id: args.cascadeId, AND: [args.scopeWhere ?? {}, { user: { deletedAt: null, email: { equals: args.recipientEmail.trim().toLowerCase(), mode: 'insensitive' } } }] },
-    include: { user: { select: { email: true, deletedAt: true } } },
+    include: { user: { select: { email: true, deletedAt: true, notificationsUpdates: true } } },
   }));
   if (!row || row.user.deletedAt) throw new CascadeDispatchError('Cascade is unavailable.', 'not_found', 404);
+
   const recipientEmail = args.recipientEmail.trim().toLowerCase();
   if (!recipientEmail || recipientEmail !== row.user.email.trim().toLowerCase()) throw new CascadeDispatchError('Recipient changed. Reload before approving.', 'recipient_changed', 409);
   const draftHash = hashDrafts(recipientEmail, args.drafts);
@@ -96,6 +97,12 @@ export async function dispatchApprovedCascade(args: {
     // In that case only finalize the row; do not contact the provider again.
   }
   const hasRemaining = state.entries.some(e => e.status !== 'accepted' && e.status !== 'advisory');
+  // A counselor-approved celebration is still an update email: never send one
+  // to a member who turned off "Updates from WorkforceAP". Advisory-only and
+  // already-delivered cascades are unaffected.
+  if (hasRemaining && row.user.notificationsUpdates === false) {
+    throw new CascadeDispatchError('This member has turned off update emails, so the celebration email was not sent.', 'recipient_opted_out', 409);
+  }
   if (row.expiresAt <= now && hasRemaining) throw new CascadeDispatchError('Cascade has expired; no further messages will be sent.', 'expired', 409);
   const claimId = randomUUID();
   state = { ...state, claimId, leaseUntil: new Date(now.getTime() + CASCADE_DISPATCH_LEASE_MS).toISOString() };

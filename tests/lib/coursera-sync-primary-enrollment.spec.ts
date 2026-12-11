@@ -352,3 +352,23 @@ describe('syncUserFromB4B keeps an existing primary enrollment', () => {
     );
   });
 });
+
+describe('syncUserFromB4B course activity', () => {
+  it('stores the documented lastActivityAt field, not only the legacy lastActivity', async () => {
+    // A report carrying only Coursera's documented field used to persist
+    // CourseProgress.lastActivityAt = null, so every inactivity check treated
+    // an active learner as idle.
+    seed([]);
+    const activityAt = Date.UTC(2026, 11, 2, 15, 0, 0);
+    state.mapping = { 'program-b-course-0': PROGRAM_B };
+    state.reports = [{ contentId: 'program-b-course-0', lastActivityAt: activityAt }];
+    vi.mocked(upsertMergedCourseProgress).mockClear();
+
+    await sync(null);
+
+    const call = vi.mocked(upsertMergedCourseProgress).mock.calls[0];
+    expect(call).toBeDefined();
+    const merged = (call![1] as { merged: { lastActivityAt: Date | null } }).merged;
+    expect(merged.lastActivityAt?.getTime()).toBe(activityAt);
+  });
+});
