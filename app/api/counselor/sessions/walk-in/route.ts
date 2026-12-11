@@ -218,6 +218,20 @@ export const POST = withApiGuc(async (request: Request) => {
   
     // Invite first (sends a welcome / set-password email). Falls back to
     // createUser + reset-link if invite isn't available in this Supabase setup.
+    //
+    // Look up Auth before inviting: inviteUserByEmail can succeed while
+    // returning an existing unconfirmed user (public signup that created Auth
+    // then failed the User write). Rollback must not deleteUser that id.
+    // provisionIntent.ts: only createUser proves this request minted Auth.
+    let preexistingAuth: Awaited<ReturnType<typeof findSupabaseAuthUserByEmail>> = null;
+    let preexistingAuthLookupFailed = false;
+    try {
+      preexistingAuth = await findSupabaseAuthUserByEmail(supabase, email);
+    } catch (err) {
+      preexistingAuthLookupFailed = true;
+      console.error('[walk-in] preexisting auth lookup failed', err);
+    }
+
     let { data: inviteData, error: inviteError } = await supabase.auth.admin.inviteUserByEmail(email, {
       redirectTo: `${siteUrl}/dashboard`,
       data: { full_name: fullName, phone, walked_in_by: user.id },
@@ -225,7 +239,8 @@ export const POST = withApiGuc(async (request: Request) => {
   
     // Set when this request reuses an Auth user it did not create. A sibling
     // request may still be provisioning it, so failure cleanup must not
-    // delete it.
+    // delete it. Also set when invite succeeds with an id that already
+    // existed, or when the pre-invite lookup could not run (fail closed).
     let adoptedExistingAuth = false;
 
     // Second self-heal: leftover Auth after a prior failed provision.
@@ -240,7 +255,9 @@ export const POST = withApiGuc(async (request: Request) => {
     // Auth id), so only that case deletes Auth and re-invites.
     if (inviteError?.message?.includes('already') || inviteError?.code === 'user_already_exists') {
       try {
-        const orphan = await findSupabaseAuthUserByEmail(supabase, email);
+        const orphan = preexistingAuthLookupFailed || !preexistingAuth
+          ? await findSupabaseAuthUserByEmail(supabase, email)
+          : preexistingAuth;
         if (orphan) {
           const claim = await authIdClaim(orphan.id);
           switch (claim.kind) {
@@ -278,6 +295,9 @@ export const POST = withApiGuc(async (request: Request) => {
     let createdAuthResult: Awaited<ReturnType<typeof supabase.auth.admin.createUser>> | null = null;
     if (!inviteError && inviteData.user) {
       authUser = inviteData.user;
+      if (preexistingAuth?.id === authUser.id) {
+        adoptedExistingAuth = true;
+      }
     } else if (inviteError?.message?.includes('already') || inviteError?.code === 'user_already_exists') {
       return NextResponse.json(
         {
@@ -383,7 +403,7 @@ export const POST = withApiGuc(async (request: Request) => {
           return existingMemberResponse(claimed?.id ?? authUser.id);
         }
         if (targets.includes('email') || targets.includes('users_email_key')) {
-          if (!adoptedExistingAuth) {
+          if (!adoptedExistingAuth && !preexistingAuthLookupFailed) {
             try { await supabase.auth.admin.deleteUser(authUser.id); } catch { /* ignore */ }
           }
           return existingMemberResponse();
@@ -392,9 +412,10 @@ export const POST = withApiGuc(async (request: Request) => {
       // The transaction rolled back, so this request left no User row. Any
       // live row claiming the Auth id belongs to a concurrent request that
       // committed — never delete app rows here, and keep its Auth login.
-      // Fail closed when the claim lookup cannot run.
+      // Fail closed when the claim lookup cannot run, or when we could not
+      // tell whether invite reused a preexisting Auth user.
       const claimed = await claimedActiveAppUser(authUser.id);
-      if (claimed === 'lookup_failed' || claimed || adoptedExistingAuth) {
+      if (claimed === 'lookup_failed' || claimed || adoptedExistingAuth || preexistingAuthLookupFailed) {
         return NextResponse.json({ error: 'Failed to provision member account' }, { status: 500 });
       }
       try {
