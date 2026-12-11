@@ -20,11 +20,12 @@ import { auditRequestMeta, logAuditEvent } from '@/lib/audit/log';
 import { activeCurriculumVersion } from '@/lib/member/curriculumAssignment';
 import { upsertEquivalentCourseEnrollment } from '@/lib/member/courseEnrollmentAssignment';
 import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
-import { EXACT_EMAIL_CANDIDATE_LIMIT, normalizeEmail, pickExactEmailMatch } from '@/lib/db/exactEmailMatch';
-import { deleteOrphanAuthUserAfterFailedProvision } from '@/lib/admin/deleteOrphanAuthUser';
-import { crossTenantOK } from '@/lib/tenant/withTenantScope';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
+import { crossTenantOK } from '@/lib/tenant/withTenantScope';
+import { classifyFailedAdminMemberProvision } from '@/lib/admin/memberCreateAuthCleanup';
+
+const DUPLICATE_EMAIL_ERROR = 'An account with this email already exists.';
 
 const EMPLOYMENT_OPTIONS = ['Unemployed', 'Underemployed', 'Employed', 'Self-Employed'];
 const VETERAN_OPTIONS = ['Not a Veteran', 'Veteran', 'Disabled Veteran'];
@@ -129,21 +130,17 @@ const ETHNICITY_OPTIONS = [
   
     const fullName = `${firstName} ${lastName}`.trim() || firstName;
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.workforceap.org';
-
-    // Email is globally unique. Invite can return an existing unconfirmed Auth
-    // user on success; colliding with an app row and then rolling back Auth
-    // would delete that member's login. Refuse before inviting.
-    const existingCandidates = await crossTenantOK(() =>
-      prisma.user.findMany({
-        where: { email: { equals: normalizeEmail(email), mode: 'insensitive' } },
-        select: { id: true, email: true },
-        take: EXACT_EMAIL_CANDIDATE_LIMIT,
-      }),
-    );
-    if (pickExactEmailMatch(existingCandidates, email)) {
-      return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 400 });
-    }
   
+    // Email is globally unique across tenants, so this read is cross-tenant.
+    // Inviting an email that already has a member row would hand back that
+    // account's Auth id and make a later rollback delete someone else's login.
+    const existingByEmail = await crossTenantOK(() =>
+      prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } }),
+    );
+    if (existingByEmail) {
+      return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR }, { status: 400 });
+    }
+
     const supabase = getSupabaseAdmin();
   
     // Try invite first (sends set-password email). Fall back to createUser if invite not supported.
@@ -195,15 +192,15 @@ const ETHNICITY_OPTIONS = [
     if (!authUser) {
       return NextResponse.json({ error: 'Account creation failed' }, { status: 500 });
     }
+    const authUserId = authUser.id;
 
-    const existingAppUser = await crossTenantOK(() =>
-      prisma.user.findUnique({
-        where: { id: authUser.id },
-        select: { id: true },
-      }),
+    // inviteUserByEmail succeeds for an existing unconfirmed Auth user, so the
+    // id may already belong to a row written after the preflight above.
+    const claimed = await crossTenantOK(() =>
+      prisma.user.findUnique({ where: { id: authUserId }, select: { id: true } }),
     );
-    if (existingAppUser) {
-      return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 400 });
+    if (claimed) {
+      return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR }, { status: 400 });
     }
 
     let createdEnrollmentId: string | null = null;
@@ -304,16 +301,22 @@ const ETHNICITY_OPTIONS = [
       });
     } catch (dbError) {
       console.error('Admin create member DB error:', dbError);
-      await deleteOrphanAuthUserAfterFailedProvision(supabase, authUser.id);
-      const uniqueCollision = (dbError as { code?: string })?.code === 'P2002';
-      return NextResponse.json(
-        {
-          error: uniqueCollision
-            ? 'An account with this email already exists.'
-            : 'Failed to create member. Please try again.',
-        },
-        { status: uniqueCollision ? 400 : 500 },
-      );
+      // Only roll back an Auth user nobody owns. A lost commit ack, a concurrent
+      // provisioner, or an unknown lookup must never delete a live login.
+      const outcome = await classifyFailedAdminMemberProvision(authUserId, organizationId);
+      if (outcome === 'conflict') {
+        return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR }, { status: 400 });
+      }
+      if (outcome === 'lookup_failed') {
+        return NextResponse.json({ error: 'Failed to create member. Please try again.' }, { status: 500 });
+      }
+      if (outcome === 'unclaimed') {
+        await supabase.auth.admin.deleteUser(authUserId).catch((cleanupError) => {
+          console.error('Failed to clean up auth user after member DB error:', cleanupError);
+        });
+        return NextResponse.json({ error: 'Failed to create member. Please try again.' }, { status: 500 });
+      }
+      // 'continue': the member committed in this org; report success.
     }
   
     after(() =>

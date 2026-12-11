@@ -74,6 +74,13 @@ function makeFakePrisma() {
     placementRecord: makeModel('placementRecord'),
     courseProgress: makeModel('courseProgress'),
     messageThread: makeModel('messageThread'),
+    memberLabDraft: makeModel('memberLabDraft'),
+    memberLabSubmission: makeModel('memberLabSubmission'),
+    wioaReviewSnapshot: makeModel('wioaReviewSnapshot'),
+    employerSubscription: makeModel('employerSubscription'),
+    xapiStatement: makeModel('xapiStatement'),
+    courseraCourseProgress: makeModel('courseraCourseProgress'),
+    courseraBadgeProgress: makeModel('courseraBadgeProgress'),
     // NOT tenant-scoped and not parent-FK scoped — pass through unchanged
     blogPost: makeModel('blogPost'),
     __getCalls: () => [...calls],
@@ -774,3 +781,51 @@ test('createMany single-object rejects nested organization relation', () => {
     }),
   );
 });
+
+// ─── Late-added organizationId models (memberLab, WIOA review, Coursera, …) ─
+
+const LATE_SCOPED_MODELS = [
+  'memberLabDraft',
+  'memberLabSubmission',
+  'wioaReviewSnapshot',
+  'employerSubscription',
+  'xapiStatement',
+  'courseraCourseProgress',
+  'courseraBadgeProgress',
+] as const;
+
+for (const model of LATE_SCOPED_MODELS) {
+  test(`${model} reads and writes are scoped to the active org`, async () => {
+    const fake = makeFakePrisma();
+    const db = createScopedClient(ORG_A, fake);
+    const delegate = db[model] as unknown as Record<string, (args?: unknown) => Promise<unknown>>;
+
+    await delegate.findMany({ where: { id: 'r1' } });
+    await delegate.count();
+    await delegate.create({ data: { id: 'r1' } });
+    await delegate.updateMany({ where: { id: 'r1' }, data: { id: 'r1' } });
+    await delegate.deleteMany({ where: { id: 'r1' } });
+
+    const calls = fake.__getCalls();
+    assert.equal(calls.length, 5);
+    for (const call of calls) assert.equal(call.model, model);
+    assert.deepEqual(calls[0].args, { where: { id: 'r1', organizationId: ORG_A } });
+    assert.deepEqual(calls[1].args, { where: { organizationId: ORG_A } });
+    assert.equal((calls[2].args as { data: { organizationId: string } }).data.organizationId, ORG_A);
+    assert.equal((calls[3].args as { where: { organizationId: string } }).where.organizationId, ORG_A);
+    assert.equal((calls[4].args as { where: { organizationId: string } }).where.organizationId, ORG_A);
+  });
+
+  test(`${model} rejects a cross-tenant organizationId`, () => {
+    const fake = makeFakePrisma();
+    const db = createScopedClient(ORG_A, fake);
+    const delegate = db[model] as unknown as Record<string, (args?: unknown) => Promise<unknown>>;
+
+    expectScopeViolation(() => delegate.findMany({ where: { organizationId: ORG_B } }));
+    expectScopeViolation(() => delegate.create({ data: { id: 'r1', organizationId: ORG_B } }));
+    expectScopeViolation(() =>
+      delegate.update({ where: { id: 'r1' }, data: { organizationId: ORG_B } }),
+    );
+    assert.equal(fake.__getCalls().length, 0);
+  });
+}

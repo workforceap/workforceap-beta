@@ -12,6 +12,7 @@
  */
 
 import { escapeHtml } from '@/lib/email/escapeHtml';
+import { safeEmailHttpHref } from '@/lib/email/safeHttpHref';
 
 /**
  * Where the packet's portal link lands: the member's AI tool history ("My AI
@@ -40,6 +41,7 @@ export function sessionPacketHtml(params: {
   portalUrl: string;
 }): string {
   const { firstName, counselorName, sessionDate, sections, portalUrl } = params;
+  const safePortalUrl = safeEmailHttpHref(portalUrl, 'https://www.workforceap.org/dashboard/ai-tools/history');
 
   const renderedSections = sections.map((s) => {
     const contextHtml = s.contextLine
@@ -76,7 +78,7 @@ export function sessionPacketHtml(params: {
     <p>Here&rsquo;s the packet from your session with <strong>${escapeHtml(counselorName)}</strong> on ${escapeHtml(sessionDate)}. Everything we built together is below — and it is saved in your member portal, so you can sign in anytime to refine it, run more practice questions, or apply to jobs.</p>
     ${renderedSections.join('\n')}
     <p style="margin-top: 32px;">To see your results from this session again, sign in and open My AI results:</p>
-    <p style="margin: 8px 0 24px;"><a href="${escapeHtml(portalUrl)}" style="color: #ad2c4d; font-weight: 600;">${escapeHtml(portalUrl)}</a></p>
+    <p style="margin: 8px 0 24px;"><a href="${escapeHtml(safePortalUrl)}" style="color: #ad2c4d; font-weight: 600;">${escapeHtml(safePortalUrl)}</a></p>
     <p>You&rsquo;ve got this.</p>
     <p style="margin-top: 24px; color: #737373; font-size: 14px;">— The WorkforceAP team</p>
   `.trim();

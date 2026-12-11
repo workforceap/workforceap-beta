@@ -43,6 +43,7 @@ vi.mock('@/lib/db/prisma', () => {
 
 vi.mock('@/lib/stripe/connect', () => ({
   createPayoutTransfer: vi.fn(),
+  findExistingPayoutTransfer: vi.fn(async () => null),
   createConnectAccount: vi.fn(),
   createAccountLink: vi.fn(),
 }));
@@ -74,7 +75,7 @@ import { POST as connectPost } from '@/app/api/partner/connect/route';
 import { getUser } from '@/lib/auth/server';
 import { requireAdmin, getPartnerForUser } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
-import { createPayoutTransfer, createConnectAccount, createAccountLink } from '@/lib/stripe/connect';
+import { createPayoutTransfer, findExistingPayoutTransfer, createConnectAccount, createAccountLink } from '@/lib/stripe/connect';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { getPartnerPlacementPayoutUsd } from '@/lib/partner/partnerPayout';
 import { NextRequest } from 'next/server';
@@ -102,6 +103,8 @@ describe('POST /api/partner/payout', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(findExistingPayoutTransfer).mockResolvedValue(null);
+    vi.mocked(prisma.memberEvent.create).mockResolvedValue({} as any);
   });
 
   it('returns 401 when user is not authenticated', async () => {
@@ -259,6 +262,161 @@ describe('POST /api/partner/payout', () => {
     expect(await res.json()).toEqual({ error: 'Internal server error' });
   });
 });
+
+describe('POST /api/partner/payout double-pay protection', () => {
+  const makeRequest = () =>
+    new NextRequest('http://localhost:3000/api/partner/payout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ partnerId: UUIDS.partner, placementId: UUIDS.placement }),
+    });
+  const eventNames = () => vi.mocked(prisma.memberEvent.create).mock.calls.map((c: any[]) => c[0].data.eventName);
+  const withEvents = (memberEvents: Array<{ id: string; eventName: string; createdAt: Date }>) =>
+    vi.mocked(prisma.placementRecord.findFirst).mockResolvedValue({
+      id: UUIDS.placement,
+      userId: UUIDS.user,
+      placedAt: new Date('2026-01-01'),
+      startDateVerified: true,
+      user: { memberEvents },
+    } as any);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getUser).mockResolvedValue({ id: UUIDS.admin } as any);
+    vi.mocked(requireAdmin).mockResolvedValue(undefined);
+    vi.mocked(getActorOrganizationId).mockResolvedValue(UUIDS.org);
+    vi.mocked(getPartnerPlacementPayoutUsd).mockReturnValue(500);
+    vi.mocked(prisma.partner.findUnique).mockResolvedValue({
+      stripeConnectId: 'acct_active', stripeConnectStatus: 'active', name: 'Partner', partnerType: 'referral',
+    } as any);
+    vi.mocked(findExistingPayoutTransfer).mockResolvedValue(null);
+    vi.mocked(prisma.memberEvent.create).mockResolvedValue({} as any);
+    vi.mocked(createPayoutTransfer).mockResolvedValue({ id: 'tr_new' } as any);
+    withEvents([]);
+  });
+
+  it('reads both payout events for the placement', async () => {
+    await payoutPost(makeRequest());
+    const userSelect = (vi.mocked(prisma.placementRecord.findFirst).mock.calls[0][0] as any).select.user;
+    expect(userSelect.select.memberEvents.where).toEqual({
+      eventName: { in: ['partner_payout_sent', 'PARTNER_PAYOUT_SENT', 'partner_payout_initiated'] },
+      entityType: 'PlacementRecord',
+      entityId: UUIDS.placement,
+    });
+    expect(userSelect.select.memberEvents.select).toEqual({ id: true, eventName: true, createdAt: true });
+  });
+
+  it('records partner_payout_initiated before moving money, then partner_payout_sent', async () => {
+    const order: string[] = [];
+    vi.mocked(prisma.memberEvent.create).mockImplementation((async (args: any) => { order.push(args.data.eventName); return {}; }) as any);
+    vi.mocked(createPayoutTransfer).mockImplementation((async () => { order.push('transfer'); return { id: 'tr_new' }; }) as any);
+    const res = await payoutPost(makeRequest());
+    expect(res.status).toBe(200);
+    expect(order).toEqual(['partner_payout_initiated', 'transfer', 'partner_payout_sent']);
+    expect(findExistingPayoutTransfer).toHaveBeenCalledWith('acct_active', { partnerId: UUIDS.partner, placementId: UUIDS.placement });
+    const sent = vi.mocked(prisma.memberEvent.create).mock.calls[1][0] as any;
+    expect(sent.data.metadata).toMatchObject({ transferId: 'tr_new', amountCents: 50_000 });
+  });
+
+  it('does not move money when the initiated row cannot be written', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(prisma.memberEvent.create).mockRejectedValue(new Error('db down'));
+    const res = await payoutPost(makeRequest());
+    expect(res.status).toBe(500);
+    expect(createPayoutTransfer).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('returns 200 with the transfer when partner_payout_sent fails twice after the transfer', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(prisma.memberEvent.create)
+      .mockResolvedValueOnce({} as any)
+      .mockRejectedValueOnce(new Error('db blip'))
+      .mockRejectedValueOnce(new Error('db still down'));
+    const res = await payoutPost(makeRequest());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ transferId: 'tr_new', amount: 500 });
+    expect(eventNames()).toEqual(['partner_payout_initiated', 'partner_payout_sent', 'partner_payout_sent']);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('partner_payout_sent was not recorded'),
+      expect.objectContaining({ transferId: 'tr_new', placementId: UUIDS.placement }),
+    );
+    error.mockRestore();
+  });
+
+  it('retries partner_payout_sent once and succeeds on the second write', async () => {
+    vi.mocked(prisma.memberEvent.create)
+      .mockResolvedValueOnce({} as any)
+      .mockRejectedValueOnce(new Error('db blip'))
+      .mockResolvedValueOnce({} as any);
+    const res = await payoutPost(makeRequest());
+    expect(res.status).toBe(200);
+    expect(eventNames()).toEqual(['partner_payout_initiated', 'partner_payout_sent', 'partner_payout_sent']);
+  });
+
+  it('reconciles a >24h retry through Stripe: 409, backfills sent, no new transfer', async () => {
+    withEvents([
+      { id: 'ev-init', eventName: 'partner_payout_initiated', createdAt: new Date(Date.now() - 26 * 60 * 60_000) },
+    ]);
+    vi.mocked(findExistingPayoutTransfer).mockResolvedValue({ id: 'tr_old' } as any);
+    const res = await payoutPost(makeRequest());
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'Payout already sent for this placement' });
+    expect(createPayoutTransfer).not.toHaveBeenCalled();
+    expect(eventNames()).toEqual(['partner_payout_sent']);
+    expect((vi.mocked(prisma.memberEvent.create).mock.calls[0][0] as any).data.metadata)
+      .toMatchObject({ transferId: 'tr_old', reconciledFromStripe: true });
+  });
+
+  it('still returns 409 when the reconciliation backfill fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(findExistingPayoutTransfer).mockResolvedValue({ id: 'tr_old' } as any);
+    vi.mocked(prisma.memberEvent.create).mockRejectedValue(new Error('db down'));
+    const res = await payoutPost(makeRequest());
+    expect(res.status).toBe(409);
+    expect(createPayoutTransfer).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('returns 500 without paying when Stripe reconciliation itself fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(findExistingPayoutTransfer).mockRejectedValue(new Error('stripe down'));
+    const res = await payoutPost(makeRequest());
+    expect(res.status).toBe(500);
+    expect(createPayoutTransfer).not.toHaveBeenCalled();
+    expect(prisma.memberEvent.create).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('returns 409 while a payout initiated under 2 minutes ago may be in flight', async () => {
+    withEvents([{ id: 'ev-init', eventName: 'partner_payout_initiated', createdAt: new Date(Date.now() - 30_000) }]);
+    const res = await payoutPost(makeRequest());
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'Payout already in progress for this placement. Please retry shortly.' });
+    expect(createPayoutTransfer).not.toHaveBeenCalled();
+    expect(prisma.memberEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('pays after a stale initiated row when Stripe shows no transfer', async () => {
+    withEvents([{ id: 'ev-init', eventName: 'partner_payout_initiated', createdAt: new Date(Date.now() - 3 * 60_000) }]);
+    const res = await payoutPost(makeRequest());
+    expect(res.status).toBe(200);
+    expect(createPayoutTransfer).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps rejecting a placement with a recorded sent event (either spelling)', async () => {
+    withEvents([
+      { id: 'ev-init', eventName: 'partner_payout_initiated', createdAt: new Date() },
+      { id: 'ev-sent', eventName: 'PARTNER_PAYOUT_SENT', createdAt: new Date() },
+    ]);
+    const res = await payoutPost(makeRequest());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Placement has already been paid out' });
+    expect(findExistingPayoutTransfer).not.toHaveBeenCalled();
+    expect(createPayoutTransfer).not.toHaveBeenCalled();
+  });
+});
+
 
 // ─────────────────────────────────────────────
 // POST /api/partner/connect

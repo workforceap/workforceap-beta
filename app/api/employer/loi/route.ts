@@ -5,6 +5,7 @@ import { prisma } from '@/lib/db/prisma';
 import { logAuditEvent, auditRequestMeta } from '@/lib/audit/log';
 import { auditLog } from '@/lib/audit';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
+import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { z } from 'zod';
 
 const loiSchema = z.object({
@@ -53,6 +54,18 @@ async function _POST(request: NextRequest) {
 
     const data = parsed.data;
 
+    // A new Employer row must carry the actor's tenant; an empty id breaks
+    // org scoping for every later read of this profile.
+    let organizationId: string;
+    try {
+      organizationId = await getActorOrganizationId(user.id);
+    } catch {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+    if (!organizationId) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     // Create or update employer profile
     const employerProfile = await prisma.employer.upsert({
       where: { userId: user.id },
@@ -64,7 +77,7 @@ async function _POST(request: NextRequest) {
       },
       create: {
         userId: user.id,
-        organizationId: '', // Will be set by admin during approval
+        organizationId,
         companyName: data.companyName,
         contactName: data.contactName,
         contactEmail: data.contactEmail,
@@ -79,7 +92,12 @@ async function _POST(request: NextRequest) {
         employerId: employerProfile.id,
         programSlug: data.preferredPrograms[0], // Primary program
         seatCount: parseInt(data.hiringCommitment.split('-')[0] || '1', 10),
-        notes: `${data.message}\n\nPreferred programs: ${data.preferredPrograms.join(', ')}\nHiring commitment: ${data.hiringCommitment} roles/year`,
+        notes: [
+          data.message?.trim() || null,
+          `Preferred programs: ${data.preferredPrograms.join(', ')}\nHiring commitment: ${data.hiringCommitment} roles/year`,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
       },
     });
 

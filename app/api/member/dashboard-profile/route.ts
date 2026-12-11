@@ -8,6 +8,39 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { isValidPostalCode } from '@/lib/validation/postalCode';
 import { auditLog } from '@/lib/audit';
 import { logAuditEvent } from '@/lib/audit/log';
+import { assertPublicHttpUrl, UnsafeUrlError } from '@/lib/http/safeOutboundFetch';
+
+const LINKEDIN_URL_MAX_LENGTH = 300;
+
+/**
+ * `Profile.profileLinkedin` is rendered as an `<a href>` on admin and employer
+ * pages. Same rule as /api/member/linkedin-enrich and the admin edit-profile
+ * route: an https URL on linkedin.com (or a subdomain), no userinfo, stored in
+ * canonical form. Blank or null clears it.
+ */
+const profileLinkedinSchema = z
+  .string()
+  .nullable()
+  .transform((value, ctx): string | null => {
+    if (value === null) return null;
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const invalid = () => {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Provide a valid LinkedIn profile URL' });
+      return z.NEVER;
+    };
+    if (trimmed.length > LINKEDIN_URL_MAX_LENGTH) return invalid();
+    let canonical: string;
+    try {
+      const parsed = assertPublicHttpUrl(trimmed, { httpsOnly: true, allowHosts: ['linkedin.com'] });
+      if (parsed.username || parsed.password) return invalid();
+      canonical = parsed.toString();
+    } catch (err) {
+      if (err instanceof UnsafeUrlError) return invalid();
+      throw err;
+    }
+    return canonical.length > LINKEDIN_URL_MAX_LENGTH ? invalid() : canonical;
+  });
 
 const VALID_BARRIER_TYPES = [
   'justice_involved',
@@ -46,7 +79,7 @@ const updateSchema = z.object({
     .optional()
     .nullable()
     .refine((value) => !value || isValidPostalCode(value), 'Enter a valid ZIP or postal code.'),
-  linkedin: z.string().max(500).nullable(),
+  linkedin: profileLinkedinSchema,
   bio: z.string().max(2000).nullable(),
   financialAidInterest: z.boolean().optional(),
   referralSource: z.string().max(200).optional().nullable(),
@@ -102,7 +135,7 @@ const updateSchema = z.object({
         city: city?.trim() || null,
         state: state?.trim() || null,
         zip: zip?.trim() || null,
-        profileLinkedin: linkedin?.trim() ? linkedin.trim() : null,
+        profileLinkedin: linkedin,
         profileBio: bio || null,
         ...(financialAidInterest !== undefined ? { financialAidInterest } : {}),
         ...(referralSource !== undefined ? { referralSource: referralSource?.trim() || null } : {}),
@@ -116,7 +149,7 @@ const updateSchema = z.object({
         ...(city !== undefined ? { city: city?.trim() || null } : {}),
         ...(state !== undefined ? { state: state?.trim() || null } : {}),
         ...(zip !== undefined ? { zip: zip?.trim() || null } : {}),
-        profileLinkedin: linkedin?.trim() ? linkedin.trim() : null,
+        profileLinkedin: linkedin,
         profileBio: bio || null,
         ...(financialAidInterest !== undefined ? { financialAidInterest } : {}),
         ...(referralSource !== undefined ? { referralSource: referralSource?.trim() || null } : {}),

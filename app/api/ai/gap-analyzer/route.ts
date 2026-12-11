@@ -54,6 +54,9 @@ export const POST = withApiGuc(async (request: Request) => {
         finalResume = prefill.resume;
       }
     }
+    if (!finalResume || finalResume.length < 40) {
+      return NextResponse.json({ error: 'Resume must be at least 100 characters' }, { status: 400 });
+    }
   
     const systemPrompt = `You are a career coach specializing in resume gaps. Analyze a resume for employment gaps and provide actionable framing.
   

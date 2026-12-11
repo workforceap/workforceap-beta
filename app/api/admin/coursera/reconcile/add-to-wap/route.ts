@@ -145,15 +145,7 @@ const bodySchema = z.object({
         roster.elements.find((u) => (u.email ?? '').trim().toLowerCase() === email) ?? null;
     } catch (err) {
       captureApiError(err, { route: 'admin/coursera/reconcile/add-to-wap' });
-      return NextResponse.json(
-        {
-          error:
-            err instanceof Error
-              ? `Coursera roster fetch failed: ${err.message}`
-              : 'Coursera roster fetch failed',
-        },
-        { status: 502 },
-      );
+      return NextResponse.json({ error: 'Coursera roster fetch failed' }, { status: 502 });
     }
   
     if (!courseraMatch) {
@@ -246,7 +238,7 @@ const bodySchema = z.object({
             );
           }
           captureApiError(error, { route: 'admin/coursera/reconcile/add-to-wap' });
-          return NextResponse.json({ error: error.message }, { status: 400 });
+          return NextResponse.json({ error: 'Unable to create Supabase auth user' }, { status: 400 });
         }
 
         if (!data.user) {
@@ -266,10 +258,7 @@ const bodySchema = z.object({
       }
     } catch (err) {
       captureApiError(err, { route: 'admin/coursera/reconcile/add-to-wap' });
-      return NextResponse.json(
-        { error: err instanceof Error ? err.message : 'Supabase auth user creation failed' },
-        { status: 500 },
-      );
+      return NextResponse.json({ error: 'Supabase auth user creation failed' }, { status: 500 });
     }
 
     const existingAppUser = await crossTenantOK(() =>
@@ -420,12 +409,7 @@ const bodySchema = z.object({
         }
       }
   
-      return NextResponse.json(
-        {
-          error: err instanceof Error ? err.message : 'Failed to create WAP user',
-        },
-        { status: 500 },
-      );
+      return NextResponse.json({ error: 'Failed to create WAP user' }, { status: 500 });
     }
   } catch (error) {
     console.error('/admin/coursera/reconcile/add-to-wap:', error);

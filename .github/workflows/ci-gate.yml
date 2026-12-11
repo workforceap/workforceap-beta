@@ -152,7 +152,7 @@ jobs:
         if: needs.plan.outputs.mode != 'affected'
         run: node scripts/prepush.mjs --ci
         env:
-          TENANT_SCOPING_MAX_UNSCOPED: "672"
+          TENANT_SCOPING_MAX_UNSCOPED: "670"
         timeout-minutes: 12
 
       - name: Child static gates (same guards, affected ESLint)
