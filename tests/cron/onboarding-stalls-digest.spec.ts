@@ -120,6 +120,8 @@ describe('onboarding-stalls digest: oldest pending WIOA screening', () => {
   });
 });
 
+const HOSTILE_HREFS = ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', '  javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'vbscript:msgbox(1)', '//evil.example/x'];
+
 describe('digest email body', () => {
   const base = {
     interviewCount: 0,
@@ -146,5 +148,43 @@ describe('digest email body', () => {
     expect(oldestPendingLine(null)).toBe('');
     expect(oldestPendingLine(1)).toContain('1 day<');
     expect(oldestPendingLine(3)).not.toContain('threshold');
+  });
+
+  it('escapes member names, emails and ids in the named lists', () => {
+    const hostileId = '"><script>x</script>';
+    const html = onboardingStallsDigestHtml({
+      ...base,
+      interviewMembers: [{ id: hostileId, fullName: '<img src=x onerror=alert(1)>', email: 'safe@example.org' }],
+      wioaMembers: [{ id: 'wioa-1', fullName: '   ', email: '<b>hostile@example.org</b>' }],
+      noProgramMembers: [{ id: 'none-1', fullName: null, email: null }],
+    });
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).not.toContain('<img src=x onerror=alert(1)>');
+    expect(html).toContain(encodeURIComponent(hostileId));
+    expect(html).not.toContain(`href="https://example.org/admin/members/${hostileId}"`);
+    expect(html).toContain('&lt;b&gt;hostile@example.org&lt;/b&gt;');
+    expect(html).toContain('Unknown member');
+  });
+
+  it('keeps valid queue links and member URLs', () => {
+    const html = onboardingStallsDigestHtml(base);
+    expect(html).toContain('href="https://example.org/admin/members/interview-ready"');
+    expect(html).toContain('href="https://example.org/admin/wioa-screening"');
+    expect(html).toContain('href="https://example.org/admin/members/m1"');
+  });
+
+  it.each(HOSTILE_HREFS)('never renders unsafe queue links or member base URL (%s)', (bad) => {
+    const html = onboardingStallsDigestHtml({
+      ...base,
+      interviewQueueLink: bad,
+      wioaQueueLink: bad,
+      membersQueueLink: bad,
+      memberAdminBaseUrl: bad,
+    });
+    expect(html).not.toMatch(/javascript:|vbscript:|data:text|\/\/evil\.example/i);
+    const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+    expect(hrefs.length).toBe(4);
+    for (const href of hrefs) expect(href).toMatch(/^https?:\/\//);
+    expect(hrefs).toEqual(expect.arrayContaining([expect.stringMatching(/\/m1$/)]));
   });
 });

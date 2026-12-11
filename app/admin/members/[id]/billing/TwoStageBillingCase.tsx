@@ -1,8 +1,19 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { KitEmptyState } from '@/components/portal/kit';
+import {
+  canonicalizeBoardName,
+  DEFAULT_BILLING_BOARD_COUNSELOR_DIRECTORY,
+  EMPTY_BILLING_BOARD_COUNSELOR_DIRECTORY,
+  extractDirectoryFromCaseSummary,
+  mergeBillingDirectory,
+  readStoredBillingDirectory,
+  writeStoredBillingDirectory,
+  type BillingBoardCounselorDirectory,
+  type BillingCounselorEntry,
+} from '@/lib/billing/twoStage/boardCounselorDirectory';
 import { GATE_CODES, type BillingStage, type CaseListItemDto, type CaseSummaryDto, type ErrorCode } from '@/lib/billing/twoStage/dto';
 import { classEndDate } from '@/lib/billing/twoStage/dates';
 import TwoStageBillingWorkbench from './TwoStageBillingWorkbench';
@@ -21,11 +32,14 @@ export type EnrolledProgram = {
 
 type TwoStageBillingCaseProps = {
   memberId: string;
+  organizationId?: string;
   memberName: string;
   memberEmail: string | null;
   counselor: { name: string; email: string } | null;
   /** The member's enrolled program (primary enrollment first), used to open a case. */
   enrolledPrograms: readonly EnrolledProgram[];
+  /** Seeded + historical Workforce Solutions boards and counselors for quick-select and auto-populate. */
+  boardCounselorDirectory?: BillingBoardCounselorDirectory;
 };
 
 type State =
@@ -76,8 +90,20 @@ export default function TwoStageBillingCase(props: TwoStageBillingCaseProps) {
   </>;
 }
 
-function TwoStageBillingCaseDetails({ memberId, memberName, memberEmail, counselor, enrolledPrograms, onCaseSelected }: TwoStageBillingCaseProps & { onCaseSelected: (caseId: string | null) => void }) {
+function TwoStageBillingCaseDetails({
+  memberId,
+  organizationId,
+  memberName,
+  memberEmail,
+  counselor,
+  enrolledPrograms,
+  boardCounselorDirectory = DEFAULT_BILLING_BOARD_COUNSELOR_DIRECTORY,
+  onCaseSelected,
+}: TwoStageBillingCaseProps & { onCaseSelected: (caseId: string | null) => void }) {
   const [state, setState] = useState<State>({ phase: 'loading' });
+  const [storedDirectory, setStoredDirectory] = useState<BillingBoardCounselorDirectory>(() =>
+    readStoredBillingDirectory(organizationId),
+  );
   const [editing, setEditing] = useState<BillingStage | null>(null);
   const [opening, setOpening] = useState(false);
   const [openFailure, setOpenFailure] = useState<ApiFailure | null>(null);
@@ -87,6 +113,51 @@ function TwoStageBillingCaseDetails({ memberId, memberName, memberEmail, counsel
   const selectedProgram = enrolledPrograms.find((program) => program.slug === programSlug);
   const selected = useRef<string | null>(null);
   const loadSeq = useRef(0);
+
+  useEffect(() => {
+    setStoredDirectory(readStoredBillingDirectory(organizationId));
+  }, [organizationId]);
+
+  const caseDirectory = useMemo(
+    () => (state.phase === 'ready' ? extractDirectoryFromCaseSummary(state.summary) : EMPTY_BILLING_BOARD_COUNSELOR_DIRECTORY),
+    [state],
+  );
+  const directory = useMemo(
+    () =>
+      mergeBillingDirectory(
+        mergeBillingDirectory(
+          mergeBillingDirectory(DEFAULT_BILLING_BOARD_COUNSELOR_DIRECTORY, boardCounselorDirectory),
+          caseDirectory,
+        ),
+        storedDirectory,
+      ),
+    [boardCounselorDirectory, caseDirectory, storedDirectory],
+  );
+
+  const rememberEntry = useCallback(
+    (entry: { boardName?: string; counselor?: Partial<BillingCounselorEntry> }) => {
+      const boardName = canonicalizeBoardName(entry.boardName ?? entry.counselor?.boardName ?? '');
+      const counselorEntry = entry.counselor
+        ? {
+            boardName: canonicalizeBoardName(entry.counselor.boardName ?? boardName),
+            name: entry.counselor.name ?? '',
+            email: entry.counselor.email ?? '',
+            phone: entry.counselor.phone ?? '',
+          }
+        : undefined;
+      const additions = {
+        boards: boardName ? [boardName] : [],
+        counselors:
+          counselorEntry && (counselorEntry.name.trim() || counselorEntry.email.trim()) ? [counselorEntry] : [],
+      };
+      setStoredDirectory((prev) => {
+        const next = mergeBillingDirectory(prev, additions);
+        writeStoredBillingDirectory(next, organizationId);
+        return next;
+      });
+    },
+    [organizationId],
+  );
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -307,6 +378,9 @@ function TwoStageBillingCaseDetails({ memberId, memberName, memberEmail, counsel
             : summary.j6.classStarted?.classEndDate ?? null,
         }}
         j5Current={stage === 'j6' ? summary.j5.current : null}
+        j5RequestedBy={stage === 'j5' ? summary.j5.readinessAttestation?.counselorRequest.requestedBy ?? null : null}
+        directory={directory}
+        onRememberEntry={rememberEntry}
         boardInvoices={summary.j6.boardInvoice ? [summary.j6.boardInvoice] : []}
         canSaveDraft={summary[stage].canSaveDraft}
         refreshIssueDate={summary[stage].current?.status === 'draft' && summary[stage].blockers.some((blocker) => blocker.code === (stage === 'j5' ? 'J5_ISSUE_DATE_NOT_TODAY' : 'J6_ISSUE_DATE_NOT_TODAY'))}
@@ -354,12 +428,12 @@ function TwoStageBillingCaseDetails({ memberId, memberName, memberEmail, counsel
         j6={summary.j6}
         onPrepareJ5={() => setEditing('j5')}
         onPrepareJ6={() => setEditing('j6')}
-        renderSignerTaskAction={(task) => <SignerTaskAction ctx={ctx} task={task} caseInfo={summary.case} />}
+        renderSignerTaskAction={(task) => <SignerTaskAction ctx={ctx} task={task} caseInfo={summary.case} quote={summary.j5Quote} directory={directory} />}
         stageContent={{
           j5: (
             <>
               {editor('j5')}
-              <J5ReadinessPanel ctx={ctx} attestation={summary.j5.readinessAttestation} />
+              <J5ReadinessPanel ctx={ctx} attestation={summary.j5.readinessAttestation} directory={directory} />
               <StageLifecycle ctx={ctx} stage="j5" view={summary.j5} viewer={summary.viewer} signature={summary.signature} showSignatureSlot={signatureStage === 'j5'} onRefreshDraftDate={() => setEditing('j5')} />
             </>
           ),
@@ -367,7 +441,7 @@ function TwoStageBillingCaseDetails({ memberId, memberName, memberEmail, counsel
             <>
               {editor('j6')}
               <VoucherPanel ctx={ctx} voucher={summary.j6.voucher} />
-              <ClassStartedPanel ctx={ctx} classStarted={summary.j6.classStarted} />
+              <ClassStartedPanel ctx={ctx} classStarted={summary.j6.classStarted} plannedStart={summary.j5Quote?.classStartDate ?? null} />
               <StageLifecycle ctx={ctx} stage="j6" view={summary.j6} viewer={summary.viewer} signature={summary.signature} showSignatureSlot={signatureStage === 'j6'} onRefreshDraftDate={() => setEditing('j6')} />
               <PaymentPanel ctx={ctx} payment={summary.payment} />
             </>

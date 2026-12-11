@@ -11,6 +11,7 @@ import {
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { stampCreatedAuthUserProvisionIntent } from '@/lib/auth/provisionIntent';
 import { resolveProvisionOrganizationId } from '@/lib/tenant/resolveProvisionOrg';
+import { classifyFailedSignupProvision } from '@/lib/auth/signupAuthCleanup';
 import { cleanupCreatedEmployerSignupAuthUser } from './_signupCleanup';
 import { notifyDiscord } from '@/lib/notify/discord';
 
@@ -175,11 +176,31 @@ export async function POST(request: NextRequest) {
       await createEmployerUser(user.id, data, { organizationId });
     } catch (err) {
       console.error('Employer signup creation error:', err);
-      await cleanupCreatedEmployerSignupAuthUser(admin, user.id);
-      return NextResponse.json(
-        { error: 'Account creation failed. Please try again.' },
-        { status: 500 }
-      );
+      const classification = await classifyFailedSignupProvision(user.id, 'employer');
+      switch (classification.kind) {
+        case 'continue':
+          break;
+        case 'conflict':
+          return NextResponse.json(
+            { error: 'An account with this email may already exist. Try logging in or resetting your password.' },
+            { status: 400 }
+          );
+        case 'lookup_failed':
+          return NextResponse.json(
+            { error: 'Account creation failed. Please try again.' },
+            { status: 500 }
+          );
+        case 'unclaimed':
+          await cleanupCreatedEmployerSignupAuthUser(admin, user.id);
+          return NextResponse.json(
+            { error: 'Account creation failed. Please try again.' },
+            { status: 500 }
+          );
+        default: {
+          const _exhaustive: never = classification;
+          return _exhaustive;
+        }
+      }
     }
 
     // Verification email is load-bearing: the unconfirmed account cannot log

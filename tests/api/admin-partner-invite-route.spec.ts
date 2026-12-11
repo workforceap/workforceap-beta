@@ -33,6 +33,7 @@ vi.mock('@/lib/tenant/withTenantScope', () => ({
     const { prisma } = await import('@/lib/db/prisma');
     return fn(prisma);
   }),
+  crossTenantOK: vi.fn(async (fn: () => Promise<unknown>) => fn()),
 }));
 
 vi.mock('@/lib/supabase-admin', () => ({
@@ -55,11 +56,13 @@ vi.mock('@/lib/db/prisma', () => ({
     },
     user: {
       findFirst: vi.fn(),
+      findUnique: vi.fn(),
       update: vi.fn(),
       create: vi.fn(),
     },
     partnerUser: {
       findFirst: vi.fn(),
+      findUnique: vi.fn(),
       update: vi.fn(),
       create: vi.fn(),
     },
@@ -110,7 +113,24 @@ describe('POST /api/admin/partners/[id]/invite', () => {
       contactName: 'Partner Contact',
     } as any);
     vi.mocked(prisma.partnerUser.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.partnerUser.findUnique).mockResolvedValue(null);
   });
+
+  function mockInviteSuccess(deleteUser = vi.fn(async () => ({ data: {}, error: null }))) {
+    vi.mocked(getSupabaseAdmin).mockReturnValue({
+      auth: {
+        admin: {
+          inviteUserByEmail: vi.fn(async () => ({
+            data: { user: { id: USER_ID } },
+            error: null,
+          })),
+          deleteUser,
+        },
+      },
+    } as any);
+    return deleteUser;
+  }
 
   it('returns 409 and does not relink an existing user from another organization', async () => {
     vi.mocked(prisma.user.findFirst).mockResolvedValue({
@@ -226,6 +246,67 @@ describe('POST /api/admin/partners/[id]/invite', () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ ok: true, userId: USER_ID });
       expect(prisma.partnerUser.create).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('Auth rollback after a failed User+PartnerUser transaction', () => {
+    it('deletes orphan Auth when invite succeeded and no app row claims the id', async () => {
+      const deleteUser = mockInviteSuccess();
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.user.create).mockRejectedValue(new Error('insert failed'));
+
+      const res = await POST(makeRequest({ email: 'new@example.com' }), {
+        params: Promise.resolve({ id: PARTNER_ID }),
+      });
+
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: 'Failed to link partner user' });
+      expect(deleteUser).toHaveBeenCalledExactlyOnceWith(USER_ID);
+    });
+
+    it('keeps Auth and reports success when User and PartnerUser already committed', async () => {
+      const deleteUser = mockInviteSuccess();
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.user.create).mockRejectedValue(new Error('ack lost'));
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({ id: USER_ID } as any);
+      vi.mocked(prisma.partnerUser.findUnique).mockResolvedValue({ id: 'pu-1' } as any);
+
+      const res = await POST(makeRequest({ email: 'new@example.com' }), {
+        params: Promise.resolve({ id: PARTNER_ID }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, userId: USER_ID });
+      expect(deleteUser).not.toHaveBeenCalled();
+    });
+
+    it('keeps Auth when a User row claims the id without a partner_users link', async () => {
+      const deleteUser = mockInviteSuccess();
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.user.create).mockRejectedValue(new Error('insert failed'));
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({ id: USER_ID } as any);
+      vi.mocked(prisma.partnerUser.findUnique).mockResolvedValue(null);
+
+      const res = await POST(makeRequest({ email: 'new@example.com' }), {
+        params: Promise.resolve({ id: PARTNER_ID }),
+      });
+
+      expect(res.status).toBe(500);
+      expect(deleteUser).not.toHaveBeenCalled();
+    });
+
+    it('keeps Auth when the claim lookup cannot run', async () => {
+      const deleteUser = mockInviteSuccess();
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.user.create).mockRejectedValue(new Error('insert failed'));
+      vi.mocked(prisma.user.findUnique).mockRejectedValue(new Error('lookup failed'));
+
+      const res = await POST(makeRequest({ email: 'new@example.com' }), {
+        params: Promise.resolve({ id: PARTNER_ID }),
+      });
+
+      expect(res.status).toBe(500);
+      expect(deleteUser).not.toHaveBeenCalled();
     });
   });
 });

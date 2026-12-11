@@ -3,6 +3,8 @@ import { prisma } from '@/lib/db/prisma';
 import { sendCertCelebrationEmail } from '@/lib/email';
 import { logCronRun } from '@/lib/admin/logCronRun';
 import { getProgramBySlug, getProgramDisplayTitle } from '@/lib/content/programs';
+import { canonicalizeProgramSlug, programSlugsEquivalent } from '@/lib/content/programSlug';
+import { loadValidatedProgramCourses } from '@/lib/coursera/programCourseList';
 import { withCronLogging } from '@/lib/cron/withCronLogging';
 import { setCronRecordsProcessed } from '@/lib/cron/cronExecution';
 import { awardPoints } from '@/lib/member/points';
@@ -11,6 +13,7 @@ import { TESTIMONIALS } from '@/content/testimonials';
 
 import { createBulkEmailCronPacer } from '@/lib/email/pacing';
 import { persistEvent } from '@/lib/events/track';
+import { MILESTONE_CELEBRATION_PAGE_SIZE } from '@/lib/cron/milestoneCelebration';
 
 export const maxDuration = 300;
 /**
@@ -22,71 +25,124 @@ export const maxDuration = 300;
  * surfaces the +25 point bump, and pulls a random peer testimonial when one
  * matches the member's program.
  *
- * Population: `CourseProgress` rows completed within the window — not
- * `User.assessmentCompletedAt` (an early-onboarding field that never fires
- * again once a member is enrolled, so members completing courses deep into a
- * program were never celebrated). Every distinct course completion is its
- * own milestone; a member who finishes two courses in the same window is
- * celebrated for each.
- *
- * Idempotency: `awardPoints` is idempotent per (userId, event, entityId), and
- * `entityId` here is the `CourseProgress.id` — unique per
- * (userId, programSlug, courseSlug) — so re-scanning the window on retry
- * never double-credits or double-sends. The email is only sent when points
- * were freshly awarded this run.
- *
- * Vercel cron: 0 11 * * * (daily 11AM UTC). Secured by CRON_SECRET.
- */
+   * Population: `CourseProgress` rows completed within the window — gated on
+   * full completion of every validated syllabus course in the program (child
+   * courses are celebrated individually via `sendCourseCompletedEmail` +
+   * `'course_completed'` points in `lib/member/courseCompletion.ts`).
+   *
+   * Pagination: every in-window row is scanned. `completedAt` is first stamped
+   * on the COMPLETED transition (`syncUserFromB4B` uses `new Date()`), so a
+   * Coursera backfill can put hundreds of historical finishes into this
+   * one-day window. A lone `take: 100` would never retry the overflow: the
+   * next run's `yesterday` midnight has already moved past those rows, and
+   * `certification_earned` is only awarded here.
+   *
+   * Idempotency: `awardPoints` is idempotent per (userId, event, entityId), and
+   * `entityId` here is `canonicalProgramSlug` — so a learner receives the
+   * full-program certificate celebration at most once per completed program.
+   * The email is only sent when points were freshly awarded this run.
+   *
+   * Vercel cron: 0 11 * * * (daily 11AM UTC). Secured by CRON_SECRET.
+   */
 async function handle(_req: NextRequest) {
   const emailPacer = createBulkEmailCronPacer({ maxDurationSeconds: maxDuration });
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
   yesterday.setHours(0, 0, 0, 0);
 
-
-  const completions = await prisma.courseProgress.findMany({
-    where: {
-      status: 'COMPLETED',
-      completedAt: { gte: yesterday },
-      user: { deletedAt: null },
-    },
-    orderBy: { completedAt: 'desc' },
-    select: {
-      id: true,
-      userId: true,
-      programSlug: true,
-      courseSlug: true,
-      completedAt: true,
-      user: { select: { email: true, fullName: true } },
-    },
-    take: 100,
-  });
-
   let sent = 0;
   let pointsAwardedCount = 0;
+  let scanned = 0;
+  const seenUserPrograms = new Set<string>();
+  // One syllabus lookup per (org, program, curriculum) per run.
+  const requiredSlugsBySyllabus = new Map<string, string[]>();
 
-  for (const completion of completions) {
-    try {
+  for (let skip = 0; ; skip += MILESTONE_CELEBRATION_PAGE_SIZE) {
+    const completions = await prisma.courseProgress.findMany({
+      where: {
+        status: 'COMPLETED',
+        completedAt: { gte: yesterday },
+        user: { deletedAt: null },
+      },
+      orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        userId: true,
+        programSlug: true,
+        courseSlug: true,
+        completedAt: true,
+        user: {
+          select: {
+            email: true,
+            fullName: true,
+            organizationId: true,
+            courseEnrollments: { select: { programSlug: true, curriculumVersion: true } },
+          },
+        },
+      },
+      take: MILESTONE_CELEBRATION_PAGE_SIZE,
+      skip,
+    });
+    scanned += completions.length;
+
+    for (const completion of completions) {
+      try {
       if (!completion.user?.email) continue;
 
-      const programSlug = completion.programSlug;
-      const program = getProgramBySlug(programSlug);
-      const programName = program ? getProgramDisplayTitle(program) : programSlug;
+      const program = getProgramBySlug(completion.programSlug);
+      const canonicalProgramSlug = program?.slug ?? canonicalizeProgramSlug(completion.programSlug);
+      const dedupeKey = `${completion.userId}\0${canonicalProgramSlug}`;
+      if (seenUserPrograms.has(dedupeKey)) continue;
+      seenUserPrograms.add(dedupeKey);
 
-      // +25 point bump for cert celebration (Sprint R3 — ties milestone to a
-      // points-widget update). Keying on the CourseProgress row id makes this
-      // idempotent per completion, not per (member, program, day).
+      if (!program) continue;
+
+      const curriculumVersion =
+        completion.user.courseEnrollments?.find((e) =>
+          programSlugsEquivalent(e.programSlug, canonicalProgramSlug),
+        )?.curriculumVersion ?? 'legacy-v1';
+
+      const syllabusKey = `${completion.user.organizationId}\0${canonicalProgramSlug}\0${curriculumVersion}`;
+      let requiredSlugs = requiredSlugsBySyllabus.get(syllabusKey);
+      if (!requiredSlugs) {
+        const validated = await loadValidatedProgramCourses({
+          organizationId: completion.user.organizationId,
+          programSlug: canonicalProgramSlug,
+          checkB4BContents: false,
+          curriculumVersion,
+        });
+        const syllabusCourses = validated.courses.length > 0 ? validated.courses : (program.courses ?? []);
+        requiredSlugs = syllabusCourses.map((c) => c.slug).filter(Boolean);
+        requiredSlugsBySyllabus.set(syllabusKey, requiredSlugs);
+      }
+      if (requiredSlugs.length === 0) continue;
+
+      const completedRows = await prisma.courseProgress.findMany({
+        where: { userId: completion.userId, status: 'COMPLETED' },
+        select: { programSlug: true, courseSlug: true },
+      });
+      const completedSlugs = new Set(
+        completedRows
+          .filter((row) => programSlugsEquivalent(row.programSlug, canonicalProgramSlug))
+          .map((row) => row.courseSlug),
+      );
+      if (!requiredSlugs.every((slug) => completedSlugs.has(slug))) continue;
+
+      const programName = getProgramDisplayTitle(program);
+
+      // +25 point bump for full-program cert celebration. Keying on
+      // canonicalProgramSlug makes this idempotent per (member, program).
       const pointsResult = await awardPoints(
         completion.userId,
         'certification_earned',
-        completion.id,
+        canonicalProgramSlug,
         25,
-        { note: `Course completion celebration: ${programName} — ${completion.courseSlug}` },
+        { note: `Program certificate celebration: ${programName}` },
       ).catch(() => ({ awarded: false, points: 0 }));
       if (pointsResult.awarded) pointsAwardedCount++;
 
       // Skip the email when points weren't freshly awarded: either this
-      // exact completion was already celebrated on a prior run, or the
+      // program certificate was already celebrated on a prior run, or the
       // award itself failed — either way, don't resend.
       if (!pointsResult.awarded) continue;
 
@@ -95,7 +151,7 @@ async function handle(_req: NextRequest) {
       // gathered and reviewed. No fabricated social proof is sent.
       const launchSafeTestimonials = TESTIMONIALS.filter((t) => !t.id.startsWith('placeholder-'));
       const programMatch = launchSafeTestimonials.find(
-        (t) => t.program && t.program.toLowerCase().includes(programSlug.toLowerCase()),
+        (t) => t.program && t.program.toLowerCase().includes(canonicalProgramSlug.toLowerCase()),
       );
       const testimonial =
         programMatch ?? (launchSafeTestimonials[Math.floor(Math.random() * launchSafeTestimonials.length)] ?? null);
@@ -116,14 +172,23 @@ async function handle(_req: NextRequest) {
       await persistEvent({
         userId: completion.userId,
         eventName: 'certification_celebration_sent',
-        entityType: 'course_progress',
-        entityId: completion.id,
-        metadata: { programSlug, programName, courseSlug: completion.courseSlug, pointsAwarded: 25 },
+        entityType: 'program',
+        entityId: canonicalProgramSlug,
+        metadata: {
+          programSlug: canonicalProgramSlug,
+          programName,
+          triggerCourseSlug: completion.courseSlug,
+          totalCourses: requiredSlugs.length,
+          pointsAwarded: 25,
+        },
       }, prisma)
         .catch(() => { /* non-fatal — audit trail only, not used for idempotency */ });
     } catch {
       /* non-fatal */
     }
+    }
+
+    if (completions.length < MILESTONE_CELEBRATION_PAGE_SIZE) break;
   }
 
   // Referral settlement (WAP-32): pay pending member referrals whose referee
@@ -137,7 +202,7 @@ async function handle(_req: NextRequest) {
     console.error('[milestone-celebration] referral settlement failed:', error);
   }
 
-  const runResult = { sent, total: completions.length, pointsAwardedCount, referralSettlement, emailPacing: emailPacer.summary() };
+  const runResult = { sent, total: scanned, pointsAwardedCount, referralSettlement, emailPacing: emailPacer.summary() };
   await setCronRecordsProcessed(sent);
   await logCronRun('cron_milestone_celebration', runResult);
   return NextResponse.json(runResult);

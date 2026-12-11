@@ -75,10 +75,7 @@ async function _GET(request: Request) {
     } catch (err) {
       captureApiError(err, { route: 'admin/coursera/b4b-programs' });
       return NextResponse.json(
-        {
-          ok: false,
-          error: err instanceof Error ? err.message : 'B4B listPrograms failed',
-        },
+        { ok: false, error: 'Unable to load Coursera B4B programs right now.' },
         { status: 502 },
       );
     }

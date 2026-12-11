@@ -232,6 +232,9 @@ function parseMatchAnalysis(aiOutput: string): MatchAnalysisOutput {
         finalResume = prefill.resume;
       }
     }
+    if (!finalResume || finalResume.length < 40) {
+      return NextResponse.json({ error: 'Resume must be at least 100 characters' }, { status: 400 });
+    }
   
     // Validate that at least one job source is provided
     if (!jobDescription?.trim() && !jobUrl?.trim()) {

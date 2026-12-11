@@ -4,7 +4,7 @@ import { logAuditEvent } from '@/lib/audit/log';
 import { getUser } from '@/lib/auth/server';
 import { requireAdmin } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
-import { createPayoutTransfer } from '@/lib/stripe/connect';
+import { createPayoutTransfer, findExistingPayoutTransfer } from '@/lib/stripe/connect';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { buildPartnerPayoutIdempotencyKey, getPartnerPlacementPayoutUsd } from '@/lib/partner/partnerPayout';
@@ -14,6 +14,9 @@ import { z } from 'zod';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { persistEvent } from '@/lib/events/track';
 import { eventNameReadCandidates } from '@/lib/events/names';
+
+/** A `partner_payout_initiated` row younger than this means a transfer may be in flight. */
+const PAYOUT_IN_PROGRESS_WINDOW_MS = 2 * 60_000;
 
 const payoutSchema = z.object({
   partnerId: z.string().uuid(),
@@ -95,12 +98,12 @@ async function _POST(request: NextRequest) {
               memberEvents: {
                 where: {
                   // Both spellings: rows written before WAP-39 kept 'PARTNER_PAYOUT_SENT'.
-                  eventName: { in: eventNameReadCandidates('partner_payout_sent') },
+                  eventName: { in: [...eventNameReadCandidates('partner_payout_sent'), 'partner_payout_initiated'] },
                   entityType: 'PlacementRecord',
                   entityId: placementId,
                 },
-                take: 1,
-                select: { id: true },
+                orderBy: { createdAt: 'desc' },
+                select: { id: true, eventName: true, createdAt: true },
               },
             },
           },
@@ -116,12 +119,17 @@ async function _POST(request: NextRequest) {
       return NextResponse.json({ error: notFound.error }, { status: notFound.status });
     }
 
+    const sentNames = new Set(eventNameReadCandidates('partner_payout_sent'));
+    const payoutEvents = placement.user.memberEvents;
+    const paidEvent = payoutEvents.find((e) => sentNames.has(e.eventName)) ?? null;
+    const latestInitiated = payoutEvents.find((e) => e.eventName === 'partner_payout_initiated') ?? null;
+
     const payoutRejection = getPlacementPayoutRejection({
       id: placement.id,
       userId: placement.userId,
       placedAt: placement.placedAt,
       startDateVerified: placement.startDateVerified,
-      paidEvent: placement.user.memberEvents[0] ?? null,
+      paidEvent,
     });
 
     if (payoutRejection) {
@@ -131,6 +139,41 @@ async function _POST(request: NextRequest) {
     const payoutAmount = getPartnerPlacementPayoutUsd();
     const amountCents = Math.round(payoutAmount * 100);
     const idempotencyKey = buildPartnerPayoutIdempotencyKey(partnerId, placementId);
+    const sentEvent = (transferId: string, extra: Record<string, unknown> = {}) => persistEvent({
+      userId: placement.userId,
+      eventName: 'partner_payout_sent',
+      entityType: 'PlacementRecord',
+      entityId: placementId,
+      metadata: { partnerId, transferId, amountCents, triggeredBy: user.id, ...extra },
+      sourcePage: '/api/partner/payout',
+    }, prisma);
+
+    // Stripe's idempotency key expires after 24h. If an earlier transfer landed
+    // but its `partner_payout_sent` row did not, Stripe is the record of truth:
+    // backfill the row and refuse to pay again.
+    const existingTransfer = await findExistingPayoutTransfer(partner.stripeConnectId, { partnerId, placementId });
+    if (existingTransfer) {
+      await sentEvent(existingTransfer.id, { reconciledFromStripe: true }).catch((err) => {
+        console.error('[partner/payout] backfill of partner_payout_sent failed:', { placementId, transferId: existingTransfer.id, err });
+      });
+      return NextResponse.json({ error: 'Payout already sent for this placement' }, { status: 409 });
+    }
+    if (latestInitiated && Date.now() - latestInitiated.createdAt.getTime() < PAYOUT_IN_PROGRESS_WINDOW_MS) {
+      return NextResponse.json(
+        { error: 'Payout already in progress for this placement. Please retry shortly.' },
+        { status: 409 },
+      );
+    }
+
+    // Recorded before money moves, so a concurrent request sees the payout in flight.
+    await persistEvent({
+      userId: placement.userId,
+      eventName: 'partner_payout_initiated',
+      entityType: 'PlacementRecord',
+      entityId: placementId,
+      metadata: { partnerId, amountCents, triggeredBy: user.id, idempotencyKey },
+      sourcePage: '/api/partner/payout',
+    }, prisma);
 
     const transfer = await createPayoutTransfer(amountCents, partner.stripeConnectId, {
       partnerId,
@@ -138,19 +181,19 @@ async function _POST(request: NextRequest) {
       triggeredBy: user.id,
     }, idempotencyKey);
 
-    await persistEvent({
-      userId: placement.userId,
-      eventName: 'partner_payout_sent',
-      entityType: 'PlacementRecord',
-      entityId: placementId,
-      metadata: {
-        partnerId,
-        transferId: transfer.id,
-        amountCents,
-        triggeredBy: user.id,
-      },
-      sourcePage: '/api/partner/payout',
-    }, prisma);
+    // The money has moved: a ledger write failure must not become a 500 that
+    // invites a second payout. A later retry reconciles through Stripe above.
+    try {
+      await sentEvent(transfer.id);
+    } catch (firstError) {
+      try {
+        await sentEvent(transfer.id);
+      } catch (secondError) {
+        console.error('[partner/payout] transfer sent but partner_payout_sent was not recorded:', {
+          partnerId, placementId, transferId: transfer.id, amountCents, firstError, secondError,
+        });
+      }
+    }
 
     auditLog({ actorUserId: user.id, action: 'partner_payout_sent', targetType: 'PlacementRecord', targetId: placementId, metadata: { partnerId, transferId: transfer.id, amountCents } }).catch(() => {});
     logAuditEvent({ user: { id: user.id, role: 'admin' }, verb: 'created', object: { type: 'PartnerPayout', id: transfer.id }, result: { success: true, extensions: { partnerId, placementId, amountCents } } }).catch(() => {});

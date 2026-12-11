@@ -4,6 +4,7 @@ import { getUser } from '@/lib/auth/server';
 import { isAdmin, isSuperAdmin } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
+import { disableAuthUserForSoftDelete } from '@/lib/admin/authUserLifecycle';
 import { logCronRun } from '@/lib/admin/logCronRun';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
@@ -13,12 +14,36 @@ import { auditRequestMeta, logAuditEvent } from '@/lib/audit/log';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { retainEnrollmentAgreementData } from '@/lib/gdpr/enrollmentAgreementData';
+import { ANONYMIZED_PROFILE_DATA } from '@/lib/member/anonymizeMember';
+import {
+  deleteSupabaseAuthUser,
+  isSupabaseAuthUserMissing,
+} from '@/lib/gdpr/deleteAuthUser';
+import { buildAnonymizedEmail, isAnonymizedEmail } from '@/lib/member/deletedEmail';
 import {
   ACCOUNT_STORAGE_DELETE_FAILED,
   MEMBER_FILES_BUCKET,
   MEMBER_RESUME_BUCKET,
   deleteUserStorageObjects,
 } from '@/lib/gdpr/deleteUserStorage';
+
+const HARD_DELETE_RESTRICT_HOLD =
+  'This account still leads or created a subgroup, or signed a billing packet. Reassign that role before erasing the account.';
+
+function hardDeleteRestrictHold(existing: {
+  subgroupsLed?: unknown[];
+  subgroupsCreated?: unknown[];
+  billingPacketsSigned?: unknown[];
+}): string | null {
+  if (
+    (existing.subgroupsLed?.length ?? 0) > 0 ||
+    (existing.subgroupsCreated?.length ?? 0) > 0 ||
+    (existing.billingPacketsSigned?.length ?? 0) > 0
+  ) {
+    return HARD_DELETE_RESTRICT_HOLD;
+  }
+  return null;
+}
 
 /**
  * POST /api/admin/members/[id]/erase
@@ -71,6 +96,10 @@ export const POST = withApiGuc(async (
           messagesAuthored: true,
           courseEnrollments: true,
           userCertifications: { select: { proofUrl: true } },
+          // ON DELETE RESTRICT FKs that would block user.delete after Auth is gone.
+          subgroupsLed: { select: { id: true }, take: 1 },
+          subgroupsCreated: { select: { id: true }, take: 1 },
+          billingPacketsSigned: { select: { id: true }, take: 1 },
         },
       }),
     );
@@ -79,6 +108,32 @@ export const POST = withApiGuc(async (
       return NextResponse.json({ error: 'Member not found' }, { status: 404 });
     }
     if (hasAdminAccess(existing.profile?.role ?? 'member', existing.userRoles.map((entry) => entry.role.name))) return NextResponse.json({ error: 'Administrator accounts cannot be erased from member management.' }, { status: 403 });
+
+    // A completed anonymize rewrites email to `@anonymized.invalid` and sets
+    // deletedAt. A later POST (audit failure after commit, double-submit, or
+    // "retry this action") must not fall through to hard delete — that
+    // cascades enrollments this path is meant to keep. Super-admin force
+    // still hard-deletes. Soft-deleted `@deleted.invalid` rows stay on the
+    // legal-hold hard-delete path.
+    if (!force && isAnonymizedEmail(existing.email)) {
+      return NextResponse.json({ ok: true, action: 'anonymize', memberId: id });
+    }
+
+    // Optionally anonymize instead of hard-delete for members that still
+    // have active program enrollments. Admins can pass force=true to
+    // override, but the default is hard-delete.
+    const shouldAnonymize = !force && existing.deletedAt == null && existing.courseEnrollments.length > 0;
+
+    // Hard-delete removes Auth first (#2940/#2949). Subgroup leader/creator and
+    // billing-packet signer FKs are ON DELETE RESTRICT, so user.delete would
+    // fail with the login already gone. Refuse before storage or Auth so staff
+    // can reassign and retry. Chapter.leader is SET NULL and does not block.
+    if (!shouldAnonymize) {
+      const hold = hardDeleteRestrictHold(existing);
+      if (hold) {
+        return NextResponse.json({ error: hold, authDeleted: false }, { status: 409 });
+      }
+    }
 
     const extraPaths = [
       existing.profile?.resumeOriginalPath
@@ -102,28 +157,59 @@ export const POST = withApiGuc(async (
     // Fail closed if detachment cannot be confirmed, even with uploads disabled.
     await withTenantScope(orgId, (db) => retainEnrollmentAgreementData(id, db));
 
-    // Optionally anonymize instead of hard-delete for members that still
-    // have active program enrollments. Admins can pass force=true to
-    // override, but the default is hard-delete.
-    const shouldAnonymize = !force && existing.deletedAt == null && existing.courseEnrollments.length > 0;
+    const supabaseAdmin = getSupabaseAdmin();
 
     if (shouldAnonymize) {
-      // Anonymize: scramble PII but keep enrollment records for reporting
-      const hash = `anon_${Buffer.from(id).toString('base64url').slice(0, 12)}`;
-      await withTenantScope(orgId, (db) =>
-        db.user.update({
-          where: { id },
-          data: {
-            email: `${hash}@anonymized.invalid`,
-            fullName: 'Anonymized User',
-            phone: null,
-            assessmentAnswers: Prisma.JsonNull,
-            careerRecommendationJson: Prisma.JsonNull,
-            wioaQualificationJson: Prisma.JsonNull,
-            wioaReviewNotes: null,
-            deletedAt: new Date(),
+      // Retire Auth before rewriting the application row so a failed ban
+      // leaves the member intact and retryable. Login only blocks
+      // deletedAt; a surviving Auth identity still holds the real email.
+      const disabled = await disableAuthUserForSoftDelete(supabaseAdmin, id, existing.email, {
+        scrubMetadata: true,
+      });
+      if (!disabled.ok) {
+        console.error(`[gdpr-erase] Supabase auth disable error for ${id}:`, disabled.message);
+        return NextResponse.json(
+          {
+            error: 'The account was not anonymized because its sign-in could not be disabled. Retry this action or contact support.',
+            authDisabled: false,
           },
-        }),
+          { status: 502 },
+        );
+      }
+
+      // Anonymize: scramble PII but keep enrollment records for reporting.
+      // The profile row holds the address, date of birth and special-category
+      // answers (disability, income, ethnicity, guardian contacts); clear it
+      // with the same field list as the shared anonymiser. One transaction, so
+      // a failed profile scrub cannot leave deletedAt set — a retry would then
+      // fall through to hard delete and drop the enrollment records.
+      // Use `@anonymized.invalid` (not `@deleted.invalid`) so the 30-day
+      // account purge does not treat this as a restorable soft-delete.
+      await prisma.$transaction((tx) =>
+        withTenantScope(
+          orgId,
+          async (db) => {
+            await db.user.update({
+              where: { id },
+              data: {
+                email: buildAnonymizedEmail(id),
+                fullName: 'Anonymized User',
+                phone: null,
+                workspaceEmail: null,
+                assessmentAnswers: Prisma.JsonNull,
+                careerRecommendationJson: Prisma.JsonNull,
+                wioaQualificationJson: Prisma.JsonNull,
+                wioaReviewNotes: null,
+                deletedAt: new Date(),
+              },
+            });
+            await db.profile.updateMany({
+              where: { userId: id },
+              data: ANONYMIZED_PROFILE_DATA,
+            });
+          },
+          tx,
+        ),
       );
 
       await logCronRun('gdpr_erase', {
@@ -138,7 +224,7 @@ export const POST = withApiGuc(async (
         targetType: 'user',
         targetId: id,
         metadata: { orgId, action: 'anonymize' },
-      });
+      }).catch((err) => console.error('[audit] member anonymize:', err));
       const actorRole = (await isSuperAdmin(user.id)) ? 'super_admin' : 'admin';
       await logAuditEvent({
         user: { id: user.id, role: actorRole },
@@ -152,14 +238,33 @@ export const POST = withApiGuc(async (
       return NextResponse.json({ ok: true, action: 'anonymize', memberId: id });
     }
 
-    // Hard delete via Prisma cascading relations
-    await withTenantScope(orgId, (db) => db.user.delete({ where: { id } }));
+    // Remove Auth first. Login allows a missing application row so signup
+    // can reconcile; ensureAppUserProvisioned then recreates users+profiles
+    // for that Auth id. Reporting success after a Prisma-only delete left
+    // erased members able to sign back in.
+    const { error: authDeleteError } = await deleteSupabaseAuthUser(id, supabaseAdmin);
+    if (authDeleteError && !isSupabaseAuthUserMissing(authDeleteError)) {
+      console.error(`[gdpr-erase] Supabase auth delete error for ${id}:`, authDeleteError);
+      return NextResponse.json(
+        {
+          error: 'The account was not erased because its sign-in could not be deleted. Retry this action or contact support.',
+          authDeleted: false,
+        },
+        { status: 502 },
+      );
+    }
 
-    // Also remove from Supabase Auth so the identity cannot be reused
-    const supabaseAdmin = getSupabaseAdmin();
-    const { error } = await supabaseAdmin.auth.admin.deleteUser(id);
-    if (error) {
-      console.error(`[gdpr-erase] Supabase auth delete error for ${id}:`, error.message);
+    try {
+      await withTenantScope(orgId, (db) => db.user.delete({ where: { id } }));
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+        console.error(`[gdpr-erase] Restrict FK blocked hard delete for ${id}:`, error.meta);
+        return NextResponse.json(
+          { error: HARD_DELETE_RESTRICT_HOLD, authDeleted: true },
+          { status: 409 },
+        );
+      }
+      throw error;
     }
 
     await logCronRun('gdpr_erase', {
@@ -175,7 +280,7 @@ export const POST = withApiGuc(async (
       targetType: 'user',
       targetId: id,
       metadata: { orgId, action: 'hard_delete', force },
-    });
+    }).catch((err) => console.error('[audit] member hard_delete:', err));
     const actorRole = (await isSuperAdmin(user.id)) ? 'super_admin' : 'admin';
     await logAuditEvent({
       user: { id: user.id, role: actorRole },
