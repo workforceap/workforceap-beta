@@ -214,6 +214,22 @@ describe('POST /api/admin/reports/wioa/generate', () => {
     generateReport = mod.POST;
   });
 
+  it('returns 401 for an unsigned caller before any role check', async () => {
+    vi.mocked(getUser).mockResolvedValue(null);
+
+    const res = await generateReport(
+      new NextRequest('http://localhost:3000/api/admin/reports/wioa/generate', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      })
+    );
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect(isAdmin).not.toHaveBeenCalled();
+    expect(getActorOrganizationId).not.toHaveBeenCalled();
+    expect(generateWioaReport).not.toHaveBeenCalled();
+  });
+
   it('returns 403 for non-admin', async () => {
     vi.mocked(getUser).mockResolvedValue({ id: 'user-1' } as any);
     vi.mocked(isAdmin).mockResolvedValue(false);
@@ -225,11 +241,36 @@ describe('POST /api/admin/reports/wioa/generate', () => {
       })
     );
     expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'Forbidden' });
+    expect(getActorOrganizationId).not.toHaveBeenCalled();
+    expect(generateWioaReport).not.toHaveBeenCalled();
+  });
+
+  it('returns 500 without echoing the upstream error', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(getUser).mockResolvedValue({ id: 'admin-1' } as any);
+    vi.mocked(isAdmin).mockResolvedValue(true);
+    vi.mocked(getActorOrganizationId).mockResolvedValue('org-1');
+    vi.mocked(generateWioaReport).mockRejectedValue(new Error('connect ECONNREFUSED db.internal:5432'));
+
+    const res = await generateReport(
+      new NextRequest('http://localhost:3000/api/admin/reports/wioa/generate', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      })
+    );
+    expect(res.status).toBe(500);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({ error: 'Failed to generate report' });
+    expect(text).not.toContain('ECONNREFUSED');
+    expect(text).not.toContain('detail');
+    spy.mockRestore();
   });
 
   it('generates report for custom period', async () => {
     vi.mocked(getUser).mockResolvedValue({ id: 'admin-1' } as any);
     vi.mocked(isAdmin).mockResolvedValue(true);
+    vi.mocked(getActorOrganizationId).mockResolvedValue('org-1');
 
     const mockReport = {
       generatedAt: '2025-01-15T00:00:00.000Z',
@@ -255,15 +296,20 @@ describe('POST /api/admin/reports/wioa/generate', () => {
     const body = await res.json();
     expect(body.success).toBe(true);
     expect(body.report).toMatchObject(mockReport);
-    expect(generateWioaReport).toHaveBeenCalledWith({
-      start: new Date('2025-01-01'),
-      end: new Date('2025-01-31'),
-    });
+    expect(getActorOrganizationId).toHaveBeenCalledWith('admin-1');
+    expect(generateWioaReport).toHaveBeenCalledWith(
+      {
+        start: new Date('2025-01-01'),
+        end: new Date('2025-01-31'),
+      },
+      { organizationId: 'org-1' },
+    );
   });
 
   it('generates report for previous month when no period provided', async () => {
     vi.mocked(getUser).mockResolvedValue({ id: 'admin-1' } as any);
     vi.mocked(isAdmin).mockResolvedValue(true);
+    vi.mocked(getActorOrganizationId).mockResolvedValue('org-1');
 
     const mockReport = {
       generatedAt: new Date().toISOString(),
@@ -285,12 +331,13 @@ describe('POST /api/admin/reports/wioa/generate', () => {
       })
     );
     expect(res.status).toBe(200);
-    expect(generateWioaReport).toHaveBeenCalledWith(undefined);
+    expect(generateWioaReport).toHaveBeenCalledWith(undefined, { organizationId: 'org-1' });
   });
 
   it('handles invalid JSON body gracefully', async () => {
     vi.mocked(getUser).mockResolvedValue({ id: 'admin-1' } as any);
     vi.mocked(isAdmin).mockResolvedValue(true);
+    vi.mocked(getActorOrganizationId).mockResolvedValue('org-2');
 
     const mockReport = {
       generatedAt: new Date().toISOString(),
@@ -312,7 +359,7 @@ describe('POST /api/admin/reports/wioa/generate', () => {
       })
     );
     expect(res.status).toBe(200);
-    expect(generateWioaReport).toHaveBeenCalledWith(undefined);
+    expect(generateWioaReport).toHaveBeenCalledWith(undefined, { organizationId: 'org-2' });
   });
 });
 

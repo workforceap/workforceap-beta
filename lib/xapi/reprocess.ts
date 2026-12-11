@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { withSystemGuc } from '@/lib/db/withRequestGuc';
 import { crossTenantOK } from '@/lib/tenant/withTenantScope';
@@ -113,7 +114,17 @@ export async function reprocessUnmatchedXapiEvents(args: {
  * `coursera_xapi_events` row's `completion_status`, so the row drops out
  * of the "needs attention" queue.
  */
-export async function autoHealUnmatchedXapiEvents(limit = 50): Promise<ReprocessResult> {
+export async function autoHealUnmatchedXapiEvents(
+  limit = 50,
+  options: { organizationId?: string } = {},
+): Promise<ReprocessResult> {
+  // Org admins heal only their own tenant's events; omit organizationId only
+  // for the cron / super-admin global pass.
+  const orgId =
+    typeof options.organizationId === 'string' && options.organizationId.trim() !== ''
+      ? options.organizationId.trim()
+      : null;
+  const orgFilter = orgId ? Prisma.sql`AND cxe.organization_id = ${orgId}` : Prisma.empty;
   const events = await prisma.$queryRaw<PersistedXapiEvent[]>`
     SELECT
       cxe.statement_id,
@@ -125,6 +136,7 @@ export async function autoHealUnmatchedXapiEvents(limit = 50): Promise<Reprocess
     WHERE cxe.completion_status IN ('unmatched', 'error')
       AND cxe.raw_payload IS NOT NULL
       AND cxe.statement_id IS NOT NULL
+      ${orgFilter}
     ORDER BY cxe.received_at DESC
     LIMIT ${limit}
   `;
@@ -268,7 +280,9 @@ export async function autoHealUnmatchedXapiEvents(limit = 50): Promise<Reprocess
   // the same pipeline against them so a single "Auto-heal all" click clears
   // both reasons.
   try {
-    const pendingReplay = await replayPendingXapiStatements(limit);
+    const pendingReplay = orgId
+      ? await replayPendingXapiStatements(limit, { organizationId: orgId })
+      : await replayPendingXapiStatements(limit);
     result.pendingReplay = pendingReplay;
     result.processed += pendingReplay.replayed;
     result.matched += pendingReplay.breakdown.completedOk + pendingReplay.breakdown.ignored;

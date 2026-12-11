@@ -27,12 +27,17 @@ const TOOL_LABELS: Record<string, string> = {
   try {
   const { searchParams } = new URL(request.url);
   const toolType = searchParams.get('tool');
-  const limit = Math.min(parseInt(searchParams.get('limit') ?? '50', 10) || 50, 100);
+  const rawLimit = Number.parseInt(searchParams.get('limit') ?? '50', 10);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 100) : 50;
+  const knownTool = toolType ? Object.prototype.hasOwnProperty.call(TOOL_LABELS, toolType) : false;
+  if (toolType && toolType.trim() !== '' && !knownTool) {
+    return NextResponse.json({ error: 'Invalid tool filter' }, { status: 400 });
+  }
 
   const results = await prisma.$transaction((tx) => tx.aIToolResult.findMany({
     where: {
       userId: user.id,
-      ...(toolType && toolType in TOOL_LABELS ? { toolType: toolType as AIToolType } : {}),
+      ...(toolType && knownTool ? { toolType: toolType as AIToolType } : {}),
     },
     orderBy: { createdAt: 'desc' },
     take: limit,

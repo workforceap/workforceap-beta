@@ -627,6 +627,28 @@
   gap: 0.75rem;
 }
 
+.directoryPicker {
+  display: grid;
+  gap: 0.65rem;
+  padding: var(--wa-pad-sm);
+  border: 1px solid var(--wa-border);
+  border-radius: var(--wa-radius-sm);
+  background: var(--wa-surface-2);
+}
+
+.directoryActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.85rem;
+}
+
+.compactButton {
+  min-height: 38px;
+  padding: 0.45rem 0.85rem;
+  font-size: var(--wa-type-meta);
+}
+
 .draftFacts {
   display: grid;
   gap: 0.75rem;

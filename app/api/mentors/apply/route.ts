@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db/prisma';
 import { getUser } from '@/lib/auth/server';
+import { isHttpOrHttpsUrl } from '@/lib/validation/safeHttpUrl';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 
@@ -18,13 +19,23 @@ const mentorApplicationSchema = z.object({
   company: requiredText('Company', 200),
   industry: requiredText('Industry', 100),
   bio: requiredText('Bio', 5000),
-  linkedinUrl: z.string().trim().max(500).optional().nullable(),
+  linkedinUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((value) => value === '' || isHttpOrHttpsUrl(value), 'Enter a valid http(s) LinkedIn URL')
+    .optional()
+    .nullable(),
   availableHours: z.number().int().min(1).max(160).optional().nullable(),
 });
 
 export const POST = withApiGuc(async (req: NextRequest) => {
   try {
   const user = await getUser();
+  if (!user) {
+    return NextResponse.json({ error: 'You must be signed in to apply as a mentor. Please create a member account first.' }, { status: 401 });
+  }
+
   const parsed = mentorApplicationSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json(
@@ -33,11 +44,6 @@ export const POST = withApiGuc(async (req: NextRequest) => {
     );
   }
   const { fullName, title, company, industry, bio, linkedinUrl, availableHours } = parsed.data;
-
-  // If logged in, create mentor record linked to user; otherwise store anonymous application
-  if (!user) {
-    return NextResponse.json({ error: 'You must be signed in to apply as a mentor. Please create a member account first.' }, { status: 401 });
-  }
 
   const existing = await prisma.$transaction((tx) => tx.mentor.findUnique({ where: { userId: user.id } }));
   if (existing) {
