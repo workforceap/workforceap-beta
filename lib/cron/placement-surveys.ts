@@ -16,7 +16,7 @@ import {
   sendPlacementSurveyEscalationEmail,
 } from '@/lib/email';
 import { createNotification } from '@/lib/notifications/create';
-import type { PlacementSurveyWave } from '@prisma/client';
+import type { PlacementSurveyWave, Prisma } from '@prisma/client';
 import { createBulkEmailCronPacer } from '@/lib/email/pacing';
 import {
   readPlacementSurveyDeliveryPayload,
@@ -28,6 +28,8 @@ const SURVEY_TOKEN_TTL_MS = 60 * 24 * 60 * 60 * 1000;
 // The row must exist before provider acceptance so its id can be signed into
 // the survey URL. A null sentAt is the explicit pre-acceptance state.
 const UNSENT_SURVEY_AT = null;
+/** Due placements are paged; a single `take` used to drop later rows forever. */
+export const PLACEMENT_SURVEY_DUE_PAGE_SIZE = 200;
 
 const WAVES: { wave: PlacementSurveyWave; days: number; windowHours: number }[] = [
   { wave: 'thirty_day', days: 30, windowHours: 24 },
@@ -78,55 +80,85 @@ function inWindow(target: Date, windowHours: number): { gte: Date; lte: Date } {
 }
 
 /**
- * Send surveys for placements that hit their 30/60/90-day mark today.
+ * Send surveys for placements that hit their 30/60/90/180-day mark today.
+ *
+ * Pagination: every in-window (and unsent-retry) row is scanned. Eligibility
+ * for a first send is a ±12h window around the calendar due date, and an
+ * unsent `PlacementSurvey` row is the only retry hook after that window
+ * closes. A lone `take: 200` with no `orderBy` would never retry overflow:
+ * the next run's due window has already moved on, and unsent retries can
+ * occupy the whole cap so new dues never get a row.
  */
 type PlacementEmailPacer = ReturnType<typeof createBulkEmailCronPacer>;
 
-export async function sendDuePlacementSurveys(
-  emailPacer: PlacementEmailPacer = createBulkEmailCronPacer({ maxDurationSeconds: 300 }),
-): Promise<SurveySendResult[]> {
-  const results: SurveySendResult[] = [];
+const duePlacementInclude = {
+  user: {
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+      enrolledProgram: true,
+    },
+  },
+} as const;
 
-  for (const { wave, days, windowHours } of WAVES) {
-    const now = new Date();
-    const target = new Date();
-    target.setDate(target.getDate() - days);
-    const { gte, lte } = inWindow(target, windowHours);
+type DuePlacementRow = Prisma.PlacementRecordGetPayload<{ include: typeof duePlacementInclude }>;
 
-    const placements = await prisma.placementRecord.findMany({
-      where: {
-        OR: [
-          {
-            placedAt: { gte, lte },
-            placementSurveys: { none: { wave, sentAt: { not: null } } },
-          },
-          // Retry a prior pre-acceptance row even after its original due-date
-          // window has passed.
-          { placementSurveys: { some: { wave, sentAt: UNSENT_SURVEY_AT } } },
-        ],
+async function loadDuePlacementsForWave(
+  wave: PlacementSurveyWave,
+  gte: Date,
+  lte: Date,
+): Promise<DuePlacementRow[]> {
+  const placements: DuePlacementRow[] = [];
+  const where = {
+    OR: [
+      {
+        placedAt: { gte, lte },
+        placementSurveys: { none: { wave, sentAt: { not: null } } },
       },
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            fullName: true,
-            enrolledProgram: true,
-          },
-        },
-      },
-      take: 200,
+      // Retry a prior pre-acceptance row even after its original due-date
+      // window has passed.
+      { placementSurveys: { some: { wave, sentAt: UNSENT_SURVEY_AT } } },
+    ],
+  };
+
+  // Snapshot first (no sends yet) so skip-paging cannot jump over rows that
+  // drop out of `where` after this run stamps `sentAt`.
+  for (let skip = 0; ; skip += PLACEMENT_SURVEY_DUE_PAGE_SIZE) {
+    const page = await prisma.placementRecord.findMany({
+      where,
+      include: duePlacementInclude,
+      orderBy: { id: 'asc' },
+      take: PLACEMENT_SURVEY_DUE_PAGE_SIZE,
+      skip,
     });
+    placements.push(...page);
+    if (page.length < PLACEMENT_SURVEY_DUE_PAGE_SIZE) break;
+  }
 
-    const sent: SurveySendResult['sent'] = [];
-    const skipped: SurveySendResult['skipped'] = [];
-    const emailFailures: SurveySendResult['emailFailures'] = [];
+  return placements;
+}
 
-    // Batch idempotency check: load all existing surveys for this wave + placement set
-    const existingSurveys = await prisma.placementSurvey.findMany({
+async function loadExistingSurveysForPlacements(
+  wave: PlacementSurveyWave,
+  placementIds: string[],
+) {
+  const existingSurveys: Array<{
+    id: string;
+    placementId: string;
+    sentAt: Date | null;
+    tokenExpiresAt: Date;
+    deliveryAttempt: number;
+    acceptedAttempt: number;
+    deliveryPayload: unknown;
+  }> = [];
+
+  for (let i = 0; i < placementIds.length; i += CRON_SCOPED_LOOKUP_CAP) {
+    const chunk = placementIds.slice(i, i + CRON_SCOPED_LOOKUP_CAP);
+    const rows = await prisma.placementSurvey.findMany({
       take: CRON_SCOPED_LOOKUP_CAP,
       where: {
-        placementId: { in: placements.map((p) => p.id) },
+        placementId: { in: chunk },
         wave,
       },
       select: {
@@ -139,6 +171,33 @@ export async function sendDuePlacementSurveys(
         deliveryPayload: true,
       },
     });
+    existingSurveys.push(...rows);
+  }
+
+  return existingSurveys;
+}
+
+export async function sendDuePlacementSurveys(
+  emailPacer: PlacementEmailPacer = createBulkEmailCronPacer({ maxDurationSeconds: 300 }),
+): Promise<SurveySendResult[]> {
+  const results: SurveySendResult[] = [];
+
+  for (const { wave, days, windowHours } of WAVES) {
+    const now = new Date();
+    const target = new Date();
+    target.setDate(target.getDate() - days);
+    const { gte, lte } = inWindow(target, windowHours);
+
+    const placements = await loadDuePlacementsForWave(wave, gte, lte);
+
+    const sent: SurveySendResult['sent'] = [];
+    const skipped: SurveySendResult['skipped'] = [];
+    const emailFailures: SurveySendResult['emailFailures'] = [];
+
+    const existingSurveys = await loadExistingSurveysForPlacements(
+      wave,
+      placements.map((p) => p.id),
+    );
     const existingByPlacementId = new Map(
       existingSurveys.map((survey) => [survey.placementId, survey]),
     );

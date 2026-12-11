@@ -1185,6 +1185,77 @@ describe('sendDuePlacementSurveys', () => {
       surveyId: 'survey-unsent',
     }]);
   });
+
+  it('pages past the first 200 due placements so a later row still gets a survey', async () => {
+    const { sendDuePlacementSurveys, PLACEMENT_SURVEY_DUE_PAGE_SIZE } = (await vi.importActual(
+      '@/lib/cron/placement-surveys'
+    )) as typeof import('@/lib/cron/placement-surveys');
+    const fillers = Array.from({ length: PLACEMENT_SURVEY_DUE_PAGE_SIZE }, (_, i) => ({
+      id: `placement-fill-${String(i).padStart(3, '0')}`,
+      userId: `member-fill-${i}`,
+      placedAt: new Date(),
+      user: {
+        id: `member-fill-${i}`,
+        email: null as string | null,
+        fullName: `Filler ${i}`,
+        enrolledProgram: 'program-one',
+      },
+    }));
+    const overflow = {
+      id: 'placement-overflow',
+      userId: 'member-overflow',
+      placedAt: new Date(),
+      user: {
+        id: 'member-overflow',
+        email: 'overflow@example.com',
+        fullName: 'Overflow Member',
+        enrolledProgram: 'program-one',
+      },
+    };
+    vi.mocked(prisma.placementRecord.findMany).mockImplementation(((args: {
+      skip?: number;
+      where?: { OR?: Array<{ placementSurveys?: { none?: { wave?: string } } }> };
+    }) => {
+      const wave = args.where?.OR?.[0]?.placementSurveys?.none?.wave;
+      if (wave !== 'thirty_day') return Promise.resolve([]);
+      if ((args.skip ?? 0) === 0) return Promise.resolve(fillers);
+      if (args.skip === PLACEMENT_SURVEY_DUE_PAGE_SIZE) return Promise.resolve([overflow]);
+      return Promise.resolve([]);
+    }) as never);
+    vi.mocked(sendPreparedPlacementSurveyEmail).mockResolvedValue({ ok: true } as any);
+    vi.mocked(prisma.placementSurvey.create).mockResolvedValue({
+      id: 'survey-overflow',
+      tokenExpiresAt: new Date('2026-10-01T00:00:00Z'),
+      deliveryAttempt: 1,
+      acceptedAttempt: 0,
+      deliveryPayload: null,
+    } as any);
+    const pacer = {
+      run: vi.fn(async (operation: () => Promise<unknown>) => operation()),
+      deadlineAtMs: Date.now() + 60_000,
+      waitForSendSlot: vi.fn(),
+      summary: vi.fn(),
+    } as any;
+
+    const result = await sendDuePlacementSurveys(pacer);
+
+    expect(result[0].sent).toEqual([{
+      userId: 'member-overflow',
+      email: 'overflow@example.com',
+      surveyId: 'survey-overflow',
+    }]);
+    expect(result[0].skipped).toEqual(
+      fillers.map((placement) => ({ userId: placement.userId, reason: 'No email on user' })),
+    );
+    expect(prisma.placementRecord.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderBy: { id: 'asc' },
+        take: PLACEMENT_SURVEY_DUE_PAGE_SIZE,
+        skip: PLACEMENT_SURVEY_DUE_PAGE_SIZE,
+      }),
+    );
+    expect(prisma.placementSurvey.create).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('POST /api/cron/placement-survey', () => {
