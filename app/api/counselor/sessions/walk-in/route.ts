@@ -12,6 +12,7 @@ import { withTenantScope, crossTenantOK } from '@/lib/tenant/withTenantScope';
 import { trackEvent } from '@/lib/events/track';
 import { findSupabaseAuthUserByEmail } from '@/lib/auth/supabaseAdminUsers';
 import { stampCreatedAuthUserProvisionIntent } from '@/lib/auth/provisionIntent';
+import { EXACT_EMAIL_CANDIDATE_LIMIT, normalizeEmail } from '@/lib/db/exactEmailMatch';
 import { auditLog } from '@/lib/audit';
 import { logAuditEvent } from '@/lib/audit/log';
 
@@ -34,8 +35,11 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
  *      the row found in (1) might have been seeded into another org
  *      historically; we still want to free the email slot.
  *   3. Create the new `User` row + `Profile` + (optional)
- *      `CounselorAssignment` inside `withTenantScope` so the new member
- *      is stamped with the actor's `organizationId`.
+ *      `CounselorAssignment` in one transaction. `User.create` goes through
+ *      `withTenantScope` on that transaction so the member is stamped with
+ *      the actor's `organizationId`, and a profile/assignment failure rolls
+ *      the User row back instead of leaving a profile-less member that a
+ *      concurrent walk-in could 409 onto.
  *
  * Belt-and-braces: catch P2002 on the email field if the global
  * pre-check loses a race with a concurrent insert.
@@ -59,7 +63,79 @@ const walkInSchema = z.object({
   email: z.string().email().max(254),
   phone: z.string().max(40).optional().default(''),
   targetRole: z.string().max(200).optional().default(''),
-});export const POST = withApiGuc(async (request: Request) => {
+});
+
+const EXISTING_MEMBER_MESSAGE = 'A member with this email already exists.';
+
+function uniqueConstraintTargets(error: Prisma.PrismaClientKnownRequestError): string[] {
+  const target = error.meta?.target;
+  if (Array.isArray(target)) return target.filter((value): value is string => typeof value === 'string');
+  return typeof target === 'string' ? [target] : [];
+}
+
+function uniqueConstraintClaimsAuthId(targets: readonly string[]): boolean {
+  return targets.includes('id') || targets.includes('users_pkey');
+}
+
+/**
+ * `User.id` is the Supabase Auth id. Mixed-case email matching cannot see a
+ * live member whose app email diverged from Auth (failed admin email change)
+ * or whose row the concurrent walk-in already inserted.
+ */
+async function findAppUserClaimingAuthId(authId: string) {
+  return crossTenantOK(() =>
+    prisma.user.findUnique({
+      where: { id: authId },
+      select: { id: true, deletedAt: true },
+    }),
+  );
+}
+
+type AuthIdClaim =
+  | { kind: 'active'; id: string }
+  | { kind: 'soft_deleted'; id: string }
+  | { kind: 'none' }
+  | { kind: 'lookup_failed' };
+
+async function authIdClaim(authId: string): Promise<AuthIdClaim> {
+  try {
+    const row = await findAppUserClaimingAuthId(authId);
+    if (!row) return { kind: 'none' };
+    if (row.deletedAt == null) return { kind: 'active', id: row.id };
+    return { kind: 'soft_deleted', id: row.id };
+  } catch (err) {
+    console.error('[walk-in] auth-id claim lookup failed', err);
+    return { kind: 'lookup_failed' };
+  }
+}
+
+async function claimedActiveAppUser(authId: string): Promise<{ id: string } | 'lookup_failed' | null> {
+  const claim = await authIdClaim(authId);
+  switch (claim.kind) {
+    case 'active':
+      return { id: claim.id };
+    case 'soft_deleted':
+    case 'none':
+      return null;
+    case 'lookup_failed':
+      return 'lookup_failed';
+    default: {
+      const _exhaustive: never = claim;
+      return _exhaustive;
+    }
+  }
+}
+
+function existingMemberResponse(existingMemberId?: string) {
+  return NextResponse.json(
+    existingMemberId
+      ? { error: EXISTING_MEMBER_MESSAGE, existingMemberId }
+      : { error: EXISTING_MEMBER_MESSAGE },
+    { status: 409 },
+  );
+}
+
+export const POST = withApiGuc(async (request: Request) => {
   try {
     const user = await getUser();
     if (!user) {
@@ -91,7 +167,7 @@ const walkInSchema = z.object({
     }
   
     const { firstName, lastName, email: emailRaw, phone, targetRole } = parsed.data;
-    const email = emailRaw.toLowerCase().trim();
+    const email = normalizeEmail(emailRaw);
     const fullName = `${firstName} ${lastName}`.trim() || firstName;
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.workforceap.org';
   
@@ -107,29 +183,36 @@ const walkInSchema = z.object({
     // the intentional bypass. The follow-up `update` below is also
     // unscoped because the soft-deleted row could legitimately live in
     // any tenant; we just want to free the email slot regardless.
-    const existingPrisma = await crossTenantOK(() =>
-      prisma.user.findUnique({
-        where: { email },
-        select: { id: true, deletedAt: true },
+    //
+    // The unique index is case-sensitive. Apply signup already matches with
+    // ILIKE + exact equality because mixed-case rows exist (legacy writes,
+    // `ensureAppUserProvisioned`). A case-sensitive miss here would treat an
+    // active member as an auth orphan and delete their login.
+    // `mode: 'insensitive'` compiles to ILIKE, so `_`/`%` in the counselor's
+    // address are wildcards — keep only genuine case-insensitive equality.
+    const existingCandidates = await crossTenantOK(() =>
+      prisma.user.findMany({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        select: { id: true, email: true, deletedAt: true },
+        take: EXACT_EMAIL_CANDIDATE_LIMIT,
       }),
     );
-    if (existingPrisma?.deletedAt) {
-      const freedEmail = `deleted_${existingPrisma.id}_${Date.now()}_${email}@deleted.invalid`.slice(0, 255);
-      await crossTenantOK(() =>
-        prisma.user.update({
-          where: { id: existingPrisma.id },
-          data: { email: freedEmail },
-        }),
-      );
-    } else if (existingPrisma) {
+    const existingMatches = existingCandidates.filter(
+      (candidate) => candidate.email != null && normalizeEmail(candidate.email) === email,
+    );
+    const existingActive = existingMatches.find((candidate) => candidate.deletedAt == null) ?? null;
+    if (existingActive) {
       // Active Prisma row — existing member. Return their ID so the client can
       // offer a one-click "start session with them" path.
-      return NextResponse.json(
-        {
-          error: 'A member with this email already exists.',
-          existingMemberId: existingPrisma.id,
-        },
-        { status: 409 }
+      return existingMemberResponse(existingActive.id);
+    }
+    for (const existingDeleted of existingMatches) {
+      const freedEmail = `deleted_${existingDeleted.id}_${Date.now()}_${email}@deleted.invalid`.slice(0, 255);
+      await crossTenantOK(() =>
+        prisma.user.update({
+          where: { id: existingDeleted.id },
+          data: { email: freedEmail },
+        }),
       );
     }
   
@@ -140,25 +223,51 @@ const walkInSchema = z.object({
       data: { full_name: fullName, phone, walked_in_by: user.id },
     });
   
-    // Second self-heal: orphan Supabase auth user from a prior failed delete.
-    // If the Prisma row was already soft-deleted (or never existed) and only
-    // a stale auth row remains, deleting and re-inviting clears the ghost.
-    // We only attempt this when there's no active Prisma user with that email
-    // (checked above) — so removing the auth row is safe.
-    if (
-      (inviteError?.message?.includes('already') || inviteError?.code === 'user_already_exists') &&
-      !existingPrisma // no active Prisma user — auth row is an orphan
-    ) {
+    // Set when this request reuses an Auth user it did not create. A sibling
+    // request may still be provisioning it, so failure cleanup must not
+    // delete it.
+    let adoptedExistingAuth = false;
+
+    // Second self-heal: leftover Auth after a prior failed provision.
+    // Email ILIKE cannot see a live member whose app email diverged from Auth,
+    // and a concurrent walk-in can commit the User row after this preflight —
+    // never delete Auth when that id still has an active app user.
+    //
+    // If no User row claims the id yet, another request may be between
+    // inviteUserByEmail and user.create. Deleting that Auth strands a
+    // half-provisioned login. Adopt the existing Auth user instead.
+    // Soft-deleted User rows still occupy the primary key (User.id is the
+    // Auth id), so only that case deletes Auth and re-invites.
+    if (inviteError?.message?.includes('already') || inviteError?.code === 'user_already_exists') {
       try {
         const orphan = await findSupabaseAuthUserByEmail(supabase, email);
         if (orphan) {
-          await supabase.auth.admin.deleteUser(orphan.id);
-          const retry = await supabase.auth.admin.inviteUserByEmail(email, {
-            redirectTo: `${siteUrl}/dashboard`,
-            data: { full_name: fullName, phone, walked_in_by: user.id },
-          });
-          inviteData = retry.data;
-          inviteError = retry.error;
+          const claim = await authIdClaim(orphan.id);
+          switch (claim.kind) {
+            case 'lookup_failed':
+              return NextResponse.json({ error: 'Failed to provision member account' }, { status: 500 });
+            case 'active':
+              return existingMemberResponse(claim.id);
+            case 'soft_deleted': {
+              await supabase.auth.admin.deleteUser(orphan.id);
+              const retry = await supabase.auth.admin.inviteUserByEmail(email, {
+                redirectTo: `${siteUrl}/dashboard`,
+                data: { full_name: fullName, phone, walked_in_by: user.id },
+              });
+              inviteData = retry.data;
+              inviteError = retry.error;
+              break;
+            }
+            case 'none':
+              inviteData = { user: orphan };
+              inviteError = null;
+              adoptedExistingAuth = true;
+              break;
+            default: {
+              const _exhaustive: never = claim;
+              return _exhaustive;
+            }
+          }
         }
       } catch (err) {
         console.error('[walk-in] orphan auth cleanup failed', err);
@@ -188,10 +297,7 @@ const walkInSchema = z.object({
       const { data: createData, error: createError } = createResult;
       if (createError) {
         if (createError.message.includes('already')) {
-          return NextResponse.json(
-            { error: 'A member with this email already exists.' },
-            { status: 409 }
-          );
+          return existingMemberResponse();
         }
         console.error('[walk-in] supabase create error', createError);
         return NextResponse.json({ error: createError.message }, { status: 400 });
@@ -215,23 +321,25 @@ const walkInSchema = z.object({
     }
   
     try {
-      // Step 1: User.create goes through withTenantScope so the new row
-      // is stamped with the active org and any explicit `organizationId`
-      // that doesn't match would fail loudly. Profile + CounselorAssignment
-      // inherit tenancy via FK to User and stay on raw tx.
-      await withTenantScope(organizationId, (db) =>
-        db.user.create({
-          data: {
-            id: authUser.id,
-            organizationId,
-            email: authUser.email!,
-            fullName,
-            phone: phone || null,
-          },
-        }),
-      );
-  
+      // User + profile + assignment commit together. Profile and
+      // CounselorAssignment inherit tenancy via FK to User and stay on the
+      // raw transaction client.
       await prisma.$transaction(async (tx) => {
+        await withTenantScope(
+          organizationId,
+          (db) =>
+            db.user.create({
+              data: {
+                id: authUser.id,
+                organizationId,
+                email,
+                fullName,
+                phone: phone || null,
+              },
+            }),
+          tx,
+        );
+
         await tx.profile.create({
           data: {
             userId: authUser.id,
@@ -259,29 +367,36 @@ const walkInSchema = z.object({
       });
     } catch (err) {
       console.error('[walk-in] db transaction failed', err);
-      // Best-effort cleanup: remove the supabase auth user AND the prisma
-      // user row (if it was created in step 1) since we couldn't finish
-      // provisioning. Otherwise the email is taken but the member is
-      // half-provisioned. Belt-and-braces P2002 catch on email also
-      // returns the duplicate-account 409 response.
+      // Unique collisions: a concurrent walk-in may already own this Auth id
+      // or email. Never delete Auth in those cases except an unused invite
+      // colliding with a different member's email.
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        const target = (err.meta?.target as string[] | undefined) ?? [];
-        if (target.includes('email') || target.includes('users_email_key')) {
-          try { await supabase.auth.admin.deleteUser(authUser.id); } catch { /* ignore */ }
-          return NextResponse.json(
-            { error: 'A member with this email already exists.' },
-            { status: 409 }
-          );
+        const targets = uniqueConstraintTargets(err);
+        const claimed = await claimedActiveAppUser(authUser.id);
+        if (claimed === 'lookup_failed') {
+          return NextResponse.json({ error: 'Failed to provision member account' }, { status: 500 });
+        }
+        // Duplicate primary key: the other request already owns this Auth id.
+        // Duplicate email on an unclaimed Auth id is this invite colliding with
+        // a different member — drop only the unused Auth user.
+        if (claimed || uniqueConstraintClaimsAuthId(targets)) {
+          return existingMemberResponse(claimed?.id ?? authUser.id);
+        }
+        if (targets.includes('email') || targets.includes('users_email_key')) {
+          if (!adoptedExistingAuth) {
+            try { await supabase.auth.admin.deleteUser(authUser.id); } catch { /* ignore */ }
+          }
+          return existingMemberResponse();
         }
       }
-      try {
-        // Delete the prisma user if it was created — uses crossTenantOK
-        // because the cleanup is intentionally broad and we just want the
-        // row gone regardless of which tenant claimed it.
-        await crossTenantOK(() =>
-          prisma.user.deleteMany({ where: { id: authUser.id } })
-        );
-      } catch { /* swallow */ }
+      // The transaction rolled back, so this request left no User row. Any
+      // live row claiming the Auth id belongs to a concurrent request that
+      // committed — never delete app rows here, and keep its Auth login.
+      // Fail closed when the claim lookup cannot run.
+      const claimed = await claimedActiveAppUser(authUser.id);
+      if (claimed === 'lookup_failed' || claimed || adoptedExistingAuth) {
+        return NextResponse.json({ error: 'Failed to provision member account' }, { status: 500 });
+      }
       try {
         await supabase.auth.admin.deleteUser(authUser.id);
       } catch {

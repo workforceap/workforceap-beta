@@ -144,10 +144,10 @@ test('labeled preassessment CTAs use the assessment page', () => {
   assert.doesNotMatch(learningHub, /href="\/dashboard\/skills-assessment"/);
 });
 
-test('completed Skills check stays on the page instead of dumping home', () => {
+test('completed WAPAT page stays on the page instead of dumping home', () => {
   const page = source('app/(portal)/dashboard/assessment/page.tsx');
-  assert.match(page, /Skills check/);
-  assert.match(page, /Preassessment complete/);
+  assert.match(page, /WAPAT/);
+  assert.match(page, /WAPAT complete/);
   assert.doesNotMatch(page, /if \(dbUser\.assessmentCompleted\) \{\s*redirect\('\/dashboard'\)/);
   assert.doesNotMatch(page, /Skills snapshot/);
 });
@@ -331,4 +331,13 @@ test('consolidated destinations own their legacy routes while daily queues keep 
   assert.equal(PARTNER_PORTAL_NAV_ITEMS.find((item) => item.href === '/partner/impact')?.badgeKey, 'milestones_new');
   assert.equal(getBestActiveHref('/admin/members/member-1', navItemsForActiveRoute(ADMIN_PORTAL_NAV_ITEMS)), '/admin/students');
   assert.equal(getBestActiveHref('/admin/members/duplicates', navItemsForActiveRoute(ADMIN_PORTAL_NAV_ITEMS)), '/admin/members/duplicates');
+});
+
+test('Game Lab nav row is gated by the server flag, not by super-admin context', () => {
+  const rows = ADMIN_PORTAL_NAV_ITEMS.filter((item) => item.href === '/admin/game-lab');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].requiresGameLab, true);
+  assert.equal(rows[0].tag, 'Pre-release');
+  assert.equal(rows[0].requiresSuperAdminContext, undefined);
+  assert.equal(ADMIN_PORTAL_NAV_ITEMS.filter((item) => item.requiresGameLab).length, 1);
 });

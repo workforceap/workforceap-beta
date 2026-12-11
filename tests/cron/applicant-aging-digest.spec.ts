@@ -26,6 +26,7 @@ import { GET } from '@/app/api/cron/applicant-aging-digest/route';
 import { prisma } from '@/lib/db/prisma';
 import { sendApplicantAgingDigestEmail } from '@/lib/email';
 import { setCronRecordsProcessed } from '@/lib/cron/cronExecution';
+import { captureApiError } from '@/lib/observability/captureApiError';
 import { APPLICANT_AGE_BUCKETS, APPLICANT_AGING_SCAN_CAP, summarizeApplicationAging } from '@/lib/cron/applicantAging';
 import { applicantAgingDigestHtml } from '@/emails/applicant-aging-digest';
 
@@ -143,7 +144,21 @@ describe('GET /api/cron/applicant-aging-digest', () => {
     const body = await (await GET(request())).json();
     expect(body).toMatchObject({ emailSent: false, emailSkipped: 'send_failed' });
   });
+
+  it('keeps the cron at 200 and reports send_threw when the provider call throws', async () => {
+    vi.mocked(prisma.application.findMany).mockResolvedValue([app('one', 40)] as never);
+    vi.mocked(sendApplicantAgingDigestEmail).mockRejectedValue(new Error('provider exploded'));
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, emailSent: false, emailSkipped: 'send_threw', total: 1 });
+    expect(captureApiError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'provider exploded' }),
+      expect.objectContaining({ route: 'cron/applicant-aging-digest/email' }),
+    );
+  });
 });
+
+const HOSTILE_HREFS = ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', '  javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'vbscript:msgbox(1)', '//evil.example/x'];
 
 describe('applicantAgingDigestHtml', () => {
   const params = {
@@ -183,5 +198,12 @@ describe('applicantAgingDigestHtml', () => {
     });
     expect(html).not.toContain('already enrolled');
     expect(html).not.toContain('<script>x</script>');
+  });
+
+  it.each(HOSTILE_HREFS)('never renders an unsafe queueLink or member base URL (%s)', (bad) => {
+    const html = applicantAgingDigestHtml({ ...params, queueLink: bad, memberAdminBaseUrl: bad });
+    expect(html).not.toMatch(/javascript:|vbscript:|data:text|\/\/evil\.example/i);
+    for (const [, href] of html.matchAll(/href="([^"]*)"/g)) expect(href).toMatch(/^https?:\/\//);
+    expect(html).toMatch(/href="https:\/\/[^"]+\/m-1"/);
   });
 });

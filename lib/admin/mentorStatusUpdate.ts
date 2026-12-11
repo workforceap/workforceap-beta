@@ -5,24 +5,53 @@ import { sendBrandedEmailOrThrowOnSkip } from '@/lib/email/send';
 
 export type MentorAdminAction = 'approve' | 'deactivate' | 'activate';
 
+const MENTOR_ADMIN_ACTIONS: readonly MentorAdminAction[] = ['approve', 'deactivate', 'activate'];
+
+function isMentorAdminAction(value: unknown): value is MentorAdminAction {
+  return typeof value === 'string' && (MENTOR_ADMIN_ACTIONS as readonly string[]).includes(value);
+}
+
+export type MentorStatusUpdateOptions = {
+  /**
+   * The acting admin's organization. When set, the mentor is only found and
+   * written if its user belongs to this org, so an Org A admin cannot approve
+   * an Org B mentor by UUID. `null`/omitted means platform scope (super-admin).
+   */
+  organizationId?: string | null;
+};
+
 /**
  * Shared mentor approve / activate / deactivate logic for admin API and server actions.
  */
 export async function runMentorStatusUpdate(
   mentorId: string,
-  action: MentorAdminAction
+  action: MentorAdminAction,
+  options: MentorStatusUpdateOptions = {},
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const mentor = await prisma.mentor.findUnique({
-    where: { id: mentorId },
+  // Callers pass a request body value; unknown actions never reach the database.
+  if (!isMentorAdminAction(action)) return { ok: false, error: 'Invalid action' };
+
+  const where = {
+    id: mentorId,
+    ...(options.organizationId ? { user: { organizationId: options.organizationId } } : {}),
+  };
+
+  const mentor = await prisma.mentor.findFirst({
+    where,
     include: { user: { select: { email: true } } },
   });
   if (!mentor) return { ok: false, error: 'Not found' };
 
+  const data =
+    action === 'approve'
+      ? { isActive: true, approvedAt: new Date() }
+      : { isActive: action === 'activate' };
+
+  // Tenant-scoped write: the mail below goes out only if this write matched.
+  const updated = await prisma.mentor.updateMany({ where, data });
+  if (updated.count !== 1) return { ok: false, error: 'Not found' };
+
   if (action === 'approve') {
-    await prisma.mentor.update({
-      where: { id: mentorId },
-      data: { isActive: true, approvedAt: new Date() },
-    });
     const resend = getResend();
     if (resend) {
       await sendBrandedEmailOrThrowOnSkip(resend, {
@@ -32,18 +61,7 @@ export async function runMentorStatusUpdate(
         html: `<p>Hi ${escapeHtml(mentor.fullName)},</p><p>You are approved as a WorkforceAP mentor. Thank you for volunteering your expertise.</p><p>Open your mentor dashboard: <a href="${process.env.NEXT_PUBLIC_SITE_URL || 'https://www.workforceap.org'}/dashboard/mentor">Mentor Portal</a></p>`,
       });
     }
-    return { ok: true };
   }
 
-  if (action === 'deactivate') {
-    await prisma.mentor.update({ where: { id: mentorId }, data: { isActive: false } });
-    return { ok: true };
-  }
-
-  if (action === 'activate') {
-    await prisma.mentor.update({ where: { id: mentorId }, data: { isActive: true } });
-    return { ok: true };
-  }
-
-  return { ok: false, error: 'Invalid action' };
+  return { ok: true };
 }

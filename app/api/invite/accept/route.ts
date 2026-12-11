@@ -8,6 +8,12 @@ import { tryResolveOrgFromRequest } from '@/lib/tenant/resolveOrgFromRequest';
 import {
   buildInviteAcceptExistingUserUpdate,
   chooseInviteAcceptOrganizationId,
+  decideInviteAcceptExistingCounselorLink,
+  decideInviteAcceptExistingPartnerLink,
+  decideInviteAcceptExistingProfileRole,
+  InviteAcceptExistingProfileError,
+  profileRoleForInvitation,
+  decideInviteAcceptExistingProgram,
 } from '@/lib/invitations/resolveInviteAcceptOrg';
 import { invitationRoleLabel, inviteAcceptLoginRedirect } from '@/lib/invitations/inviteRoleLabels';
 import { checkInviteAcceptRateLimit } from '@/lib/rate-limit';
@@ -25,8 +31,12 @@ import {
   isCurriculumMigrationPending,
 } from '@/lib/content/programs';
 import { activeCurriculumVersion } from '@/lib/member/curriculumAssignment';
-import { canonicalizeProgramSlug, programSlugsEquivalent } from '@/lib/content/programSlug';
+import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import { upsertEquivalentCourseEnrollment } from '@/lib/member/courseEnrollmentAssignment';
+import {
+  EXACT_EMAIL_CANDIDATE_LIMIT,
+  pickExactEmailMatch,
+} from '@/lib/db/exactEmailMatch';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 
@@ -45,8 +55,76 @@ type AcceptInvitation = {
   expiresAt: Date;
 };
 
-function profileRoleForInvitation(role: string): string {
-  return role === 'member' ? 'member' : role === 'counselor' ? 'counselor' : role;
+function refuseExistingProfileRole() {
+  return NextResponse.json(
+    {
+      error:
+        'This account already has a staff role. An administrator has to change it; this invitation cannot replace it.',
+      code: 'ALREADY_PRIVILEGED',
+    },
+    { status: 409 },
+  );
+}
+
+async function assertInviteAcceptProfileRole(
+  tx: InviteTx,
+  userId: string,
+  invitationRole: InvitationRole,
+): Promise<'write' | 'keep'> {
+  const profile = await tx.profile.findFirst({
+    where: { userId },
+    select: { role: true },
+  });
+  const decision = decideInviteAcceptExistingProfileRole(profile?.role, invitationRole);
+  if (decision === 'refuse') throw new InviteAcceptExistingProfileError();
+  return decision;
+}
+
+class InviteAcceptAlreadyEnrolledError extends Error {
+  readonly code = 'ALREADY_ENROLLED' as const;
+}
+
+/** Live assignment inside the accept transaction — not the pre-Auth email snapshot. */
+async function loadInviteAcceptProgramAssignment(tx: InviteTx, userId: string) {
+  // Serialize with admin/counselor program assignment, which updates this
+  // `users` row. An unlocked read at transaction start loses a concurrent
+  // assignment that commits before this transaction's later enrolledProgram
+  // write (PostgreSQL READ COMMITTED). Zero rows is a new-user setup: nothing
+  // to lock, and staff cannot assign a member who does not exist yet.
+  await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+  const existingById = await tx.user.findFirst({
+    where: { id: userId },
+    select: {
+      enrolledProgram: true,
+      courseEnrollments: { where: { isPrimary: true }, take: 1, select: { programSlug: true } },
+    },
+  });
+  return {
+    enrolledProgram: existingById?.enrolledProgram ?? null,
+    primaryProgramSlug: existingById?.courseEnrollments?.[0]?.programSlug ?? null,
+  };
+}
+
+const inviteAcceptExistingUserSelect = {
+  id: true,
+  fullName: true,
+  email: true,
+  enrolledProgram: true,
+  courseEnrollments: { where: { isPrimary: true }, take: 1, select: { programSlug: true } },
+} as const;
+
+/**
+ * Admin invite storage lowercases the address; `users.email` still has mixed-case
+ * rows (`ensureAppUserProvisioned` copies Auth email as-is). Exact equality misses
+ * those members and sends them through the new-user setup path.
+ */
+async function findExistingUserByInviteEmail(tx: InviteTx, inviteEmail: string) {
+  const candidates = await tx.user.findMany({
+    where: { email: { equals: inviteEmail, mode: 'insensitive' } },
+    select: inviteAcceptExistingUserSelect,
+    take: EXACT_EMAIL_CANDIDATE_LIMIT,
+  });
+  return pickExactEmailMatch(candidates, inviteEmail);
 }
 
 async function ensureProfileRow(
@@ -54,6 +132,7 @@ async function ensureProfileRow(
   userId: string,
   data: {
     role: string;
+    preserveExistingRole?: boolean;
     profilePhone?: string | null;
     consentTerms?: boolean;
     consentCommunications?: boolean;
@@ -63,14 +142,17 @@ async function ensureProfileRow(
   // profiles.user_id), so avoid upsert({ where: { userId } }) here.
   const existing = await tx.profile.findFirst({
     where: { userId },
-    select: { id: true },
+    select: { id: true, role: true },
   });
 
   if (existing) {
+    if (decideInviteAcceptExistingProfileRole(existing.role, data.role) === 'refuse') {
+      throw new InviteAcceptExistingProfileError();
+    }
     return tx.profile.update({
       where: { id: existing.id },
       data: {
-        role: data.role,
+        ...(data.preserveExistingRole ? {} : { role: data.role }),
         profilePhone: data.profilePhone ?? undefined,
       },
     });
@@ -87,25 +169,36 @@ async function ensureProfileRow(
   });
 }
 
+class InviteAcceptAlreadyAffiliatedError extends Error {
+  readonly code = 'ALREADY_AFFILIATED' as const;
+}
+
 async function ensurePartnerUserLink(tx: InviteTx, userId: string, partnerId: string) {
   const existing = await tx.partnerUser.findFirst({
     where: { userId },
     select: { id: true, partnerId: true },
   });
 
-  if (existing) {
-    if (existing.partnerId !== partnerId) {
-      await tx.partnerUser.update({
-        where: { id: existing.id },
-        data: { partnerId },
-      });
-    }
-    return;
-  }
-
-  await tx.partnerUser.create({
-    data: { partnerId, userId },
+  const decision = decideInviteAcceptExistingPartnerLink({
+    invitationRole: 'partner',
+    targetPartnerId: partnerId,
+    existingPartnerId: existing?.partnerId ?? null,
   });
+  switch (decision) {
+    case 'keep':
+      return;
+    case 'refuse':
+      throw new InviteAcceptAlreadyAffiliatedError();
+    case 'assign':
+      await tx.partnerUser.create({
+        data: { partnerId, userId },
+      });
+      return;
+    default: {
+      const _exhaustive: never = decision;
+      throw new Error(`Unhandled invite partner decision: ${_exhaustive}`);
+    }
+  }
 }
 
 async function ensureMemberSubgroupLink(
@@ -196,10 +289,7 @@ async function ensureAppUserForInvite(
     return byId.organizationId;
   }
 
-  const byEmail = await tx.user.findFirst({
-    where: { email: data.email },
-    select: { id: true },
-  });
+  const byEmail = await findExistingUserByInviteEmail(tx, data.email);
   if (byEmail) {
     throw new Error(
       'INVITE_ACCEPT_EMAIL_USER_ID_MISMATCH: public.users has this email on a different id than Supabase auth'
@@ -289,22 +379,32 @@ async function ensureCounselorRow(
     select: { id: true, partnerId: true, active: true, affiliation: true },
   });
 
-  if (existing) {
-    if (
-      existing.partnerId !== partnerId ||
-      !existing.active ||
-      existing.affiliation !== affiliation
-    ) {
-      await tx.counselor.update({
-        where: { id: existing.id },
-        data: {
-          partnerId,
-          affiliation,
-          active: true,
-        },
-      });
+  const decision = decideInviteAcceptExistingCounselorLink({
+    invitationRole: 'counselor',
+    targetPartnerId: partnerId,
+    existingCounselor: Boolean(existing),
+    existingPartnerId: existing?.partnerId ?? null,
+  });
+  switch (decision) {
+    case 'refuse':
+      throw new InviteAcceptAlreadyAffiliatedError();
+    case 'keep':
+      if (
+        existing
+        && (!existing.active || existing.affiliation !== affiliation)
+      ) {
+        await tx.counselor.update({
+          where: { id: existing.id },
+          data: { affiliation, active: true },
+        });
+      }
+      return;
+    case 'assign':
+      break;
+    default: {
+      const _exhaustive: never = decision;
+      throw new Error(`Unhandled invite counselor decision: ${_exhaustive}`);
     }
-    return;
   }
 
   await tx.counselor.create({
@@ -388,10 +488,9 @@ async function ensureCounselorRow(
       // Match admin invite storage (lowercased) and avoid an unnecessary user_roles/roles join:
       // accept flow does not read userRoles; a broken roles join would 500 both branches here.
       const inviteEmail = String(invitation.email).trim().toLowerCase();
-      const existingUser = await prisma.$transaction((tx) => tx.user.findFirst({
-        where: { email: inviteEmail },
-        select: { id: true, fullName: true, email: true, enrolledProgram: true },
-      }));
+      const existingUser = await prisma.$transaction((tx) =>
+        findExistingUserByInviteEmail(tx, inviteEmail),
+      );
   
       if (existingUser) {
         if (!fullName) {
@@ -436,7 +535,13 @@ async function ensureCounselorRow(
 });
 
 async function acceptExistingUser(
-  user: { id: string; fullName: string; email: string; enrolledProgram: string | null },
+  user: {
+    id: string;
+    fullName: string;
+    email: string;
+    enrolledProgram: string | null;
+    courseEnrollments: Array<{ programSlug: string }>;
+  },
   invitation: AcceptInvitation,
   fullName: string,
   _request: NextRequest
@@ -472,6 +577,60 @@ async function acceptExistingUser(
   let txStep = 'start';
   try {
     await prisma.$transaction(async (tx) => {
+      txStep = 'assert_existing_profile_role';
+      const profileDecision = await assertInviteAcceptProfileRole(tx, user.id, invitation.role);
+
+      txStep = 'resolve_existing_program';
+      const programAssignment = await loadInviteAcceptProgramAssignment(tx, user.id);
+      const programDecision = decideInviteAcceptExistingProgram({
+        invitationRole: invitation.role,
+        invitationProgramSlug: invitation.programSlug,
+        enrolledProgram: programAssignment.enrolledProgram,
+        primaryProgramSlug: programAssignment.primaryProgramSlug,
+      });
+      if (programDecision === 'refuse') {
+        throw new InviteAcceptAlreadyEnrolledError();
+      }
+
+      txStep = 'resolve_existing_affiliation';
+      if (invitation.role === 'partner' && invitation.subgroupId) {
+        const partner = await tx.subgroup.findUnique({
+          where: { id: invitation.subgroupId },
+          select: { partnerId: true },
+        });
+        if (partner?.partnerId) {
+          const existingLink = await tx.partnerUser.findFirst({
+            where: { userId: user.id },
+            select: { partnerId: true },
+          });
+          if (
+            decideInviteAcceptExistingPartnerLink({
+              invitationRole: 'partner',
+              targetPartnerId: partner.partnerId,
+              existingPartnerId: existingLink?.partnerId ?? null,
+            }) === 'refuse'
+          ) {
+            throw new InviteAcceptAlreadyAffiliatedError();
+          }
+        }
+      }
+      if (invitation.role === 'counselor') {
+        const existingCounselor = await tx.counselor.findFirst({
+          where: { userId: user.id },
+          select: { partnerId: true },
+        });
+        if (
+          decideInviteAcceptExistingCounselorLink({
+            invitationRole: 'counselor',
+            targetPartnerId: invitation.partnerId ?? null,
+            existingCounselor: Boolean(existingCounselor),
+            existingPartnerId: existingCounselor?.partnerId ?? null,
+          }) === 'refuse'
+        ) {
+          throw new InviteAcceptAlreadyAffiliatedError();
+        }
+      }
+
       txStep = 'claim_invitation_existing';
       await claimPendingInvitationForAccept(tx, invitation.id, user.id);
 
@@ -488,6 +647,7 @@ async function acceptExistingUser(
       txStep = 'ensure_existing_profile';
       await ensureProfileRow(tx, user.id, {
         role: profileRoleForInvitation(invitation.role),
+        preserveExistingRole: profileDecision === 'keep',
         consentTerms: false,
         consentCommunications: false,
       });
@@ -519,34 +679,42 @@ async function acceptExistingUser(
         await ensureMemberSubgroupLink(tx, user.id, invitation.subgroupId, invitation.invitedById);
       }
 
-      if (invitation.role === 'member' && invitation.programSlug) {
-        txStep = 'update_member_program_existing';
-        await tx.user.update({
-          where: { id: user.id },
-          data: {
-            enrolledProgram: canonicalizeProgramSlug(invitation.programSlug),
-            enrolledAt: new Date(),
-            programChangedAt: new Date(),
-          },
-          select: { id: true },
-        });
-        txStep = 'sync_course_enrollment_existing';
-        const existingUserOrg = await tx.user.findUnique({
-          where: { id: user.id },
-          select: { organizationId: true },
-        });
-        if (existingUserOrg) {
-          await ensureCourseEnrollmentForInvite(
-            tx,
-            user.id,
-            existingUserOrg.organizationId,
-            invitation.programSlug,
-            invitation.invitedById,
-            Boolean(
-              user.enrolledProgram
-              && programSlugsEquivalent(user.enrolledProgram, invitation.programSlug),
-            ),
-          );
+      switch (programDecision) {
+        case 'keep':
+          break;
+        case 'assign': {
+          if (!invitation.programSlug) {
+            throw new Error('invite-accept assign requires a program slug');
+          }
+          txStep = 'update_member_program_existing';
+          await tx.user.update({
+            where: { id: user.id },
+            data: {
+              enrolledProgram: canonicalizeProgramSlug(invitation.programSlug),
+              enrolledAt: new Date(),
+              programChangedAt: new Date(),
+            },
+            select: { id: true },
+          });
+          txStep = 'sync_course_enrollment_existing';
+          const existingUserOrg = await tx.user.findUnique({
+            where: { id: user.id },
+            select: { organizationId: true },
+          });
+          if (existingUserOrg) {
+            await ensureCourseEnrollmentForInvite(
+              tx,
+              user.id,
+              existingUserOrg.organizationId,
+              invitation.programSlug,
+              invitation.invitedById,
+            );
+          }
+          break;
+        }
+        default: {
+          const _exhaustive: never = programDecision;
+          throw new Error(`Unhandled invite program decision: ${_exhaustive}`);
         }
       }
 
@@ -569,6 +737,21 @@ async function acceptExistingUser(
   } catch (dbError) {
     if (dbError instanceof InvitationClaimError) {
       return NextResponse.json({ error: 'Invitation no longer valid' }, { status: 400 });
+    }
+    if (dbError instanceof InviteAcceptAlreadyAffiliatedError) {
+      return NextResponse.json(
+        { error: 'Already linked to another partner. Changes require admin.', code: 'ALREADY_AFFILIATED' },
+        { status: 409 },
+      );
+    }
+    if (dbError instanceof InviteAcceptExistingProfileError) {
+      return refuseExistingProfileRole();
+    }
+    if (dbError instanceof InviteAcceptAlreadyEnrolledError) {
+      return NextResponse.json(
+        { error: 'Already enrolled in a program. Changes require admin.', code: 'ALREADY_ENROLLED' },
+        { status: 400 },
+      );
     }
     console.error('[acceptExistingUser] transaction failed:', dbError);
     return NextResponse.json(
@@ -646,10 +829,9 @@ async function createNewUserAndAccept(
   if (authError) {
     if (authError.message.includes('already') || authError.code === 'user_already_exists') {
       // Check if a DB record exists for this email
-      const existing = await prisma.$transaction((tx) => tx.user.findFirst({
-        where: { email: inviteEmail },
-        select: { id: true, fullName: true, email: true, enrolledProgram: true },
-      }));
+      const existing = await prisma.$transaction((tx) =>
+        findExistingUserByInviteEmail(tx, inviteEmail),
+      );
       if (existing) {
         return acceptExistingUser(existing, invitation, fullName, request);
       }
@@ -729,6 +911,22 @@ async function finishNewUserDbSetup(
     await prisma.$transaction(async (tx) => {
       inviteAcceptLog('tx:start', { invitationId });
 
+      txStep = 'assert_existing_profile_role';
+      const profileDecision = await assertInviteAcceptProfileRole(tx, authUserId, invitation.role);
+
+      txStep = 'resolve_existing_program';
+      const programAssignment = await loadInviteAcceptProgramAssignment(tx, authUserId);
+      const programDecision = decideInviteAcceptExistingProgram({
+        invitationRole: invitation.role,
+        invitationProgramSlug: invitation.programSlug,
+        enrolledProgram: programAssignment.enrolledProgram,
+        primaryProgramSlug: programAssignment.primaryProgramSlug,
+      });
+      if (programDecision === 'refuse') {
+        throw new InviteAcceptAlreadyEnrolledError();
+      }
+      const assignProgram = programDecision === 'assign' && Boolean(invitation.programSlug);
+
       txStep = 'claim_invitation';
       await claimPendingInvitationForAccept(tx, invitation.id, authUserId);
 
@@ -748,14 +946,13 @@ async function finishNewUserDbSetup(
         email: inviteEmailNorm,
         fullName,
         phone,
-        enrolledProgram:
-          invitation.role === 'member' && invitation.programSlug
-            ? canonicalizeProgramSlug(invitation.programSlug)
-            : null,
-        enrolledAt: invitation.role === 'member' ? new Date() : null,
+        enrolledProgram: assignProgram && invitation.programSlug
+          ? canonicalizeProgramSlug(invitation.programSlug)
+          : null,
+        enrolledAt: assignProgram ? new Date() : null,
       });
 
-      if (invitation.role === 'member' && invitation.programSlug) {
+      if (assignProgram && invitation.programSlug) {
         txStep = 'sync_course_enrollment_new';
         await ensureCourseEnrollmentForInvite(
           tx, authUserId, stampedOrganizationId, invitation.programSlug, invitation.invitedById
@@ -776,6 +973,7 @@ async function finishNewUserDbSetup(
       inviteAcceptLog('tx:ensure_profile', { invitationId });
       await ensureProfileRow(tx, authUserId, {
         role: profileRoleForInvitation(invitation.role),
+        preserveExistingRole: profileDecision === 'keep',
         profilePhone: phone,
       });
 
@@ -829,6 +1027,21 @@ async function finishNewUserDbSetup(
   } catch (dbError) {
     if (dbError instanceof InvitationClaimError) {
       return NextResponse.json({ error: 'Invitation no longer valid' }, { status: 400 });
+    }
+    if (dbError instanceof InviteAcceptAlreadyAffiliatedError) {
+      return NextResponse.json(
+        { error: 'Already linked to another partner. Changes require admin.', code: 'ALREADY_AFFILIATED' },
+        { status: 409 },
+      );
+    }
+    if (dbError instanceof InviteAcceptExistingProfileError) {
+      return refuseExistingProfileRole();
+    }
+    if (dbError instanceof InviteAcceptAlreadyEnrolledError) {
+      return NextResponse.json(
+        { error: 'Already enrolled in a program. Changes require admin.', code: 'ALREADY_ENROLLED' },
+        { status: 400 },
+      );
     }
     inviteAcceptLog('tx:failed', { invitationId, err: dbError });
     console.error('[finishNewUserDbSetup] transaction failed:', dbError);
