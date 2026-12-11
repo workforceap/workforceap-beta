@@ -86,6 +86,12 @@ class InviteAcceptAlreadyEnrolledError extends Error {
 
 /** Live assignment inside the accept transaction — not the pre-Auth email snapshot. */
 async function loadInviteAcceptProgramAssignment(tx: InviteTx, userId: string) {
+  // Serialize with admin/counselor program assignment, which updates this
+  // `users` row. An unlocked read at transaction start loses a concurrent
+  // assignment that commits before this transaction's later enrolledProgram
+  // write (PostgreSQL READ COMMITTED). Zero rows is a new-user setup: nothing
+  // to lock, and staff cannot assign a member who does not exist yet.
+  await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
   const existingById = await tx.user.findFirst({
     where: { id: userId },
     select: {
