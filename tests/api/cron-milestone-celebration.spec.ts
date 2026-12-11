@@ -73,7 +73,8 @@ vi.mock('@/lib/coursera/programCourseList', () => ({
   loadValidatedProgramCourses: mocks.loadValidatedProgramCourses,
 }));
 
-import { GET, MILESTONE_CELEBRATION_PAGE_SIZE } from '@/app/api/cron/milestone-celebration/route';
+import { GET } from '@/app/api/cron/milestone-celebration/route';
+import { MILESTONE_CELEBRATION_PAGE_SIZE } from '@/lib/cron/milestoneCelebration';
 import { prisma } from '@/lib/db/prisma';
 
 const NOW = new Date('2026-11-01T10:00:00.000Z');

@@ -13,10 +13,9 @@ import { TESTIMONIALS } from '@/content/testimonials';
 
 import { createBulkEmailCronPacer } from '@/lib/email/pacing';
 import { persistEvent } from '@/lib/events/track';
+import { MILESTONE_CELEBRATION_PAGE_SIZE } from '@/lib/cron/milestoneCelebration';
 
 export const maxDuration = 300;
-/** Completions in the window are paged; a single `take` used to drop later rows forever. */
-export const MILESTONE_CELEBRATION_PAGE_SIZE = 100;
 /**
  * GET /api/cron/milestone-celebration
  *
