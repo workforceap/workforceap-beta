@@ -20,7 +20,12 @@ const state = vi.hoisted(() => ({
   rows: [] as Row[],
   /** contentId → WAP program slug the resolver returns. */
   mapping: {} as Record<string, string>,
-  reports: [] as Array<{ contentId: string; lastActivity: number }>,
+  reports: [] as Array<{
+    contentId: string;
+    lastActivity?: number;
+    lastActivityAt?: number;
+    overallProgress?: number;
+  }>,
   calls: {
     updateMany: [] as unknown[],
     update: [] as Array<{ where: { id: string }; data: Record<string, unknown> }>,
@@ -164,7 +169,10 @@ vi.mock('@/lib/observability/captureApiError', () => ({ captureApiError: vi.fn()
 vi.mock('@/lib/diagnostics', () => ({ recordWorkflowDiagnostic: vi.fn(async () => undefined) }));
 vi.mock('@/lib/audit', () => ({ auditLog: vi.fn(async () => undefined) }));
 
+import { CourseProgressStatus } from '@prisma/client';
+
 import { syncUserFromB4B } from '@/lib/coursera/syncUserFromB4B';
+import { upsertMergedCourseProgress } from '@/lib/coursera/upsertMergedCourseProgress';
 import { recordWorkflowDiagnostic } from '@/lib/diagnostics';
 
 // `program-b` has two Coursera courses, so it outranks `program-c` (one).
@@ -213,6 +221,7 @@ function expectNoPrimaryDemotion() {
 beforeEach(() => {
   state.calls = { updateMany: [], update: [], upsert: [], userUpdate: [] };
   vi.mocked(recordWorkflowDiagnostic).mockClear();
+  vi.mocked(upsertMergedCourseProgress).mockClear();
 });
 
 describe('syncUserFromB4B keeps an existing primary enrollment', () => {
@@ -300,5 +309,46 @@ describe('syncUserFromB4B keeps an existing primary enrollment', () => {
     expect(primaries()).toEqual(['comptia-a-professional-certificate']);
     expect(result.mapped.primaryProgramSlug).toBe('comptia-a-professional-certificate');
     expect(state.calls.userUpdate).toEqual([]);
+  });
+
+  it('ranks tied programs by documented lastActivityAt when lastActivity is absent', async () => {
+    seed([]);
+    state.mapping = {
+      'program-b-course-0': PROGRAM_B,
+      'program-c-course-0': PROGRAM_C,
+    };
+    state.reports = [
+      { contentId: 'program-b-course-0', lastActivityAt: 1_700_000_000_000 },
+      { contentId: 'program-c-course-0', lastActivityAt: 1_800_000_000_000 },
+    ];
+
+    const result = await sync(null);
+
+    expect(primaries()).toEqual([PROGRAM_C]);
+    expect(result.mapped.primaryProgramSlug).toBe(PROGRAM_C);
+  });
+
+  it('promotes a 0% enrollment report with only lastActivityAt to IN_PROGRESS', async () => {
+    seed([]);
+    state.mapping = { 'program-c-course-0': PROGRAM_C };
+    state.reports = [
+      {
+        contentId: 'program-c-course-0',
+        lastActivityAt: 1_715_000_000_000,
+        overallProgress: 0,
+      },
+    ];
+
+    await sync(null);
+
+    expect(upsertMergedCourseProgress).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        merged: expect.objectContaining({
+          status: CourseProgressStatus.IN_PROGRESS,
+          lastActivityAt: new Date(1_715_000_000_000),
+        }),
+      }),
+    );
   });
 });
