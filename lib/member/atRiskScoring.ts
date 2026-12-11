@@ -105,19 +105,6 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
   const factors: AtRiskFactor[] = [];
   let score = 0;
 
-  // Login recency
-  const daysSinceLogin = engagement.lastLoginAt
-    ? Math.floor((Date.now() - engagement.lastLoginAt.getTime()) / (1000 * 60 * 60 * 24))
-    : 999;
-
-  if (daysSinceLogin >= 14) {
-    score += FACTORS.NO_LOGIN_14_DAYS.weight;
-    factors.push({ ...FACTORS.NO_LOGIN_14_DAYS, name: 'NO_LOGIN_14_DAYS' });
-  } else if (daysSinceLogin >= 7) {
-    score += FACTORS.NO_LOGIN_7_DAYS.weight;
-    factors.push({ ...FACTORS.NO_LOGIN_7_DAYS, name: 'NO_LOGIN_7_DAYS' });
-  }
-
   // Enrollment + training progress (prefer live B4B enrollmentReports when configured).
   // CourseEnrollment is authoritative over the transitional User pointer.
   const trainingAssignment = resolveTrainingProgressAssignment(
@@ -125,6 +112,7 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
     user.courseEnrollments,
   );
   const activeProgramSlug = trainingAssignment.programSlug;
+  let trainingView: Awaited<ReturnType<typeof loadMemberProgramTrainingView>> | null = null;
   if (activeProgramSlug) {
     const courseraProgramId =
       DISCOVERED_COURSERA_PROGRAMS[activeProgramSlug]?.courseraProgramId;
@@ -135,12 +123,36 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
           }).catch(() => new Map())
         : new Map();
 
-    const trainingView = await loadMemberProgramTrainingView({
+    trainingView = await loadMemberProgramTrainingView({
       userId,
       programSlug: activeProgramSlug,
       b4bProgress,
     });
+  }
 
+  // Login / platform recency — active Coursera training counts even when the
+  // learner went straight to Coursera.org without opening the portal.
+  const trainingLastActivityAt = trainingView?.lastTrainingActivityAt ?? null;
+  const effectiveLastActiveAt =
+    engagement.lastLoginAt && trainingLastActivityAt
+      ? engagement.lastLoginAt.getTime() >= trainingLastActivityAt.getTime()
+        ? engagement.lastLoginAt
+        : trainingLastActivityAt
+      : engagement.lastLoginAt ?? trainingLastActivityAt;
+
+  const daysSinceLogin = effectiveLastActiveAt
+    ? Math.floor((Date.now() - effectiveLastActiveAt.getTime()) / (1000 * 60 * 60 * 24))
+    : 999;
+
+  if (daysSinceLogin >= 14) {
+    score += FACTORS.NO_LOGIN_14_DAYS.weight;
+    factors.push({ ...FACTORS.NO_LOGIN_14_DAYS, name: 'NO_LOGIN_14_DAYS' });
+  } else if (daysSinceLogin >= 7) {
+    score += FACTORS.NO_LOGIN_7_DAYS.weight;
+    factors.push({ ...FACTORS.NO_LOGIN_7_DAYS, name: 'NO_LOGIN_7_DAYS' });
+  }
+
+  if (activeProgramSlug) {
     if (!trainingView?.hasStartedTraining) {
       // A saved program can still be waiting for funding/enrollment approval.
       // Only an approved member can be expected to start the first course.
@@ -208,7 +220,17 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
   // Cap at 100
   score = Math.min(100, score);
 
-  const lastActivityAt = engagement.lastLoginAt ?? user.lastCourseraAutoSyncAt ?? user.createdAt;
+  const candidateActivityDates = [
+    engagement.lastLoginAt,
+    trainingLastActivityAt,
+    user.lastCourseraAutoSyncAt,
+  ].filter((d): d is Date => d instanceof Date && !Number.isNaN(d.getTime()));
+  const lastActivityAt =
+    candidateActivityDates.length > 0
+      ? candidateActivityDates.reduce((latest, current) =>
+          current.getTime() > latest.getTime() ? current : latest,
+        )
+      : user.createdAt;
   const recommendedAction = buildRecommendedAction(score, factors);
 
   return {
@@ -299,11 +321,16 @@ export function classifyMember(input: ClassifyMemberInput): ClassifyMemberResult
     else if (next === 'yellow' && state.tier === 'green') state.tier = 'yellow';
   };
 
+  const activeInTraining7d = Number.isFinite(daysSinceTraining) && daysSinceTraining < 7;
+  const activeInTraining3d = Number.isFinite(daysSinceTraining) && daysSinceTraining < 3;
+
   // Red conditions
-  if (Number.isFinite(daysSinceLogin) && daysSinceLogin >= 7) {
-    bump('red', `No login in ${daysSinceLogin} days`);
-  } else if (!Number.isFinite(daysSinceLogin)) {
-    bump('red', 'Never logged into the portal');
+  if (!activeInTraining7d) {
+    if (Number.isFinite(daysSinceLogin) && daysSinceLogin >= 7) {
+      bump('red', `No login in ${daysSinceLogin} days`);
+    } else if (!Number.isFinite(daysSinceLogin)) {
+      bump('red', 'Never logged into the portal');
+    }
   }
 
   if (input.staleTrainingDetectedAt && daysStale >= 14) {
@@ -321,14 +348,24 @@ export function classifyMember(input: ClassifyMemberInput): ClassifyMemberResult
     );
   }
 
-  // Yellow conditions (only escalate if not already red)
+  // Yellow conditions (only escalate if not already red). Use the most recent
+  // of portal login and Coursera activity so the tier stays monotonic: a
+  // learner last seen 3–6 days ago (on either surface) is yellow regardless
+  // of whether the other signal is older or missing.
+  const daysSinceAnyActivity = Math.min(daysSinceLogin, daysSinceTraining);
   if (
     state.tier !== 'red' &&
-    Number.isFinite(daysSinceLogin) &&
-    daysSinceLogin >= 3 &&
-    daysSinceLogin < 7
+    !activeInTraining3d &&
+    Number.isFinite(daysSinceAnyActivity) &&
+    daysSinceAnyActivity >= 3 &&
+    daysSinceAnyActivity < 7
   ) {
-    bump('yellow', `${daysSinceLogin} days since last login`);
+    bump(
+      'yellow',
+      daysSinceLogin === daysSinceAnyActivity
+        ? `${daysSinceLogin} days since last login`
+        : `${daysSinceTraining} days since last Coursera activity`,
+    );
   }
 
   if (
@@ -350,9 +387,10 @@ export function classifyMember(input: ClassifyMemberInput): ClassifyMemberResult
   }
 
   if (state.tier === 'green' && reasons.length === 0) {
+    const mostRecentDays = Math.min(daysSinceLogin, daysSinceTraining);
     reasons.push(
-      Number.isFinite(daysSinceLogin)
-        ? `Active ${daysSinceLogin}d ago`
+      Number.isFinite(mostRecentDays)
+        ? `Active ${mostRecentDays}d ago`
         : 'Active recently',
     );
   }
