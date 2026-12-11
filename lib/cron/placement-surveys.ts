@@ -363,12 +363,16 @@ export async function sendDuePlacementSurveys(
   return results;
 }
 
-/** Active assignment whose counselor can actually receive the escalation. */
+/**
+ * Active assignment whose counselor can actually receive the escalation.
+ * `deletedAt: null` keeps a soft-deleted counselor account from being picked:
+ * `Counselor.active` is not cleared by a soft delete, lifecycle is on `User`.
+ */
 const ESCALATION_COUNSELOR_ASSIGNMENT_WHERE = {
   active: true,
   counselor: {
     active: true,
-    user: { email: { not: '' } },
+    user: { deletedAt: null, email: { not: '' } },
   },
 } as const;
 
@@ -405,7 +409,7 @@ export async function escalateStalePlacementSurveys(
             select: {
               counselor: {
                 select: {
-                  user: { select: { id: true, email: true, fullName: true } },
+                  user: { select: { id: true, email: true, fullName: true, deletedAt: true } },
                 },
               },
             },
@@ -431,7 +435,9 @@ export async function escalateStalePlacementSurveys(
   for (const survey of staleSurveys) {
     const user = survey.user;
     const counselor = user.counselorAssignments[0]?.counselor;
-    const counselorEmail = counselor?.user?.email?.trim();
+    // Belt for a row loaded with a soft-deleted counselor (race with the
+    // delete, or a query change): no send and no stamp, same as no counselor.
+    const counselorEmail = counselor?.user?.deletedAt ? undefined : counselor?.user?.email?.trim();
 
     if (!counselorEmail) {
       // Do not stamp escalatedAt: a later counselor assignment must still
