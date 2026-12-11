@@ -42,10 +42,7 @@ async function _GET(req: Request) {
       });
     } catch (error) {
       console.error('[admin/members/at-risk] Failed:', error);
-      return NextResponse.json(
-        { error: 'Failed to fetch at-risk members', details: error instanceof Error ? error.message : String(error) },
-        { status: 500 }
-      );
+      return NextResponse.json({ error: 'Failed to fetch at-risk members' }, { status: 500 });
     }
   } catch (error) {
     console.error('/admin/members/at-risk:', error);
@@ -107,10 +104,7 @@ async function _PATCH(req: Request) {
       return NextResponse.json({ success: true, alert });
     } catch (error) {
       console.error('[admin/members/at-risk] Patch failed:', error);
-      return NextResponse.json(
-        { error: 'Failed to update alert', details: error instanceof Error ? error.message : String(error) },
-        { status: 500 }
-      );
+      return NextResponse.json({ error: 'Failed to update alert' }, { status: 500 });
     }
   } catch (error) {
     console.error('/admin/members/at-risk:', error);

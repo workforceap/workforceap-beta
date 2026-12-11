@@ -7,12 +7,18 @@ import { auditLog } from '@/lib/audit';
 import { logAuditEvent } from '@/lib/audit/log';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
+import { isHttpOrHttpsUrl } from '@/lib/validation/safeHttpUrl';
 
 const schema = z.object({
   companyName: z.string().min(1).max(200),
   industry: z.string().max(100).optional().nullable(),
   companySize: z.string().max(50).optional().nullable(),
-  companyWebsite: z.string().url().max(500).optional().nullable().or(z.literal('')),
+  companyWebsite: z
+    .string()
+    .max(500)
+    .optional()
+    .nullable()
+    .refine((v) => !v || v.trim() === '' || isHttpOrHttpsUrl(v), 'Website must be an http(s) URL'),
 });export const PATCH = withApiGuc(async (request: NextRequest) => {
   try {
   const user = await getUser();

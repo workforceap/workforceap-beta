@@ -52,15 +52,7 @@ async function _POST(_request: NextRequest) {
       return NextResponse.json(summary);
     } catch (err) {
       captureApiError(err, { route: 'admin/coursera/seed-canonical-mappings-from-b4b' });
-      return NextResponse.json(
-        {
-          error:
-            err instanceof Error
-              ? err.message
-              : 'Seed canonical mappings from B4B failed',
-        },
-        { status: 500 },
-      );
+      return NextResponse.json({ error: 'Seed canonical mappings from B4B failed' }, { status: 500 });
     }
   } catch (error) {
     console.error('/admin/coursera/seed-canonical-mappings-from-b4b:', error);

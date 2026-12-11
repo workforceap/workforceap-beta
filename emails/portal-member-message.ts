@@ -7,6 +7,7 @@
  */
 
 import { escapeHtml } from '@/lib/email/escapeHtml';
+import { safeEmailHref } from '@/lib/email/safeEmailHref';
 import { DEFAULT_BRAND_ACCENT } from '@/lib/platform/brandColors';
 import type { OrganizationBranding } from '@/lib/tenant/organizationBranding';
 
@@ -20,7 +21,7 @@ export function portalMemberMessageHtml(params: {
   const first = escapeHtml(params.firstName);
   const name = escapeHtml(params.memberName);
   const preview = escapeHtml(params.bodyPreview);
-  const url = escapeHtml(params.threadUrl);
+  const url = escapeHtml(safeEmailHref(params.threadUrl, params.branding?.domain));
   const accent = escapeHtml(params.branding?.primaryColor ?? DEFAULT_BRAND_ACCENT);
   return `
     <p style="margin: 0 0 1rem; line-height: 1.6;">Hi ${first},</p>

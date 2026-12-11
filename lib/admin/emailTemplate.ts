@@ -1,3 +1,4 @@
+import { escapeHtml, sanitizeEmailSubjectLine } from '@/lib/email/escapeHtml';
 import { brandedEmailLayout } from '@/lib/email/template';
 
 export type EmailTemplateVariable = {
@@ -40,7 +41,7 @@ export const EMAIL_TEMPLATE_VARIABLES: Record<string, EmailTemplateVariable[]> =
   ],
   'weekly-recap': [
     { name: 'firstName', description: "Member's first name", example: 'Maria' },
-    { name: 'recapSummary', description: 'Weekly activity summary HTML', example: '<p>You completed 2 lessons.</p>' },
+    { name: 'recapSummary', description: 'Weekly activity summary', example: 'You completed 2 lessons.' },
   ],
   'placement-survey': [
     { name: 'firstName', description: "Member's first name", example: 'Maria' },
@@ -110,11 +111,15 @@ export function renderTemplate(
   let subject = template.subject;
   let body = template.body;
 
-  for (const [key, value] of Object.entries(variables)) {
-    const placeholder = new RegExp(`\\{${key}\\}`, 'g');
-    subject = subject.replace(placeholder, value);
-    body = body.replace(placeholder, value);
+  // Literal token replacement: keys never become a RegExp, and values are
+  // escaped in the HTML body. The admin-authored template body keeps its tags.
+  for (const [key, rawValue] of Object.entries(variables)) {
+    const token = `{${key}}`;
+    const strValue = String(rawValue ?? '');
+    subject = subject.split(token).join(strValue);
+    body = body.split(token).join(escapeHtml(strValue));
   }
+  subject = sanitizeEmailSubjectLine(subject);
 
   const html = brandedEmailLayout({
     title: subject,

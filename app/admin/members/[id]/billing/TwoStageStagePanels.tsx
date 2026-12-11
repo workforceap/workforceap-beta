@@ -4,6 +4,7 @@ import { useEffect, useId, useState, type ReactNode } from 'react';
 import { StatusTag, useAnnounce } from '@/components/portal/kit';
 import { classEndDate as calculateClassEndDate, isIsoDate } from '@/lib/billing/twoStage/dates';
 import { TUITION_AND_FEES_CENTS } from '@/lib/billing/twoStage/constants';
+import type { BillingBoardCounselorDirectory } from '@/lib/billing/twoStage/boardCounselorDirectory';
 import type {
   BillingStage,
   CaseSummaryDto,
@@ -137,6 +138,7 @@ function TextField({
   hint,
   multiline,
   readOnly,
+  datalist,
 }: {
   label: string;
   value: string;
@@ -145,8 +147,10 @@ function TextField({
   hint?: string;
   multiline?: boolean;
   readOnly?: boolean;
+  datalist?: readonly string[];
 }) {
   const id = useId();
+  const listId = datalist && datalist.length > 0 && !multiline && !readOnly ? `${id}-list` : undefined;
   return (
     <div className={styles.field}>
       <label htmlFor={id} className={styles.fieldLabel}>
@@ -155,7 +159,16 @@ function TextField({
       {multiline ? (
         <textarea id={id} className={styles.control} rows={3} value={value} onChange={(e) => onChange(e.target.value)} aria-describedby={hint ? `${id}-hint` : undefined} />
       ) : (
-        <input id={id} className={styles.control} type={type} value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} aria-describedby={hint ? `${id}-hint` : undefined} />
+        <>
+          <input id={id} className={styles.control} type={type} list={listId} value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} aria-describedby={hint ? `${id}-hint` : undefined} />
+          {listId ? (
+            <datalist id={listId}>
+              {datalist!.map((option) => (
+                <option key={option} value={option} />
+              ))}
+            </datalist>
+          ) : null}
+        </>
       )}
       {hint ? (
         <p id={`${id}-hint`} className={styles.fieldHint}>
@@ -187,7 +200,15 @@ function Panel({ title, children, open }: { title: string; children: ReactNode; 
 // ---------------------------------------------------------------------------
 // J5 readiness (§5.4) and J6 class started (§5.5).
 
-export function J5ReadinessPanel({ ctx, attestation }: { ctx: PanelContext; attestation: J5StageView['readinessAttestation'] }) {
+export function J5ReadinessPanel({
+  ctx,
+  attestation,
+  directory,
+}: {
+  ctx: PanelContext;
+  attestation: J5StageView['readinessAttestation'];
+  directory?: BillingBoardCounselorDirectory;
+}) {
   const action = useAction();
   const [classStartDate, setClassStartDate] = useState('');
   const [requestedBy, setRequestedBy] = useState('');
@@ -196,6 +217,7 @@ export function J5ReadinessPanel({ ctx, attestation }: { ctx: PanelContext; atte
   const [evidence, setEvidence] = useState('');
   const [ready, setReady] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  const counselorNames = Array.from(new Set((directory?.counselors ?? []).map((c) => c.name).filter(Boolean)));
   const submit = () =>
     action.run(
       () =>
@@ -225,7 +247,7 @@ export function J5ReadinessPanel({ ctx, attestation }: { ctx: PanelContext; atte
       <div className={styles.fieldGrid}>
         <TextField label="Confirmed class start date" type="date" value={classStartDate} onChange={setClassStartDate} />
         <TextField label="Calculated class end date" type="date" value={isIsoDate(classStartDate) ? calculateClassEndDate(classStartDate) : ''} onChange={() => undefined} readOnly hint="Fixed at six calendar months after the start, using the last day of the month when needed." />
-        <TextField label="Counselor who requested the quote" value={requestedBy} onChange={setRequestedBy} />
+        <TextField label="Counselor who requested the quote" value={requestedBy} onChange={setRequestedBy} datalist={counselorNames} />
         <TextField label="Date of the request" type="date" value={requestedOn} onChange={setRequestedOn} />
         <TextField label="Request reference" value={requestRef} onChange={setRequestRef} hint="For example the subject line of the counselor’s email." />
         <TextField label="Evidence reference" value={evidence} onChange={setEvidence} hint="Where the approval and request are on file." />
@@ -354,7 +376,19 @@ function dollarsToCents(text: string): number {
   return Number(whole) * 100 + Number(frac.padEnd(2, '0'));
 }
 
-function VoucherDataForm({ ctx, task, caseInfo, quote }: { ctx: PanelContext; task: DesignatedSignerTask; caseInfo: CaseSummaryDto['case']; quote: CaseSummaryDto['j5Quote'] }) {
+function VoucherDataForm({
+  ctx,
+  task,
+  caseInfo,
+  quote,
+  directory,
+}: {
+  ctx: PanelContext;
+  task: DesignatedSignerTask;
+  caseInfo: CaseSummaryDto['case'];
+  quote: CaseSummaryDto['j5Quote'];
+  directory?: BillingBoardCounselorDirectory;
+}) {
   const action = useAction();
   const [boardName, setBoardName] = useState(quote?.boardName ?? '');
   const [reference, setReference] = useState('');
@@ -391,7 +425,7 @@ function VoucherDataForm({ ctx, task, caseInfo, quote }: { ctx: PanelContext; ta
     <div className={styles.signerAction}>
       <p className={styles.fieldHint}>For file {shortHash(task.sha256)} exactly as uploaded.</p>
       <div className={styles.fieldGrid}>
-        <TextField label="Board name" value={boardName} onChange={setBoardName} />
+        <TextField label="Board name" value={boardName} onChange={setBoardName} datalist={directory?.boards} />
         <TextField label="Voucher / PO reference" value={reference} onChange={setReference} />
         <TextField label="Date received" type="date" value={receivedOn} onChange={setReceivedOn} />
         <TextField label="Authorized amount (USD)" value={amount} onChange={setAmount} hint="For example 7,500.00" />
@@ -458,8 +492,20 @@ function ReceiptAttestationForm({ ctx, task }: { ctx: PanelContext; task: Design
   );
 }
 
-export function SignerTaskAction({ ctx, task, caseInfo, quote }: { ctx: PanelContext; task: DesignatedSignerTask; caseInfo: CaseSummaryDto['case']; quote: CaseSummaryDto['j5Quote'] }) {
-  return task.step === 'voucher_data' ? <VoucherDataForm ctx={ctx} task={task} caseInfo={caseInfo} quote={quote} /> : <ReceiptAttestationForm ctx={ctx} task={task} />;
+export function SignerTaskAction({
+  ctx,
+  task,
+  caseInfo,
+  quote,
+  directory,
+}: {
+  ctx: PanelContext;
+  task: DesignatedSignerTask;
+  caseInfo: CaseSummaryDto['case'];
+  quote: CaseSummaryDto['j5Quote'];
+  directory?: BillingBoardCounselorDirectory;
+}) {
+  return task.step === 'voucher_data' ? <VoucherDataForm ctx={ctx} task={task} caseInfo={caseInfo} quote={quote} directory={directory} /> : <ReceiptAttestationForm ctx={ctx} task={task} />;
 }
 
 // ---------------------------------------------------------------------------
