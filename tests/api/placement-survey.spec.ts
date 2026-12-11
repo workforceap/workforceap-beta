@@ -1437,11 +1437,22 @@ describe('escalateStalePlacementSurveys', () => {
       wave: { in: ['thirty_day', 'sixty_day', 'ninety_day', 'hundred_eighty_day'] },
       completedAt: null,
       escalatedAt: null,
+      user: {
+        counselorAssignments: {
+          some: {
+            active: true,
+            counselor: {
+              active: true,
+              user: { email: { not: '' } },
+            },
+          },
+        },
+      },
     });
     expect(sendPlacementSurveyEscalationEmail).not.toHaveBeenCalled();
   });
 
-  it('skips escalation when counselor email is missing', async () => {
+  it('does not stamp escalatedAt when a loaded row has no counselor email', async () => {
     const { escalateStalePlacementSurveys } = (await vi.importActual(
       '@/lib/cron/placement-surveys'
     )) as typeof import('@/lib/cron/placement-surveys');
@@ -1462,7 +1473,6 @@ describe('escalateStalePlacementSurveys', () => {
         placement: { employerName: 'Acme', jobTitle: 'Dev', startDate: new Date() },
       },
     ] as any);
-    vi.mocked(prisma.placementSurvey.updateMany).mockResolvedValue({ count: 1 } as any);
 
     const result = await escalateStalePlacementSurveys();
 
@@ -1472,12 +1482,8 @@ describe('escalateStalePlacementSurveys', () => {
       reason: 'No active counselor email',
     });
     expect(sendPlacementSurveyEscalationEmail).not.toHaveBeenCalled();
-    expect(prisma.placementSurvey.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: { in: ['survey-no-counselor'] } },
-        data: { escalatedAt: expect.any(Date) },
-      })
-    );
+    expect(prisma.placementSurvey.update).not.toHaveBeenCalled();
+    expect(prisma.placementSurvey.updateMany).not.toHaveBeenCalled();
   });
 });
 

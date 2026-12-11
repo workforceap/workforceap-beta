@@ -363,9 +363,20 @@ export async function sendDuePlacementSurveys(
   return results;
 }
 
+/** Active assignment whose counselor can actually receive the escalation. */
+const ESCALATION_COUNSELOR_ASSIGNMENT_WHERE = {
+  active: true,
+  counselor: {
+    active: true,
+    user: { email: { not: '' } },
+  },
+} as const;
+
 /**
  * Escalate 30/60/90/180-day surveys with no response after 7 days.
- * Alerts the assigned counselor (or admin fallback).
+ * Alerts the assigned counselor. Members with no reachable counselor stay
+ * `escalatedAt: null` until one is assigned — stamping here used to drop
+ * them from the queue forever.
  */
 export async function escalateStalePlacementSurveys(
   emailPacer: PlacementEmailPacer = createBulkEmailCronPacer({ maxDurationSeconds: 300 }),
@@ -379,6 +390,9 @@ export async function escalateStalePlacementSurveys(
       completedAt: null,
       sentAt: { not: null, lte: sevenDaysAgo },
       escalatedAt: null,
+      user: {
+        counselorAssignments: { some: ESCALATION_COUNSELOR_ASSIGNMENT_WHERE },
+      },
     },
     include: {
       user: {
@@ -387,7 +401,7 @@ export async function escalateStalePlacementSurveys(
           fullName: true,
           email: true,
           counselorAssignments: {
-            where: { active: true },
+            where: ESCALATION_COUNSELOR_ASSIGNMENT_WHERE,
             select: {
               counselor: {
                 select: {
@@ -413,16 +427,17 @@ export async function escalateStalePlacementSurveys(
   const alerted: EscalationResult['alerted'] = [];
   const skipped: EscalationResult['skipped'] = [];
   const emailFailures: EscalationResult['emailFailures'] = [];
-  const skippedSurveyIds: string[] = [];
 
   for (const survey of staleSurveys) {
     const user = survey.user;
     const counselor = user.counselorAssignments[0]?.counselor;
-    const counselorEmail = counselor?.user?.email;
+    const counselorEmail = counselor?.user?.email?.trim();
 
     if (!counselorEmail) {
+      // Do not stamp escalatedAt: a later counselor assignment must still
+      // be able to enter this queue. The findMany filter above is the
+      // primary guard; this is a race/empty-string belt.
       skipped.push({ userId: user.id, reason: 'No active counselor email' });
-      skippedSurveyIds.push(survey.id);
       continue;
     }
 
@@ -471,14 +486,6 @@ export async function escalateStalePlacementSurveys(
     } else {
       emailFailures.push({ userId: user.id, error: result.error ?? 'Unknown send error' });
     }
-  }
-
-  // Batch-update skipped surveys so we don't keep retrying them
-  if (skippedSurveyIds.length > 0) {
-    await prisma.placementSurvey.updateMany({
-      where: { id: { in: skippedSurveyIds } },
-      data: { escalatedAt: new Date() },
-    });
   }
 
   return { alerted, skipped, emailFailures };
