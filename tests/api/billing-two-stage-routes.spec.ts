@@ -39,6 +39,8 @@ const mocks = vi.hoisted(() => ({
   auditLog: vi.fn(async () => undefined),
   archive: vi.fn(),
   readArchive: vi.fn(),
+  prepareDirect: vi.fn(),
+  adoptDirect: vi.fn(),
   txCreate: vi.fn(),
   transaction: vi.fn(),
   receiptCreate: vi.fn(),
@@ -76,6 +78,8 @@ vi.mock('@/lib/billing/twoStage/storageArchive', () => ({
   FINANCE_ARCHIVE_KEY_SEGMENTS: { j5_signed_pdf: 'j5', j6_signed_pdf: 'j6', board_signed_voucher: 'voucher', board_invoice: 'board-invoice', external_j5_copy: 'external-j5' },
   archiveFinancePdf: mocks.archive,
   readFinanceArchivePdf: mocks.readArchive,
+  prepareFinanceArchiveDirectUpload: mocks.prepareDirect,
+  adoptFinanceArchiveDirectUpload: mocks.adoptDirect,
 }));
 vi.mock('@/lib/billing/twoStage/signatureStorage', () => ({
   storeSignaturePng: mocks.storeSignature,
@@ -100,7 +104,14 @@ function prismaFake() {
       findMany: async () => h.state.cases,
       create: mocks.txCreate,
     },
-    billingAttestation: { findMany: byCase('attestations') },
+    billingAttestation: {
+      findMany: byCase('attestations'),
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        const row = { ...data, id: 'att-new', attestedAt: new Date('2026-11-13T18:00:00Z') };
+        h.state.attestations.push(row);
+        return row;
+      },
+    },
     billingSignerSignatureAsset: {
       findMany: async ({ where }: { where: Record<string, unknown> }) => h.state.signatureAssets.filter((a) => a.organizationId === where.organizationId),
       create: async ({ data }: { data: Record<string, unknown> }) => {
@@ -145,6 +156,10 @@ function prismaFake() {
         return row;
       },
     },
+    billingStageRecipient: {
+      deleteMany: async () => ({ count: 0 }),
+      createMany: async () => ({ count: 0 }),
+    },
     billingDesignatedSigner: { findFirst: async () => h.state.designated },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => { mocks.transaction(); return fn(db); },
   };
@@ -160,12 +175,14 @@ import { GET as listCases, POST as openCase } from '@/app/api/admin/members/[id]
 import { GET as caseSummary } from '@/app/api/admin/members/[id]/billing/two-stage/cases/[caseId]/route';
 import { GET as downloadFile } from '@/app/api/admin/members/[id]/billing/two-stage/cases/[caseId]/files/[artifactId]/route';
 import { GET as previewDraft } from '@/app/api/admin/members/[id]/billing/two-stage/cases/[caseId]/[stage]/draft/preview/route';
+import { PUT as saveDraftRoute } from '@/app/api/admin/members/[id]/billing/two-stage/cases/[caseId]/[stage]/draft/route';
 import { POST as reviewDraftRoute } from '@/app/api/admin/members/[id]/billing/two-stage/cases/[caseId]/[stage]/draft/review/route';
 import { GET as memberPreviewGet, POST as memberPreviewPost } from '@/app/api/admin/members/[id]/billing/two-stage/[stage]/preview/route';
 import { POST as uploadVoucher } from '@/app/api/admin/members/[id]/billing/two-stage/cases/[caseId]/voucher/route';
 import { POST as sign } from '@/app/api/admin/members/[id]/billing/two-stage/cases/[caseId]/[stage]/sign/route';
 import { POST as send } from '@/app/api/admin/members/[id]/billing/two-stage/cases/[caseId]/[stage]/send/route';
 import { GET as receiptStatement, POST as receiptAttest } from '@/app/api/admin/members/[id]/billing/two-stage/cases/[caseId]/voucher/[artifactId]/receipt-attestation/route';
+import { POST as voucherAttest } from '@/app/api/admin/members/[id]/billing/two-stage/cases/[caseId]/voucher/[artifactId]/attestation/route';
 import { J5_READINESS_KEYS, J6_READINESS_KEYS, type ApiErrorBody, type CaseSummaryDto, type ReadinessKey } from '@/lib/billing/twoStage/dto';
 import { isBillingRuleRefusal, namedRefusal, parseStage, twoStageRoute } from '@/lib/billing/twoStage/api/access';
 import { POST as closeRoute } from '@/app/api/admin/members/[id]/billing/two-stage/cases/[caseId]/[stage]/versions/[recordId]/close/route';
@@ -190,6 +207,9 @@ const base = `${ORIGIN}/api/admin/members/${h.MEMBER}/billing/two-stage/cases`;
 
 function jsonReq(url: string, body: unknown, headers: Record<string, string> = { origin: ORIGIN }) {
   return new Request(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+}
+function putJson(url: string, body: unknown, headers: Record<string, string> = { origin: ORIGIN }) {
+  return new Request(url, { method: 'PUT', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 }
 const memberParams = () => ({ params: Promise.resolve({ id: h.MEMBER }) });
 const caseParams = <T extends object>(extra: T = {} as T) => ({ params: Promise.resolve({ id: h.MEMBER, caseId: h.CASE, ...extra }) });
@@ -221,6 +241,8 @@ beforeEach(() => {
   mocks.isSuperAdmin.mockResolvedValue(false);
   mocks.archive.mockReset();
   mocks.readArchive.mockReset();
+  mocks.prepareDirect.mockReset();
+  mocks.adoptDirect.mockReset();
   mocks.txCreate.mockReset();
   mocks.transaction.mockReset();
   mocks.receiptCreate.mockReset();
@@ -558,6 +580,122 @@ describe('two-stage routes: sign and send are hard-disabled', () => {
     const body = (await res.json()) as { receiptAttestation: { attestationId: string; sha256: string; attestedAt: string } };
     expect(body.receiptAttestation).toMatchObject({ attestationId: 'rs-new', sha256: sha, attestedAt: '2026-09-29T18:00:00.000Z' });
   });
+
+  const voucherDataBody = {
+    boardName: 'Workforce Solutions Synthetic Area',
+    voucherReference: 'SYN-V-0001',
+    receivedOn: '2026-09-28',
+    authorizedAmountCents: 750000,
+    authorizedProgramSlug: 'data-analytics-professional-certificate-google',
+    authorizedClassName: 'Data Analytics Professional Certificate (Google)',
+    authorizedStartDate: '2026-09-30',
+    authorizedEndDate: '2027-02-28',
+    receivingSignaturePresent: true,
+    evidenceReference: 'SYN-EVIDENCE-2',
+    confirmed: true,
+  };
+
+  it('refuses voucher data entry on a superseded file so a stale tab cannot rewind the current voucher', async () => {
+    h.state.designated = { userId: h.ADMIN };
+    h.state.artifacts = [
+      {
+        id: 'v1',
+        organizationId: h.ORG,
+        caseId: h.CASE,
+        kind: 'board_signed_voucher',
+        source: 'uploaded',
+        fileName: 'old.pdf',
+        mimeType: 'application/pdf',
+        byteLength: 5,
+        sha256: 'b'.repeat(64),
+        storageBucket: 'billing-finance',
+        storageKey: 'k1',
+        createdBySubjectId: h.ADMIN,
+        createdAt: new Date('2026-09-29T15:00:00Z'),
+      },
+      {
+        id: 'v2',
+        organizationId: h.ORG,
+        caseId: h.CASE,
+        kind: 'board_signed_voucher',
+        source: 'uploaded',
+        fileName: 'new.pdf',
+        mimeType: 'application/pdf',
+        byteLength: 6,
+        sha256: 'd'.repeat(64),
+        storageBucket: 'billing-finance',
+        storageKey: 'k2',
+        createdBySubjectId: h.ADMIN,
+        createdAt: new Date('2026-09-30T15:00:00Z'),
+      },
+    ];
+    const res = await voucherAttest(jsonReq(`${base}/${h.CASE}/voucher/v1/attestation`, voucherDataBody), caseParams({ artifactId: 'v1' }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe('VOUCHER_NOT_CURRENT');
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(h.state.attestations).toEqual([]);
+
+    const current = await voucherAttest(jsonReq(`${base}/${h.CASE}/voucher/v2/attestation`, voucherDataBody), caseParams({ artifactId: 'v2' }));
+    expect(current.status).toBe(201);
+    const body = (await current.json()) as { current: boolean; artifact: { id: string } };
+    expect(body.current).toBe(true);
+    expect(body.artifact.id).toBe('v2');
+    expect(h.state.attestations).toHaveLength(1);
+    expect(h.state.attestations[0]).toMatchObject({ artifactId: 'v2', voucherReference: 'SYN-V-0001' });
+  });
+
+  it('refuses a receiving-signature attestation on a superseded voucher', async () => {
+    h.state.designated = { userId: h.ADMIN };
+    process.env.BILLING_EXECUTIVE_SIGNER_USER_ID = h.ADMIN;
+    h.state.artifacts = [
+      {
+        id: 'v1',
+        organizationId: h.ORG,
+        caseId: h.CASE,
+        kind: 'board_signed_voucher',
+        source: 'uploaded',
+        fileName: 'old.pdf',
+        mimeType: 'application/pdf',
+        byteLength: 5,
+        sha256: 'b'.repeat(64),
+        storageBucket: 'billing-finance',
+        storageKey: 'k1',
+        createdBySubjectId: h.ADMIN,
+        createdAt: new Date('2026-09-29T15:00:00Z'),
+      },
+      {
+        id: 'v2',
+        organizationId: h.ORG,
+        caseId: h.CASE,
+        kind: 'board_signed_voucher',
+        source: 'uploaded',
+        fileName: 'new.pdf',
+        mimeType: 'application/pdf',
+        byteLength: 6,
+        sha256: 'd'.repeat(64),
+        storageBucket: 'billing-finance',
+        storageKey: 'k2',
+        createdBySubjectId: h.ADMIN,
+        createdAt: new Date('2026-09-30T15:00:00Z'),
+      },
+    ];
+    h.state.attestations = [
+      {
+        id: 'att-voucher',
+        organizationId: h.ORG,
+        caseId: h.CASE,
+        kind: 'voucher_board_signed',
+        artifactId: 'v1',
+        voucherReference: 'SYNTH-PO-001',
+        attestedBySubjectId: h.ADMIN,
+        attestedAt: new Date('2026-09-29T16:00:00Z'),
+      },
+    ];
+    const res = await receiptAttest(jsonReq(`${base}/${h.CASE}/voucher/v1/receipt-attestation`, {}), caseParams({ artifactId: 'v1' }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe('VOUCHER_NOT_CURRENT');
+    expect(mocks.receiptCreate).not.toHaveBeenCalled();
+  });
 });
 
 describe('two-stage routes: uploads', () => {
@@ -598,6 +736,63 @@ describe('two-stage routes: uploads', () => {
     const res = await uploadVoucher(req, caseParams());
     expect(res.status).toBe(413);
     expect(chunks).toBeLessThanOrEqual(6);
+  });
+
+  describe('direct-to-storage vouchers above the multipart cap', () => {
+    const big = 6 * 1024 * 1024;
+    const sha = 'a'.repeat(64);
+    const dreq = (body: unknown) => jsonReq(`${base}/${h.CASE}/voucher`, body);
+    const ref = { caseId: h.CASE, kind: 'board_signed_voucher', bucket: 'billing-finance', key: `cases/${h.CASE}/voucher/${sha}.pdf`, sha256: sha, byteLength: big, mimeType: 'application/pdf' };
+
+    it('prepare returns a signed upload for a 6 MB file and refuses files over 10 MB or under the multipart cap', async () => {
+      mocks.prepareDirect.mockResolvedValueOnce({ ref, path: ref.key, token: 'tok', maxBytes: 10 * 1024 * 1024 });
+      const ok = await uploadVoucher(dreq({ action: 'prepare', sha256: sha, byteLength: big, fileName: 'v.pdf' }), caseParams());
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toMatchObject({ bucket: 'billing-finance', token: 'tok', byteLength: big });
+      const tooBig = await uploadVoucher(dreq({ action: 'prepare', sha256: sha, byteLength: 10 * 1024 * 1024 + 1, fileName: 'v.pdf' }), caseParams());
+      expect([tooBig.status, await code(tooBig)]).toEqual([413, 'UPLOAD_TOO_LARGE']);
+      const small = await uploadVoucher(dreq({ action: 'prepare', sha256: sha, byteLength: 1000, fileName: 'v.pdf' }), caseParams());
+      expect(small.status).toBe(422);
+      const badHash = await uploadVoucher(dreq({ action: 'prepare', sha256: 'zz', byteLength: big, fileName: 'v.pdf' }), caseParams());
+      expect(badHash.status).toBe(422);
+      expect(mocks.prepareDirect).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects unknown JSON actions and a storage integrity failure on complete', async () => {
+      const unknown = await uploadVoucher(dreq({ action: 'nope' }), caseParams());
+      expect([unknown.status, await code(unknown)]).toEqual([422, 'VALIDATION_FAILED']);
+      mocks.adoptDirect.mockRejectedValueOnce(storageError('INTEGRITY_MISMATCH'));
+      const res = await uploadVoucher(dreq({ action: 'complete', sha256: sha, byteLength: big, fileName: 'v.pdf' }), caseParams());
+      expect([res.status, await code(res)]).toEqual([502, 'ARCHIVE_INTEGRITY_MISMATCH']);
+    });
+
+    it('complete records the adopted artifact and refuses a file that still fits multipart', async () => {
+      mocks.artifactCreate.mockImplementation((data: Record<string, unknown>) => {
+        h.state.artifacts.push({ ...data, id: 'art-signed', createdAt: new Date('2026-09-29T18:00:00Z') });
+      });
+      mocks.adoptDirect.mockResolvedValueOnce({ ref, reused: false });
+      const ok = await uploadVoucher(dreq({ action: 'complete', sha256: sha, byteLength: big, fileName: 'v.pdf' }), caseParams());
+      expect(ok.status).toBe(201);
+      expect(await ok.json()).toMatchObject({ reused: false, artifact: { id: 'art-signed' } });
+      expect(mocks.adoptDirect).toHaveBeenCalledWith(expect.objectContaining({ sha256: sha, byteLength: big, key: ref.key }));
+
+      const small = await uploadVoucher(dreq({ action: 'complete', sha256: sha, byteLength: 1000, fileName: 'v.pdf' }), caseParams());
+      expect([small.status, await code(small)]).toEqual([422, 'VALIDATION_FAILED']);
+      expect(mocks.adoptDirect).toHaveBeenCalledTimes(1);
+    });
+
+    it('after Storage may have written, a missing object or unavailable archive does not claim a clean refusal', async () => {
+      mocks.adoptDirect.mockRejectedValueOnce(storageError('INVALID_INPUT'));
+      const notPdf = await uploadVoucher(dreq({ action: 'complete', sha256: sha, byteLength: big, fileName: 'v.pdf' }), caseParams());
+      expect([notPdf.status, await code(notPdf)]).toEqual([415, 'VOUCHER_PDF_ONLY']);
+
+      mocks.adoptDirect.mockRejectedValueOnce(storageError('STORAGE_UNAVAILABLE'));
+      const down = await uploadVoucher(dreq({ action: 'complete', sha256: sha, byteLength: big, fileName: 'v.pdf' }), caseParams());
+      expect(down.status).toBe(503);
+      const body = (await down.json()) as { code: string; error: string };
+      expect(body.code).toBe('FINANCE_ARCHIVE_UNAVAILABLE');
+      expect(body.error).toMatch(/may or may not have been stored/u);
+    });
   });
 
   function form(file: Blob, name: string) {
@@ -1512,7 +1707,16 @@ describe('two-stage routes: a newer class_started attestation stale-blocks J6 si
     };
   }
 
-  function seedSignableJ6(started: Attestation) {
+  function seedSignableJ6(
+    started: Attestation,
+    authorizedAmountCents = 750_000,
+    voucherOver: {
+      authorizedProgramSlug?: string;
+      authorizedClassName?: string;
+      authorizedStartDate?: string;
+      authorizedEndDate?: string;
+    } = {},
+  ) {
     const quote = buildJ5Content({
       documentNumber: 'WAP-Q-2026-0001', logoSha256: logoSha, issueDate: '2026-09-20',
       student: { name: 'Jordan Example', email: 'jordan@example.test' },
@@ -1533,9 +1737,13 @@ describe('two-stage routes: a newer class_started attestation stale-blocks J6 si
     const voucherAttestation: Attestation = {
       id: 'att-voucher', kind: 'voucher_board_signed', statement: 'synthetic voucher', evidenceReference: 'synthetic voucher',
       classStartDate: null, classEndDate: null, artifactId: 'art-voucher', voucherReference: 'PO-44871-A',
-      authorizedAmountCents: 750_000, authorizedStartDate: '2026-09-01', authorizedEndDate: '2027-04-30',
+      authorizedAmountCents,
+      authorizedStartDate: voucherOver.authorizedStartDate ?? '2026-09-01',
+      authorizedEndDate: voucherOver.authorizedEndDate ?? '2027-04-30',
       receivedOn: '2026-09-29', receivingSignaturePresent: true, externalReference: null, externalQuoteDate: null,
-      quotedProgramSlug: null, quotedClassName: null, authorizedProgramSlug: SLUG, authorizedClassName: CLASS_NAME,
+      quotedProgramSlug: null, quotedClassName: null,
+      authorizedProgramSlug: voucherOver.authorizedProgramSlug ?? SLUG,
+      authorizedClassName: voucherOver.authorizedClassName ?? CLASS_NAME,
       studentReadyConfirmed: null, counselorRequestedBy: null, counselorRequestedOn: null, counselorRequestReference: null,
       attestedBySubjectId: h.ADMIN, attestedAt: '2026-09-29T16:00:00.000Z',
     };
@@ -1606,11 +1814,39 @@ describe('two-stage routes: a newer class_started attestation stale-blocks J6 si
     return { content, hash: built.contentSha256 };
   }
 
+  function persistDraftWrites() {
+    mocks.readSignature.mockResolvedValue(PNG);
+    mocks.archive.mockImplementation(async ({ caseId, kind, bytes }: { caseId: string; kind: string; bytes: Uint8Array }) => {
+      const sha = sha256Hex(bytes);
+      return { ref: { caseId, kind, bucket: 'billing-finance', key: `cases/${caseId}/j6/${sha}.pdf`, sha256: sha, byteLength: bytes.length, mimeType: 'application/pdf' }, reused: false };
+    });
+    mocks.artifactCreate.mockImplementation((data: Record<string, unknown>) => {
+      h.state.artifacts.push({ ...data, id: 'art-signed', createdAt: new Date(NOW_ISO) });
+    });
+    mocks.recordUpdate.mockImplementation(async (args: unknown) => {
+      const { where, data } = args as { where: { id: string; contentSha256?: string; status?: string }; data: Record<string, unknown> };
+      const row = h.state.records.find((r) => r.id === where.id);
+      if (!row) return { count: 0 };
+      if (where.status && row.status !== where.status) return { count: 0 };
+      if (where.contentSha256 && row.contentSha256 !== where.contentSha256) return { count: 0 };
+      Object.assign(row, data, data.status === 'signed' ? { signedAt: new Date(NOW_ISO) } : {});
+      return { count: 1 };
+    });
+  }
+
+  function j6SignReq(hash: string, content: { title: string; documentNumber: string }) {
+    return jsonReq(`${base}/${h.CASE}/j6/sign`, {
+      recordId: REC, version: 1, contentSha256: hash, intentConfirmed: true,
+      intentText: signerIntentStatement({ documentTitle: content.title, documentNumber: content.documentNumber, contentSha256: hash }),
+    });
+  }
+
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(NOW_ISO));
     asDesignatedSigner();
     h.state.signatureAssets = [assetRow()];
+    persistDraftWrites();
   });
 
   afterEach(() => {
@@ -1647,6 +1883,126 @@ describe('two-stage routes: a newer class_started attestation stale-blocks J6 si
     expect(mocks.recordUpdate).not.toHaveBeenCalled();
     expect(JSON.stringify(h.state.records.find((r) => r.id === REC))).toBe(before);
   });
+
+  it('records a voucher amount difference and still lets the designated signer save, review, freeze and sign the J6', async () => {
+    const started = classStarted('att-start', '2026-09-30', '2027-03-30', '2026-10-01T15:00:00.000Z');
+    const { content, hash } = seedSignableJ6(started, 700_000);
+    const summary = (await (await caseSummary(new Request(`${base}/${h.CASE}`), caseParams())).json()) as CaseSummaryDto;
+    expect(summary.j6.holds).toEqual(['voucher_amount_differs']);
+    expect(summary.j6.canSign).toBe(true);
+    expect(summary.j6.canSaveDraft).toBe(true);
+
+    const review = await reviewDraftRoute(jsonReq(`${base}/${h.CASE}/j6/draft/review`, {}), caseParams({ stage: 'j6' }));
+    expect(review.status).toBe(200);
+    const reviewed = await review.json() as { complete: boolean; holds: string[]; blockers: Array<{ code: string; hardHold: boolean }> };
+    expect(reviewed.complete).toBe(true);
+    expect(reviewed.holds).toEqual(['voucher_amount_differs']);
+    expect(reviewed.blockers.filter((b) => !b.hardHold)).toEqual([]);
+
+    const saved = await saveDraftRoute(putJson(`${base}/${h.CASE}/j6/draft`, { expectedVersionHash: hash }), caseParams({ stage: 'j6' }));
+    expect(saved.status).toBe(200);
+    const savedBody = await saved.json() as { versionHash: string; holds: string[] };
+    expect(savedBody.holds).toEqual(['voucher_amount_differs']);
+    expect(savedBody.versionHash).toMatch(/^[0-9a-f]{64}$/u);
+
+    const checkpoint = await freeze(jsonReq(`${base}/${h.CASE}/j6/freeze`, { recordId: REC, versionHash: savedBody.versionHash }), caseParams({ stage: 'j6' }));
+    expect(checkpoint.status).toBe(200);
+    const signed = await sign(j6SignReq(savedBody.versionHash, content), caseParams({ stage: 'j6' }));
+    expect(signed.status).toBe(200);
+    expect((await signed.json()).record.status).toBe('signed');
+    expect(mocks.archive).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps class and period voucher holds as review notes, not save/sign blockers', async () => {
+    const started = classStarted('att-start', '2026-09-30', '2027-03-30', '2026-10-01T15:00:00.000Z');
+    const { content, hash } = seedSignableJ6(started, 750_000, {
+      authorizedProgramSlug: 'it-support-and-entry-level-cyber-security-certificate',
+      authorizedClassName: 'A different class on the voucher',
+      authorizedEndDate: '2027-01-01',
+    });
+    const summary = (await (await caseSummary(new Request(`${base}/${h.CASE}`), caseParams())).json()) as CaseSummaryDto;
+    expect(summary.j6.holds).toEqual(expect.arrayContaining(['voucher_class_differs', 'voucher_period_conflict']));
+    expect(summary.j6.canSign).toBe(true);
+
+    const saved = await saveDraftRoute(putJson(`${base}/${h.CASE}/j6/draft`, { expectedVersionHash: hash }), caseParams({ stage: 'j6' }));
+    expect(saved.status).toBe(200);
+    const savedBody = await saved.json() as { versionHash: string; holds: string[] };
+    expect(savedBody.holds).toEqual(expect.arrayContaining(['voucher_class_differs', 'voucher_period_conflict']));
+    expect(savedBody.holds).not.toContain('voucher_amount_differs');
+
+    const signed = await sign(j6SignReq(savedBody.versionHash, content), caseParams({ stage: 'j6' }));
+    expect(signed.status).toBe(200);
+    expect((await signed.json()).record.status).toBe('signed');
+  });
+
+  it('refuses freeze and sign when a signed J5 supersedes the frozen external quote, without writing', async () => {
+    const started = classStarted('att-start', '2026-09-30', '2027-03-30', '2026-10-01T15:00:00.000Z');
+    seedSignableJ6(started);
+    const j6 = h.state.records.find((r) => r.id === REC);
+    if (!j6) throw new Error('missing J6 draft');
+    const externalAttestation: Attestation = {
+      id: 'att-ext', kind: 'external_j5_reference', statement: 'manual quote', evidenceReference: 'email',
+      classStartDate: null, classEndDate: null, artifactId: null, voucherReference: null, authorizedAmountCents: null,
+      authorizedStartDate: null, authorizedEndDate: null, receivedOn: null, receivingSignaturePresent: null,
+      externalReference: 'MANUAL-Q-17', externalQuoteDate: '2026-08-01', quotedProgramSlug: SLUG, quotedClassName: CLASS_NAME,
+      authorizedProgramSlug: null, authorizedClassName: null, studentReadyConfirmed: null, counselorRequestedBy: null,
+      counselorRequestedOn: null, counselorRequestReference: null, attestedBySubjectId: h.ADMIN, attestedAt: '2026-08-02T12:00:00.000Z',
+    };
+    const rebuilt = buildJ6Content({
+      now: new Date(NOW_ISO), hasOpenJ6: false, programSlug: SLUG,
+      priorJ5: { source: 'external', attestation: externalAttestation },
+      classStarted: started,
+      voucher: { id: 'art-voucher', kind: 'board_signed_voucher', fileName: 'voucher.pdf', mimeType: 'application/pdf', byteLength: 1234, sha256: VOUCHER_SHA },
+      voucherAttestation: {
+        id: 'att-voucher', kind: 'voucher_board_signed', statement: 'synthetic voucher', evidenceReference: 'synthetic voucher',
+        classStartDate: null, classEndDate: null, artifactId: 'art-voucher', voucherReference: 'PO-44871-A',
+        authorizedAmountCents: 750_000, authorizedStartDate: '2026-09-01', authorizedEndDate: '2027-04-30',
+        receivedOn: '2026-09-29', receivingSignaturePresent: true, externalReference: null, externalQuoteDate: null,
+        quotedProgramSlug: null, quotedClassName: null, authorizedProgramSlug: SLUG, authorizedClassName: CLASS_NAME,
+        studentReadyConfirmed: null, counselorRequestedBy: null, counselorRequestedOn: null, counselorRequestReference: null,
+        attestedBySubjectId: h.ADMIN, attestedAt: '2026-09-29T16:00:00.000Z',
+      },
+      boardInvoice: null, documentNumber: 'WAP-I-2026-0001', logoSha256: logoSha,
+      signatureAsset: { assetId: 'sig-1', assetSha256: PNG_SHA }, issueDate: '2026-10-20',
+      student: { name: 'Jordan Example', email: 'jordan@example.test' },
+      counselor: { name: 'Casey Counselor', email: 'casey@example.test', phone: '(555) 010-0201' },
+      boardName: 'Workforce Solutions Capital Area', finance: { name: 'Morgan Finance', email: 'finance@example.test' },
+    });
+    if (!rebuilt.ok) throw new Error(rebuilt.errors.join('; '));
+    j6.content = rebuilt.content;
+    j6.contentSha256 = rebuilt.contentSha256;
+    h.state.attestations.push({
+      ...externalAttestation, caseId: h.CASE, organizationId: h.ORG,
+      classStartDate: null, classEndDate: null, attestedAt: new Date(externalAttestation.attestedAt),
+      counselorRequestedOn: null, authorizedStartDate: null, authorizedEndDate: null, receivedOn: null,
+      externalQuoteDate: new Date('2026-08-01T00:00:00.000Z'),
+    });
+    const sentJ5 = h.state.records.find((r) => r.id === J5_REC);
+    if (!sentJ5) throw new Error('missing seeded J5');
+    sentJ5.status = 'draft';
+    sentJ5.signedAt = null;
+    sentJ5.sentAt = null;
+    const stillBound = (await (await caseSummary(new Request(`${base}/${h.CASE}`), caseParams())).json()) as CaseSummaryDto;
+    expect(stillBound.j6.canSign).toBe(true);
+
+    sentJ5.status = 'signed';
+    sentJ5.signedAt = new Date('2026-09-20T18:00:00Z');
+    const before = JSON.stringify(h.state.records.find((r) => r.id === REC));
+    const summary = (await (await caseSummary(new Request(`${base}/${h.CASE}`), caseParams())).json()) as CaseSummaryDto;
+    expect(summary.j6.canSign).toBe(false);
+    expect(summary.j6.blockers).toContainEqual(expect.objectContaining({ code: 'DRAFT_STALE', message: expect.stringContaining('Save the draft again') }));
+
+    const staleFreeze = await freeze(jsonReq(`${base}/${h.CASE}/j6/freeze`, { recordId: REC, versionHash: rebuilt.contentSha256 }), caseParams({ stage: 'j6' }));
+    expect([staleFreeze.status, await code(staleFreeze)]).toEqual([409, 'DRAFT_STALE']);
+    const signed = await sign(jsonReq(`${base}/${h.CASE}/j6/sign`, {
+      recordId: REC, version: 1, contentSha256: rebuilt.contentSha256, intentConfirmed: true,
+      intentText: signerIntentStatement({ documentTitle: rebuilt.content.title, documentNumber: rebuilt.content.documentNumber, contentSha256: rebuilt.contentSha256 }),
+    }), caseParams({ stage: 'j6' }));
+    expect([signed.status, await code(signed)]).toEqual([409, 'DRAFT_STALE']);
+    expect(mocks.archive).not.toHaveBeenCalled();
+    expect(mocks.recordUpdate).not.toHaveBeenCalled();
+    expect(JSON.stringify(h.state.records.find((r) => r.id === REC))).toBe(before);
+  });
 });
 
 describe('two-stage routes: renderer refusals keep their own codes', () => {
@@ -1663,7 +2019,7 @@ describe('two-stage routes: renderer refusals keep their own codes', () => {
   it('a held J6 refused by the signed renderer is J6_HELD with its holds, not TEXT_NOT_PRINTABLE', () => {
     const e = mapped(new RendererAdapterError('CONTENT_NOT_RENDERABLE', 'A J6 on hold cannot be signed.', { holds: ['voucher_amount_differs'] }));
     expect(e.status).toBe(409);
-    expect(e.body).toMatchObject({ code: 'J6_HELD', holds: ['voucher_amount_differs'], blockers: [{ code: 'HOLD_VOUCHER_AMOUNT_DIFFERS', hardHold: true }] });
+    expect(e.body).toMatchObject({ code: 'J6_HELD', holds: ['voucher_amount_differs'], blockers: [{ code: 'HOLD_VOUCHER_AMOUNT_DIFFERS', hardHold: false }] });
   });
 
   it('a J6 without the receiving-signature attestation is RECEIVING_SIGNATURE_NOT_ATTESTED', () => {

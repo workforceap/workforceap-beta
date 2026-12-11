@@ -69,6 +69,7 @@ vi.mock('@/lib/partner/partnerPayout', () => ({
 
 vi.mock('@/lib/stripe/connect', () => ({
   createPayoutTransfer: vi.fn(),
+  findExistingPayoutTransfer: vi.fn(async () => null),
 }));
 
 vi.mock('@/lib/tenant/organization', () => ({
@@ -573,7 +574,7 @@ describe('POST /api/partner/payout', () => {
       placedAt: new Date('2026-05-01'),
       startDateVerified: true,
       user: {
-        memberEvents: [{ id: 'paid-event-1' }],
+        memberEvents: [{ id: 'paid-event-1', eventName: 'partner_payout_sent', createdAt: new Date('2026-05-02') }],
       },
     } as any);
 

@@ -9,6 +9,7 @@
  */
 
 import { escapeHtml } from '@/lib/email/escapeHtml';
+import { safeEmailBaseUrl, safeEmailHref } from '@/lib/email/safeEmailHref';
 
 export type ApplicantAgingBucket = { key: string; label: string; count: number };
 
@@ -38,10 +39,11 @@ function oldestList(rows: ApplicantAgingNamedRow[], adminBaseUrl: string): strin
   if (rows.length === 0) {
     return '<p style="margin:0;font-size:0.85rem;color:#584144;">None.</p>';
   }
+  const safeBase = safeEmailBaseUrl(adminBaseUrl);
   const items = rows
     .map((row) => {
       const label = escapeHtml(row.fullName?.trim() || row.email || 'Unknown member');
-      const url = `${adminBaseUrl}/${encodeURIComponent(row.memberId)}`;
+      const url = `${safeBase}/${encodeURIComponent(row.memberId)}`;
       const flag = row.alreadyEnrolled ? ' <span style="color:#2b7bb9;">(already enrolled)</span>' : '';
       const status = row.status === 'NEEDS_INFO' ? ' · needs info' : '';
       return `<li style="margin-bottom:0.35rem;"><a href="${escapeHtml(url)}" style="color:#ad2c4d;text-decoration:none;font-weight:600;">${label}</a> — ${n(row.daysWaiting)} day${row.daysWaiting === 1 ? '' : 's'} waiting${escapeHtml(status)}${flag}</li>`;
@@ -75,7 +77,7 @@ export function applicantAgingDigestHtml(params: ApplicantAgingDigestParams): st
       </div>
       <div style="padding:0.75rem 1rem;">
         ${oldestList(params.oldest, params.memberAdminBaseUrl)}
-        <p style="margin:0.75rem 0 0;"><a href="${escapeHtml(params.queueLink)}" style="display:inline-block;padding:0.5rem 0.75rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.85rem;">Open the review queue</a></p>
+        <p style="margin:0.75rem 0 0;"><a href="${escapeHtml(safeEmailHref(params.queueLink))}" style="display:inline-block;padding:0.5rem 0.75rem;background:#231f20;color:#fff;text-decoration:none;border-radius:6px;font-size:0.85rem;">Open the review queue</a></p>
       </div>
     </div>
     <p style="font-size:0.85rem;color:#584144;">Applicants receive automated status emails at day 3, day 10 and day 20; after that only a human review moves them.</p>
