@@ -15,6 +15,7 @@ vi.mock('@/lib/db/withRequestGuc', () => ({
 }));
 vi.mock('@/lib/db/prisma', () => {
   const tx = {
+    $queryRaw: vi.fn(async () => []),
     invitation: { findFirst: vi.fn(), updateMany: vi.fn() },
     user: { findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
     profile: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
@@ -80,6 +81,16 @@ function mockExistingUserLookup(
   vi.mocked(prisma.user.findFirst).mockResolvedValue(live as never);
 }
 
+function sqlJoin(sql: unknown): string {
+  return Array.isArray(sql) ? sql.join('?') : String(sql);
+}
+
+function memberRowWasLockedForUpdate(): boolean {
+  return vi.mocked(prisma.$queryRaw).mock.calls.some(([sql]) =>
+    sqlJoin(sql).includes('FOR UPDATE'),
+  );
+}
+
 const authAdmin = {
   createUser: vi.fn(),
   getUserById: vi.fn(),
@@ -89,6 +100,8 @@ const authAdmin = {
 describe('public invitation acceptance identity boundary', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.$queryRaw).mockReset();
+    vi.mocked(prisma.$queryRaw).mockImplementation((async () => []) as never);
     vi.mocked(getSupabaseAdmin).mockReturnValue({ auth: { admin: authAdmin } } as never);
     vi.mocked(getUser).mockResolvedValue(null);
     vi.mocked(prisma.invitation.findFirst).mockResolvedValue({
@@ -333,6 +346,75 @@ describe('public invitation acceptance identity boundary', () => {
       data: expect.objectContaining({ enrolledProgram: programSlug }),
     }));
     expect(prisma.invitation.updateMany).toHaveBeenCalled();
+    expect(memberRowWasLockedForUpdate()).toBe(true);
+  });
+
+  it('locks the member row before reading program assignment inside the accept transaction', async () => {
+    const programSlug = 'it-support-professional-certificate-google';
+    let locked = false;
+    vi.mocked(prisma.invitation.findFirst).mockResolvedValue({
+      id: 'inv-1', email, role: 'member', invitedById: 'inviter-1',
+      subgroupId: null, partnerId: null, counselorAffiliation: null,
+      programSlug, status: 'pending', expiresAt: new Date('2999-01-01'),
+    } as never);
+    vi.mocked(prisma.user.findMany).mockResolvedValue([
+      existingUserRow({ enrolledProgram: null, courseEnrollments: [] }),
+    ] as never);
+    vi.mocked(prisma.$queryRaw).mockImplementation((async (sql: unknown) => {
+      expect(sqlJoin(sql)).toContain('FOR UPDATE');
+      locked = true;
+      return [{ id: appUserId }];
+    }) as never);
+    vi.mocked(prisma.user.findFirst).mockImplementation((async () => {
+      expect(locked).toBe(true);
+      return existingUserRow({
+        enrolledProgram: programSlug,
+        courseEnrollments: [{ programSlug }],
+      });
+    }) as never);
+    authAdmin.getUserById.mockResolvedValue({ data: { user: { id: appUserId, email } }, error: null });
+
+    const response = await POST(inviteRequest());
+
+    expect(response.status).toBe(200);
+    expect(locked).toBe(true);
+    expect(upsertEquivalentCourseEnrollment).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ enrolledProgram: programSlug }),
+    }));
+  });
+
+  it('refuses a program switch when a concurrent assignment commits before the member-row lock', async () => {
+    let locked = false;
+    vi.mocked(prisma.invitation.findFirst).mockResolvedValue({
+      id: 'inv-1', email, role: 'member', invitedById: 'inviter-1',
+      subgroupId: null, partnerId: null, counselorAffiliation: null,
+      programSlug: 'comptia-a-professional-certificate', status: 'pending',
+      expiresAt: new Date('2999-01-01'),
+    } as never);
+    vi.mocked(prisma.user.findMany).mockResolvedValue([
+      existingUserRow({ enrolledProgram: null, courseEnrollments: [] }),
+    ] as never);
+    vi.mocked(prisma.$queryRaw).mockImplementation((async () => {
+      locked = true;
+      return [{ id: appUserId }];
+    }) as never);
+    vi.mocked(prisma.user.findFirst).mockImplementation((async () => {
+      expect(locked).toBe(true);
+      return existingUserRow({
+        enrolledProgram: 'it-support-professional-certificate-google',
+        courseEnrollments: [{ programSlug: 'it-support-professional-certificate-google' }],
+      });
+    }) as never);
+    authAdmin.getUserById.mockResolvedValue({ data: { user: { id: appUserId, email } }, error: null });
+
+    const response = await POST(inviteRequest());
+    const body = await response.json() as { code?: string };
+
+    expect(response.status).toBe(400);
+    expect(body.code).toBe('ALREADY_ENROLLED');
+    expect(prisma.invitation.updateMany).not.toHaveBeenCalled();
+    expect(upsertEquivalentCourseEnrollment).not.toHaveBeenCalled();
   });
 
   it('refuses a program switch when a concurrent assignment lands during Auth lookup', async () => {
@@ -358,6 +440,7 @@ describe('public invitation acceptance identity boundary', () => {
     expect(body.code).toBe('ALREADY_ENROLLED');
     expect(prisma.invitation.updateMany).not.toHaveBeenCalled();
     expect(upsertEquivalentCourseEnrollment).not.toHaveBeenCalled();
+    expect(memberRowWasLockedForUpdate()).toBe(true);
   });
 
   it('treats mixed-case app emails as the existing member and does not restamp enrolledAt', async () => {
