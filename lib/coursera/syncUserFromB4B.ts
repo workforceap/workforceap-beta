@@ -15,6 +15,7 @@ import {
   mergeB4BProgressSignals,
   planCourseraSyncPrimary,
 } from './b4bSync';
+import { enrollmentActivityMilliseconds } from './enrollmentReportFields';
 import { upsertMergedCourseProgress } from '@/lib/coursera/upsertMergedCourseProgress';
 import { DISCOVERED_COURSERA_PROGRAMS } from '@/lib/content/courseraDiscoveredCatalog';
 import { programSlugsEquivalent } from '@/lib/content/programSlug';
@@ -428,9 +429,10 @@ export async function syncUserFromB4B(args: {
       const existing = resolvedByTarget.get(key);
       const reportProgress =
         typeof report.overallProgress === 'number' ? report.overallProgress : null;
-      // Coursera documents `lastActivityAt`; `lastActivity` is the legacy
-      // name. Reading only the legacy field left CourseProgress.lastActivityAt
-      // null for learners whose report carries the documented one.
+      // Same field preference as org-wide B4B cron: documented lastActivityAt,
+      // then legacy lastActivity. Reading only lastActivity drops quiz-start
+      // activity when Coursera omits the legacy name (overallProgress rounds
+      // to 0; computeCourseProgressUpdate then writes NOT_STARTED).
       const reportActivity = enrollmentActivityMilliseconds(report);
       resolvedByTarget.set(key, {
         courseraContentId: contentId,
