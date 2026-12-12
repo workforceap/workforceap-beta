@@ -38,6 +38,7 @@ import {
 } from '@/lib/email';
 import type { createBulkEmailCronPacer } from '@/lib/email/pacing';
 import { isRecipientSkipReason } from '@/lib/email/send';
+import { retentionNudgeKind } from '@/lib/member/retentionNudge';
 
 type BulkEmailCronPacer = ReturnType<typeof createBulkEmailCronPacer>;
 
@@ -63,22 +64,9 @@ function firstNameOf(fullName: string | null | undefined): string {
 function chooseNudge(
   classification: ClassifyMemberResult,
 ): { kind: NudgeKind; tier: AtRiskTier } | null {
-  if (classification.tier === 'green') return null;
-  const stuck = classification.reasons.some(
-    (r) =>
-      r.toLowerCase().includes('stalled') ||
-      r.toLowerCase().includes('coursera progress'),
-  );
-  if (classification.tier === 'red') {
-    // 14d+ stall or no login >=14 → stuck; else come_back
-    const heavy =
-      classification.daysSinceLogin >= 14 ||
-      classification.reasons.some((r) => /14 days|stalled for/i.test(r));
-    if (heavy || stuck) return { kind: 'stuck', tier: 'red' };
-    return { kind: 'come_back', tier: 'red' };
-  }
-  // yellow
-  return { kind: 'check_in', tier: 'yellow' };
+  const kind = retentionNudgeKind(classification);
+  if (!kind || classification.tier === 'green') return null;
+  return { kind, tier: classification.tier };
 }
 
 export type RetentionNudgeResult = {
