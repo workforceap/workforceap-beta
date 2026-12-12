@@ -8,7 +8,11 @@ vi.mock('@/lib/stripe/client', () => ({
   getStripe: () => ({ transfers: { list: mocks.transfersList } }),
 }));
 
-import { findExistingPayoutTransfer } from '@/lib/stripe/connect';
+import {
+  findExistingPayoutTransfer,
+  PAYOUT_TRANSFER_LIST_PAGE_SIZE,
+  PAYOUT_TRANSFER_SCAN_MAX_PAGES,
+} from '@/lib/stripe/connect';
 
 const DESTINATION = 'acct_partner_1';
 const MATCH = { partnerId: 'partner-1', placementId: 'placement-1' };
@@ -29,11 +33,14 @@ beforeEach(() => {
 });
 
 describe('findExistingPayoutTransfer', () => {
-  it('lists the newest 100 transfers for the destination account', async () => {
-    mocks.transfersList.mockResolvedValue({ data: [] });
+  it('lists destination transfers a page at a time', async () => {
+    mocks.transfersList.mockResolvedValue({ data: [], has_more: false });
     await findExistingPayoutTransfer(DESTINATION, MATCH);
     expect(mocks.transfersList).toHaveBeenCalledTimes(1);
-    expect(mocks.transfersList).toHaveBeenCalledWith({ destination: DESTINATION, limit: 100 });
+    expect(mocks.transfersList).toHaveBeenCalledWith({
+      destination: DESTINATION,
+      limit: PAYOUT_TRANSFER_LIST_PAGE_SIZE,
+    });
   });
 
   it('returns null when the destination has no transfers', async () => {
@@ -66,5 +73,42 @@ describe('findExistingPayoutTransfer', () => {
       ],
     });
     await expect(findExistingPayoutTransfer(DESTINATION, MATCH)).resolves.toBe(live);
+  });
+
+  it('walks later pages and returns a live match past the newest 100', async () => {
+    const live = transfer('tr_older');
+    mocks.transfersList
+      .mockResolvedValueOnce({
+        data: [transfer('tr_recent', { placementId: 'placement-2' })],
+        has_more: true,
+      })
+      .mockResolvedValueOnce({ data: [live], has_more: false });
+    await expect(findExistingPayoutTransfer(DESTINATION, MATCH)).resolves.toBe(live);
+    expect(mocks.transfersList).toHaveBeenNthCalledWith(2, {
+      destination: DESTINATION,
+      limit: PAYOUT_TRANSFER_LIST_PAGE_SIZE,
+      starting_after: 'tr_recent',
+    });
+  });
+
+  it('throws when the destination list cannot be finished', async () => {
+    mocks.transfersList.mockImplementation(async () => {
+      const page = mocks.transfersList.mock.calls.length;
+      return {
+        data: [transfer(`tr_page_${page}`, { placementId: `other-${page}` })],
+        has_more: true,
+      };
+    });
+    await expect(findExistingPayoutTransfer(DESTINATION, MATCH)).rejects.toThrow(
+      /finish scanning Stripe transfers/,
+    );
+    expect(mocks.transfersList).toHaveBeenCalledTimes(PAYOUT_TRANSFER_SCAN_MAX_PAGES);
+  });
+
+  it('throws when Stripe reports more pages without a cursor', async () => {
+    mocks.transfersList.mockResolvedValue({ data: [], has_more: true });
+    await expect(findExistingPayoutTransfer(DESTINATION, MATCH)).rejects.toThrow(
+      /more pages without a cursor/,
+    );
   });
 });
