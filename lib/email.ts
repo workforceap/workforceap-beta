@@ -28,6 +28,7 @@ import {
   courseKickoffHtml,
   courseAccountabilityHtml,
   courseCompletedHtml,
+  moduleCompletedHtml,
   certCelebrationV2Html,
   weeklyRecapHtml,
   inactiveNudgeHtml,
@@ -1320,6 +1321,56 @@ export async function sendCourseCompletedEmail(params: {
       return { ok: false, skipped: true, error: err.reason };
     }
     console.error('sendCourseCompletedEmail failed:', err);
+    return { ok: false, error: err instanceof Error ? err.message : 'Send failed' };
+  }
+}
+
+/** Send a module-completed note to a member (caller supplies the idempotency key). */
+export async function sendModuleCompletedEmail(params: {
+  to: string;
+  fullName: string;
+  courseName: string;
+  moduleName: string;
+  completedModules: number;
+  totalModules: number;
+  nextModuleName?: string | null;
+  idempotencyKey: string;
+}): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
+  const resend = getResend();
+  if (!resend) {
+    console.warn('sendModuleCompletedEmail: RESEND_API_KEY not set');
+    return { ok: false, error: 'Email not configured' };
+  }
+  const first = params.fullName.trim().split(/\s+/)[0] || 'there';
+  const subject = sanitizeEmailSubjectLine(`Module complete: ${params.moduleName}`);
+  const html = brandedEmailLayout({
+    title: subject,
+    bodyHtml: moduleCompletedHtml({
+      firstName: first,
+      courseName: params.courseName,
+      moduleName: params.moduleName,
+      completedModules: params.completedModules,
+      totalModules: params.totalModules,
+      nextModuleName: params.nextModuleName,
+    }),
+    ctaText: `Continue ${params.courseName}`,
+    ctaUrl: `${SITE_URL}/dashboard/program`,
+  });
+  try {
+    await sendBrandedEmail(resend, {
+      from: getFrom(),
+      templateKey: EMAIL_TEMPLATE_KEYS.module_completed,
+      to: params.to,
+      subject,
+      html,
+      idempotencyKey: params.idempotencyKey,
+    });
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof FixtureRecipientSkippedError) {
+      return { ok: false, skipped: true, error: err.reason };
+    }
+    console.error('sendModuleCompletedEmail failed:', err);
     return { ok: false, error: err instanceof Error ? err.message : 'Send failed' };
   }
 }

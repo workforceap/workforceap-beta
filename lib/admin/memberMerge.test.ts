@@ -208,6 +208,12 @@ function makeMockTx(options: {
         return [];
       },
     },
+    moduleCompletionNotice: {
+      findMany: async () => {
+        logCall('moduleCompletionNotice.findMany', {});
+        return [];
+      },
+    },
     memberProgramProgress: {
       findMany: async () => {
         logCall('memberProgramProgress.findMany', {});

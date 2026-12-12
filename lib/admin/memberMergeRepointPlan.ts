@@ -288,6 +288,7 @@ export const USER_FK_HANDLED_ELSEWHERE: Record<string, string> = {
   'partnerUser.userId': 'uniqueMoves',
   'employer.userId': 'uniqueMoves',
   'courseProgress.userId': 'bespoke best-of-both merge (status rank, max percent, earliest start, latest completion)',
+  'moduleCompletionNotice.userId': 'bespoke best-of-both merge (a sent claim wins over an unsent one; the unique module key is kept)',
   'memberProgramProgress.userId': 'bespoke rollup merge (max of each counter)',
 };
 
