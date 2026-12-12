@@ -250,7 +250,7 @@ describe('POST /api/admin/partners/[id]/invite', () => {
   });
 
   describe('Auth rollback after a failed User+PartnerUser transaction', () => {
-    it('deletes orphan Auth when invite succeeded and no app row claims the id', async () => {
+    it('keeps invite-success Auth when no app row claims the id', async () => {
       const deleteUser = mockInviteSuccess();
       vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
       vi.mocked(prisma.user.create).mockRejectedValue(new Error('insert failed'));
@@ -261,7 +261,32 @@ describe('POST /api/admin/partners/[id]/invite', () => {
 
       expect(res.status).toBe(500);
       expect(await res.json()).toEqual({ error: 'Failed to link partner user' });
-      expect(deleteUser).toHaveBeenCalledExactlyOnceWith(USER_ID);
+      expect(deleteUser).not.toHaveBeenCalled();
+    });
+
+    it('keeps leftover Auth found after invite already-exists', async () => {
+      const deleteUser = vi.fn(async () => ({ data: {}, error: null }));
+      vi.mocked(getSupabaseAdmin).mockReturnValue({
+        auth: {
+          admin: {
+            inviteUserByEmail: vi.fn(async () => ({
+              data: { user: null },
+              error: { message: 'User already registered' },
+            })),
+            deleteUser,
+          },
+        },
+      } as any);
+      vi.mocked(findSupabaseAuthUserByEmail).mockResolvedValue({ id: USER_ID } as any);
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.user.create).mockRejectedValue(new Error('insert failed'));
+
+      const res = await POST(makeRequest({ email: 'existing@example.com' }), {
+        params: Promise.resolve({ id: PARTNER_ID }),
+      });
+
+      expect(res.status).toBe(500);
+      expect(deleteUser).not.toHaveBeenCalled();
     });
 
     it('keeps Auth and reports success when User and PartnerUser already committed', async () => {
