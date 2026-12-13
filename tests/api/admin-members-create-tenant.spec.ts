@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   inviteUserByEmail: vi.fn(),
   createUser: vi.fn(),
   deleteUser: vi.fn(),
+  findAuthByEmail: vi.fn(),
   partnerFindFirst: vi.fn(),
   subgroupFindFirst: vi.fn(),
   userCreate: vi.fn(),
@@ -61,6 +62,9 @@ vi.mock('@/lib/supabase-admin', () => ({
       },
     },
   }),
+}));
+vi.mock('@/lib/auth/supabaseAdminUsers', () => ({
+  findSupabaseAuthUserByEmail: mocks.findAuthByEmail,
 }));
 vi.mock('@/lib/db/prisma', () => {
   const tx = {
@@ -141,6 +145,7 @@ beforeEach(() => {
     error: null,
   });
   mocks.deleteUser.mockResolvedValue({ data: {}, error: null });
+  mocks.findAuthByEmail.mockResolvedValue(null);
   mocks.partnerFindFirst.mockResolvedValue({ id: PARTNER, organizationId: ORG, active: true });
   mocks.subgroupFindFirst.mockResolvedValue({ id: SUBGROUP });
   mocks.userCreate.mockResolvedValue({ id: AUTH_ID });
@@ -301,8 +306,30 @@ describe('POST /api/admin/members/create', () => {
     const res = await POST(req());
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'Failed to create member. Please try again.' });
+    expect(mocks.findAuthByEmail).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'pat@example.test');
     expect(mocks.deleteUser).toHaveBeenCalledWith(AUTH_ID);
     expect(mocks.upsertEnrollment).not.toHaveBeenCalled();
+  });
+
+  it('never deletes Auth when invite succeeds by returning a preexisting unconfirmed user', async () => {
+    mocks.findAuthByEmail.mockResolvedValue({ id: AUTH_ID, email: 'pat@example.test' });
+    mocks.userCreate.mockRejectedValue(new Error('db down'));
+    const res = await POST(req());
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'Failed to create member. Please try again.' });
+    expect(mocks.findAuthByEmail).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'pat@example.test');
+    expect(mocks.createUser).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('never deletes Auth after invite success when the preexisting lookup cannot run', async () => {
+    mocks.findAuthByEmail.mockRejectedValue(new Error('auth listUsers unavailable'));
+    mocks.userCreate.mockRejectedValue(new Error('db timeout'));
+    const res = await POST(req());
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'Failed to create member. Please try again.' });
+    expect(mocks.createUser).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
   });
 
   it('returns 400 before inviting when a member row already holds the email (any case)', async () => {
