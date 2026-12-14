@@ -358,6 +358,8 @@ export type StageVersionView = {
   versionHash: Sha256Hex;
   issueDate: IsoDate;
   training: TrainingView;
+  /** Frozen J5 only. An empty list is an explicit opt-out. */
+  minimumRequirements?: readonly string[];
   amountCents: 750000;
   createdAt: IsoInstant;
   updatedAt: IsoInstant;
@@ -565,12 +567,16 @@ export type CaseSummaryDto = {
 // ---------------------------------------------------------------------------
 // Draft editor (reviewed draft workflow).
 
-export type J5DraftInput = {
+type CommonDraftInput = {
   boardName: string;
   student: { name: string; email: string };
   counselor: { name: string; email: string; phone: string };
 };
-export type J6DraftInput = J5DraftInput & {
+export type J5DraftInput = CommonDraftInput & {
+  /** Newline-delimited requirements. Empty means do not print. */
+  minimumRequirements: string;
+};
+export type J6DraftInput = CommonDraftInput & {
   finance: { name: string; email: string };
   /** An uploaded board invoice of this case, or null. Never picked automatically. */
   boardInvoiceArtifactId: string | null;
@@ -580,6 +586,9 @@ export type DraftInput<S extends BillingStage = BillingStage> = S extends 'j5' ?
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends object | null ? (T[K] extends null ? T[K] : DeepPartial<NonNullable<T[K]>> | Extract<T[K], null>) : T[K] };
 /** Any subset of the editable fields (the editor may be missing facts). */
 export type DraftPatch<S extends BillingStage = BillingStage> = DeepPartial<DraftInput<S>>;
+/** Internal stage-dispatched request; each stage accepts only its own fields. */
+export type StageDraftPatch = DraftPatch<'j5'> & DraftPatch<'j6'>;
+export type DraftFieldSource = ContactSource | 'default';
 
 export const DRAFT_FIELDS = [
   'boardName',
@@ -588,6 +597,7 @@ export const DRAFT_FIELDS = [
   'counselor.name',
   'counselor.email',
   'counselor.phone',
+  'minimumRequirements',
   'finance.name',
   'finance.email',
   'boardInvoiceArtifactId',
@@ -600,7 +610,7 @@ export type DraftReviewRequest<S extends BillingStage = BillingStage> = DraftPat
 export type DraftReviewDto = {
   stage: BillingStage;
   current: StageVersionView | null;
-  fields: Partial<Record<DraftField, { value: string | null; source: ContactSource; error: DraftFieldError | null }>>;
+  fields: Partial<Record<DraftField, { value: string | null; source: DraftFieldSource; error: DraftFieldError | null }>>;
   blockers: Blocker[];
   /** Every field valid and no prerequisite blocker: a save would succeed. */
   complete: boolean;

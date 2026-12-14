@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import { PDFDocument } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PROGRAM_SYLLABI } from '@/shared/programSyllabi';
+import { STANDARD_MINIMUM_REQUIREMENTS } from './minimumRequirements';
 import { syntheticPng } from '../../../tests/fixtures/billing/syntheticPng';
 import {
   canEmbedSignaturePng,
@@ -135,18 +136,22 @@ describe('two-stage WAP billing PDFs', () => {
     assert.match(text, /x\.\.\./u);
   });
 
-  it('prints approved descriptions, six-month dates and the fixed J5 costs in one-page member previews', async () => {
+  it('prints approved descriptions, requirements, six-month dates and the fixed J5 costs in one-page member previews', async () => {
     for (const syllabus of Object.values(PROGRAM_SYLLABI)) {
       const facts = j5();
       const { text, positions } = await extract(await renderBillingDocumentPreviewPdf({
         stage: 'j5', preparedAt: facts.frozenAt, student: facts.student,
         counselor: facts.counselor, finance: { name: null, email: null }, boardName: facts.boardName,
         className: syllabus.title, classDescription: syllabus.description, classHours: syllabus.totalHours,
+        minimumRequirements: STANDARD_MINIMUM_REQUIREMENTS,
         classStartDate: facts.classStartDate, classEndDate: facts.classEndDate, voucherReference: null,
         sourceNote: 'Approved program selected for preview.', signer: facts.signer, letterhead: facts.letterhead,
       }));
       assert.ok(text.replace(/\s+/gu, ' ').includes(syllabus.description.replace(/\s+/gu, ' ').trim()), syllabus.slug);
       assert.match(text, /CLASS DESCRIPTION/u, syllabus.slug);
+      assert.match(text, /MINIMUM REQUIREMENTS/u, syllabus.slug);
+      assert.equal(text.match(/•/gu)?.length, 12, syllabus.slug);
+      for (const line of STANDARD_MINIMUM_REQUIREMENTS) assert.ok(text.replace(/\s+/gu, ' ').includes(line), `${syllabus.slug}: ${line}`);
       assert.match(text, /September 30, 2026.*March 30, 2027/u, syllabus.slug);
       assert.match(text, /Training and Fees\s+\$7,500\.00\s+Books & Supplies\s+\$0\.00\s+Total Required Cost\s+\$7,500\.00/u, syllabus.slug);
       for (const p of positions) assert.ok(p.y >= 25 && p.y <= 775, `${syllabus.slug}: text y=${p.y} escaped page`);
@@ -282,14 +287,18 @@ describe('two-stage WAP billing PDFs', () => {
     }
   });
 
-  it('describes the class on the J5 with the approved syllabus Program Description, on one page, for every program (ops 10/8/26)', async () => {
+  it('fits the complete syllabus description, standard bullets and signature block for every approved program', async () => {
     const norm = (value: string) => value.replace(/\s+/gu, ' ').trim();
     for (const syllabus of Object.values(PROGRAM_SYLLABI)) {
-      const facts = j5({ programSlug: syllabus.slug, className: syllabus.title, classDescription: syllabus.description.replace(/\s+/gu, ' ').trim(), classHours: syllabus.totalHours as 160 | 200 });
+      const facts = j5({ programSlug: syllabus.slug, className: syllabus.title, classDescription: syllabus.description.replace(/\s+/gu, ' ').trim(), classHours: syllabus.totalHours, minimumRequirements: STANDARD_MINIMUM_REQUIREMENTS });
       for (const bytes of [await renderJ5QuoteVoucherRequestDraftPdf(facts), await renderJ5QuoteVoucherRequestMockPdf(facts), await renderJ5QuoteVoucherRequestSignedPdf(facts, signaturePng)]) {
         if (process.env.WAP_PDF_PREVIEW_DIR) writeFileSync(join(process.env.WAP_PDF_PREVIEW_DIR, `J5-${syllabus.slug}.pdf`), bytes);
         const { text, positions } = await extract(Uint8Array.from(bytes));
         assert.match(text, /CLASS DESCRIPTION/u, syllabus.slug);
+        assert.match(text, /MINIMUM REQUIREMENTS/u, syllabus.slug);
+        assert.equal(text.match(/•/gu)?.length, 12, syllabus.slug);
+        for (const line of STANDARD_MINIMUM_REQUIREMENTS) assert.ok(norm(text).includes(line), `${syllabus.slug}: ${line}`);
+        assert.match(text, /Respectfully,/u, syllabus.slug);
         assert.match(text, /Training and Fees\s+\$7,500\.00\s+Books & Supplies\s+\$0\.00\s+Total Required Cost\s+\$7,500\.00/u, syllabus.slug);
         assert.ok(norm(text).includes(norm(syllabus.description)), `${syllabus.slug}: full description printed`);
         for (const position of positions) {

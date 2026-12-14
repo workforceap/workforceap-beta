@@ -236,6 +236,8 @@ export function versionView(snapshot: CaseSnapshot, memberId: string, record: Re
     documentNumber: record.documentNumber,
     versionHash: record.contentSha256,
     issueDate: content.issueDate ?? '',
+    ...(content.kind === 'j5_quote_voucher_request' && content.minimumRequirements !== undefined
+      ? { minimumRequirements: content.minimumRequirements } : {}),
     training: {
       programSlug: snapshot.billingCase.programSlug,
       className: record.className,
