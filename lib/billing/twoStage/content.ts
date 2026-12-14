@@ -64,6 +64,8 @@ type Common = {
 
 export type J5Content = Common & {
   kind: typeof J5_KIND;
+  /** Absent on older snapshots; an empty array is an explicit opt-out. */
+  minimumRequirements?: readonly string[];
   readiness: {
     attestationId: string;
     attestedBySubjectId: string;
@@ -186,6 +188,7 @@ export function buildJ5Content(input: {
   counselor: CounselorContact;
   programSlug: string;
   readiness: Attestation;
+  minimumRequirements?: readonly string[];
   /** The designated signer's active signature asset (signatureRefForContent), or null. */
   signatureAsset: SignatureAssetRef | null;
 }): ContentResult<J5Content> {
@@ -201,6 +204,7 @@ export function buildJ5Content(input: {
   const start = input.readiness.classStartDate;
   const content: J5Content = {
     kind: J5_KIND,
+    ...(input.minimumRequirements === undefined ? {} : { minimumRequirements: [...input.minimumRequirements] }),
     contentVersion: CONTENT_VERSION,
     title: DOCUMENT_TITLES[J5_KIND],
     documentNumber: input.documentNumber.trim(),

@@ -3,6 +3,7 @@ import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import { getProgramSyllabus } from '@/shared/programSyllabi';
 import { CONTENT_VERSION, DOCUMENT_TITLES, J5_KIND, J6_KIND, TUITION_AND_FEES_CENTS, TUITION_AND_FEES_LABEL, type ContentVersion } from './constants';
 import { classEndDate } from './dates';
+import { MINIMUM_REQUIREMENTS_MAX_LINES, MINIMUM_REQUIREMENTS_MAX_LINE_LENGTH } from './minimumRequirements';
 import { BLOCKING_REVIEW_REASONS } from './stateMachine';
 
 /**
@@ -105,6 +106,7 @@ type CommonFacts = {
 
 export type J5QuoteVoucherRequestFacts = CommonFacts & {
   readonly stage: 'j5';
+  readonly minimumRequirements?: readonly string[];
 };
 
 export type J6InvoiceVoucherCoverLetterFacts = CommonFacts & {
@@ -151,6 +153,7 @@ export type BillingDocumentPreviewFacts = {
   className: string | null;
   /** Approved syllabus description for J5; never inferred from a missing program. */
   classDescription?: string | null;
+  minimumRequirements?: readonly string[];
   classHours: number | null;
   classStartDate: string | null;
   classEndDate: string | null;
@@ -391,6 +394,82 @@ function previewClassDescription(page: PDFPage, fonts: Fonts, value: string | nu
   return classDescription(page, fonts, normalized, top);
 }
 
+export const MINIMUM_REQUIREMENTS_HEADING = 'MINIMUM REQUIREMENTS';
+export const REQUIREMENT_BULLET = '•';
+export class MinimumRequirementsPrintError extends Error {}
+
+/** Shared by the draft validator and all J5 render modes; never rewrites frozen lines. */
+export function minimumRequirementsPrintIssue(lines: readonly string[]): string | null {
+  if (!Array.isArray(lines) || lines.length > MINIMUM_REQUIREMENTS_MAX_LINES) {
+    return `Enter at most ${MINIMUM_REQUIREMENTS_MAX_LINES} minimum requirements, one per line.`;
+  }
+  for (const [index, line] of lines.entries()) {
+    if (typeof line !== 'string' || !line || line.length > MINIMUM_REQUIREMENTS_MAX_LINE_LENGTH) {
+      return `Minimum requirement ${index + 1} must be 1–${MINIMUM_REQUIREMENTS_MAX_LINE_LENGTH} characters.`;
+    }
+    if (line !== line.trim() || /[^\S ]| {2}/u.test(line) || !isWinAnsiPrintable(line)) {
+      return `Minimum requirement ${index + 1} contains characters or spacing the PDF cannot print.`;
+    }
+  }
+  return null;
+}
+
+/** Use the open space beside the signature, leaving all approved blocks in place. */
+function drawMinimumRequirements(page: PDFPage, fonts: Fonts, lines: readonly string[] | undefined, top: number): void {
+  if (lines === undefined) return;
+  const issue = minimumRequirementsPrintIssue(lines);
+  if (issue) throw new MinimumRequirementsPrintError(issue);
+  if (lines.length === 0) return;
+
+  const left = LEFT + 260; // clear of the 245pt signature rule and image
+  const width = RIGHT - left;
+  const gutter = 10;
+  const indent = 7;
+  const colWidth = (width - gutter) / 2;
+  const firstBaseline = top - 10;
+  const maxRows = Math.floor((firstBaseline - 96) / DESCRIPTION_LINE_H) + 1; // clear of the badge at y=85
+  const wrapLines = (w: number) => lines.map((line) => wrap(line, fonts.regular, DESCRIPTION_SIZE, w - indent, Infinity));
+  const rows = (items: string[][]) => items.reduce((count, item) => count + item.length, 0);
+  const overflow = () => new MinimumRequirementsPrintError('Minimum requirements do not fit on one page. Shorten or remove some lines.');
+
+  // Prefer a single column for short lists. Otherwise balance consecutive
+  // groups so bullet order is preserved, and never split a bullet across columns.
+  let columns: string[][][];
+  try {
+    const single = wrapLines(width);
+    if (rows(single) <= maxRows) {
+      columns = [single];
+    } else {
+      const items = wrapLines(colWidth);
+      let split = 0;
+      let best = maxRows + 1;
+      for (let i = 1; i < items.length; i++) {
+        const height = Math.max(rows(items.slice(0, i)), rows(items.slice(i)));
+        if (height < best) { best = height; split = i; }
+      }
+      if (!split) throw overflow();
+      columns = [items.slice(0, split), items.slice(split)];
+    }
+  } catch (error) {
+    if (error instanceof MinimumRequirementsPrintError) throw error;
+    throw overflow();
+  }
+
+  drawText(page, fonts, MINIMUM_REQUIREMENTS_HEADING, left, top, width, 7, true, MUTED);
+  columns.forEach((items, column) => {
+    const x = left + column * (colWidth + gutter);
+    const textWidth = (columns.length === 1 ? width : colWidth) - indent;
+    let y = firstBaseline;
+    for (const item of items) {
+      drawText(page, fonts, REQUIREMENT_BULLET, x, y, indent, DESCRIPTION_SIZE);
+      for (const line of item) {
+        drawText(page, fonts, line, x + indent, y, textWidth, DESCRIPTION_SIZE);
+        y -= DESCRIPTION_LINE_H;
+      }
+    }
+  });
+}
+
 function costBox(page: PDFPage, fonts: Fonts, stage: 'j5' | 'j6', top: number, tuitionCents: number, tuitionLabel: string): number {
   const height = 37;
   const bottom = top - height;
@@ -539,6 +618,7 @@ async function renderTwoStagePdf(input: TwoStageDocumentFacts, mode: RenderMode)
     y -= (enclosure.length - 1) * 11;
   }
   drawSignature(page, fonts, facts, y - 21, signatureImage, mode.kind === 'mock');
+  if (facts.stage === 'j5') drawMinimumRequirements(page, fonts, facts.minimumRequirements, y - 21);
   if (mode.kind === 'mock') drawCentered(page, fonts, MOCK_BADGE, 85, 9, true, RED);
   return doc.save({ useObjectStreams: false });
 }
@@ -622,6 +702,7 @@ export async function renderBillingDocumentPreviewPdf(input: BillingDocumentPrev
   page.drawLine({ start: { x: LEFT, y: y - 30 }, end: { x: LEFT + 245, y: y - 30 }, thickness: 0.7, color: MUTED });
   drawText(page, fonts, facts.signer.name, LEFT, y - 44, CONTENT_W, 9, true);
   drawText(page, fonts, `${facts.signer.title}, ${facts.letterhead.organizationName}`, LEFT, y - 57, CONTENT_W, 8.4);
+  if (facts.stage === 'j5') drawMinimumRequirements(page, fonts, facts.minimumRequirements, y);
   drawCentered(page, fonts, PREVIEW_BADGE, 85, 9, true, RED);
   return doc.save({ useObjectStreams: false });
 }

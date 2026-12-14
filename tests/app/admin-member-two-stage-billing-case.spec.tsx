@@ -624,6 +624,7 @@ describe('two-stage billing container (route integration)', () => {
         const dto = reviewDto({
           fields: {
             ...reviewDto().fields,
+            minimumRequirements: field('Memory: 8 GB RAM', 'draft'),
             boardName: field(board || null, board ? 'draft' : 'none', board ? null : { code: 'FIELD_REQUIRED', message: 'This field is required.' }),
             'counselor.email': field(email, 'draft', emailError),
             'counselor.phone': field(phone || null, phone ? 'draft' : 'none', phone ? null : { code: 'FIELD_REQUIRED', message: 'This field is required.' }),
@@ -648,6 +649,7 @@ describe('two-stage billing container (route integration)', () => {
     const save = within(editor).getByRole('button', { name: 'Save draft' });
     expect(save).toBeDisabled();
 
+    fireEvent.change(within(editor).getByLabelText('Minimum requirements'), { target: { value: 'Memory: 16 GB RAM' } });
     // Any counselor can be entered, and the server checks each field as it changes.
     fireEvent.change(counselorName, { target: { value: 'Custom Counselor' } });
     fireEvent.change(within(editor).getByLabelText('Counselor email'), { target: { value: 'not-an-email' } });
@@ -668,6 +670,7 @@ describe('two-stage billing container (route integration)', () => {
     expect(put.url).toBe(`${CASE}/j5/draft`);
     expect(put.body).toEqual({
       boardName: 'Workforce Solutions Synthetic Area',
+      minimumRequirements: 'Memory: 16 GB RAM',
       student: { name: 'Sam Student', email: 'sam.student@example.test' },
       counselor: { name: 'Custom Counselor', email: 'custom.counselor@example.test', phone: '(512) 555-0199' },
       expectedVersionHash: null,
@@ -728,6 +731,7 @@ describe('two-stage billing container (route integration)', () => {
     renderCase();
     const editor = await openEditor('j6');
     expect(await within(editor).findByLabelText('Counselor name')).toHaveValue('Casey Counselor');
+    expect(within(editor).queryByLabelText(/Minimum requirements/)).toBeNull();
     expect(within(editor).getByLabelText('Counselor phone')).toHaveValue('(512) 555-0100');
     expect(within(editor).getAllByText(/Started from the J5 quote; you can change it/)).toHaveLength(3);
     fireEvent.change(within(editor).getByLabelText('Board finance contact name'), { target: { value: 'Finance Person' } });

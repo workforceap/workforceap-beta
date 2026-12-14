@@ -19,6 +19,20 @@
     "paymentInstruction": "Please arrange payment by check or wire to Workforce Advancement Project and confirm the expected remittance date.",
     "paymentFollowUp": "We will follow up in 10 to 14 days if payment has not been recorded."
   },
+  "j5StandardMinimumRequirements": [
+    "Processor: Intel Core i5 (8th Gen) or AMD Ryzen 5 3500U",
+    "Memory: 8 GB RAM",
+    "Storage: 256 GB SSD",
+    "Operating System: Windows 11 Home",
+    "System Architecture: 64-bit",
+    "Display: 13.3-inch HD",
+    "Graphics: Integrated graphics",
+    "Webcam: 720p",
+    "Wireless: Wi-Fi 5",
+    "Internet Speed: 10 Mbps",
+    "Audio: Built-in microphone and speakers",
+    "Battery Life: 3+ hours"
+  ],
   "j5": [
     "DRAFT - SIGNATURE REQUIRED",
     "J5", "September 27, 2026",

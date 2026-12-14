@@ -201,6 +201,7 @@ import { signerIntentStatement } from '@/lib/billing/twoStage/signing';
 import { syntheticPng } from '../fixtures/billing/syntheticPng';
 import { getProgramSyllabus } from '@/shared/programSyllabi';
 import { validateFields } from '@/lib/billing/twoStage/api/draft';
+import { STANDARD_MINIMUM_REQUIREMENTS_TEXT } from '@/lib/billing/twoStage/minimumRequirements';
 
 const ORIGIN = 'http://localhost';
 const base = `${ORIGIN}/api/admin/members/${h.MEMBER}/billing/two-stage/cases`;
@@ -457,6 +458,17 @@ describe('member document previews: incomplete information is allowed without is
     expect(JSON.stringify(h.state.records)).toBe(savedBeforeEditorPreview);
     expect(current).not.toContain('Frozen earlier class name');
     expect(current).not.toContain('Frozen earlier class description.');
+    expect(current).toContain('MINIMUM REQUIREMENTS');
+    expect(current).toContain('Battery Life: 3+ hours');
+    const edited = await pdfText(await memberPreviewPost(jsonReq(url('j5'), {
+      caseId: h.CASE, previewSource: 'editor', minimumRequirements: ' • Memory:\t16 GB RAM  \r\n\r\n– Webcam: 1080p',
+    }), params()));
+    expect(edited.replace(/\s+/gu, ' ')).toMatch(/MINIMUM REQUIREMENTS • Memory: 16 GB RAM • Webcam: 1080p/u);
+    expect(edited).not.toContain('Battery Life');
+    const none = await pdfText(await memberPreviewPost(jsonReq(url('j5'), {
+      caseId: h.CASE, previewSource: 'editor', minimumRequirements: '',
+    }), params()));
+    expect(none).not.toContain('MINIMUM REQUIREMENTS');
     (h.state.records[0].content as { training: Record<string, unknown> }).training.classDescription = undefined;
     const legacy = await pdfText(await memberPreviewGet(new Request(url('j5', `?caseId=${h.CASE}`)), params()));
     expect(legacy.replace(/\s+/gu, ' ')).toContain('CLASS DESCRIPTION [Not provided]');
@@ -468,6 +480,7 @@ describe('member document previews: incomplete information is allowed without is
   it('validates the final formatted phone length and retains the required-phone gate', () => {
     const values = {
       boardName: { value: 'Board', source: 'draft' as const },
+      minimumRequirements: { value: '', source: 'draft' as const },
       'student.name': { value: 'Student', source: 'draft' as const },
       'student.email': { value: 'student@example.test', source: 'draft' as const },
       'counselor.name': { value: 'Counselor', source: 'draft' as const },
@@ -1461,6 +1474,66 @@ describe('two-stage routes: signing a J5 with the approved image', () => {
     expectedVersionHash: null,
   };
 
+  it('defaults new and legacy J5 drafts, then freezes edits and preserves None on reopen', async () => {
+    const { hash } = seedDraft(null);
+    const seeded = h.state.records.splice(0);
+    const path = `${base}/${h.CASE}/j5/draft`;
+    const params = caseParams({ stage: 'j5' });
+    const review = (patch: object = {}) => reviewDraftRoute(jsonReq(`${path}/review`, patch), params);
+    expect((await (await review()).json()).fields.minimumRequirements).toEqual({ value: STANDARD_MINIMUM_REQUIREMENTS_TEXT, source: 'default', error: null });
+    h.state.records.push(...seeded);
+    const legacy = await (await review()).json();
+    expect(legacy.fields.minimumRequirements).toEqual({ value: STANDARD_MINIMUM_REQUIREMENTS_TEXT, source: 'default', error: null });
+    expect(legacy.versionHashIfSaved).not.toBe(hash);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    mocks.recordUpdate.mockImplementation(async (args) => {
+      const { where, data } = args as { where: { contentSha256: string }; data: Record<string, unknown> };
+      const row = h.state.records[0];
+      if (row.contentSha256 !== where.contentSha256) return { count: 0 };
+      Object.assign(row, data);
+      return { count: 1 };
+    });
+    const patch = { expectedVersionHash: hash, minimumRequirements: '  • Memory:\t16 GB RAM  \r\n\r\n- Webcam: 1080p  ' };
+    const editedReview = await (await review(patch)).json();
+    const editedResponse = await saveDraftRoute(putJson(path, patch), params);
+    expect(editedResponse.status).toBe(200);
+    const edited = await editedResponse.json();
+    expect(edited.record.minimumRequirements).toEqual(['Memory: 16 GB RAM', 'Webcam: 1080p']);
+    expect(edited.versionHash).toBe(editedReview.versionHashIfSaved);
+    expect(edited.versionHash).not.toBe(hash);
+    expect((await (await review()).json()).fields.minimumRequirements.value).toBe('Memory: 16 GB RAM\nWebcam: 1080p');
+    const noneResponse = await saveDraftRoute(putJson(path, { expectedVersionHash: edited.versionHash, minimumRequirements: '' }), params);
+    expect(noneResponse.status).toBe(200);
+    const none = await noneResponse.json();
+    expect(none.record.minimumRequirements).toEqual([]);
+    expect(none.versionHash).not.toBe(edited.versionHash);
+    const reopened = await (await review()).json();
+    expect(reopened.fields.minimumRequirements).toEqual({ value: '', source: 'draft', error: null });
+    expect(reopened.versionHashIfSaved).toBe(none.versionHash);
+  });
+
+  it.each([
+    ['non-WinAnsi text', 'Memory: 李', /characters or spacing/u],
+    ['too many lines', Array(15).fill('Memory: 8 GB').join('\n'), /at most 14/u],
+    ['overlong line', 'W'.repeat(101), /100 characters/u],
+    ['page overflow within both caps', Array(14).fill('Additional storage and network capacity '.repeat(2).trim()).join('\n'), /do not fit on one page/u],
+  ])('refuses unprintable J5 requirements at review and save: %s', async (_name, minimumRequirements, message) => {
+    const { hash } = seedDraft(null);
+    const path = `${base}/${h.CASE}/j5/draft`;
+    const params = caseParams({ stage: 'j5' });
+    const patch = { expectedVersionHash: hash, minimumRequirements };
+    const review = await reviewDraftRoute(jsonReq(`${path}/review`, patch), params);
+    expect(review.status).toBe(200);
+    const dto = await review.json();
+    expect(dto.complete).toBe(false);
+    expect(dto.fields.minimumRequirements.error).toEqual({ code: 'TEXT_NOT_PRINTABLE', message: expect.stringMatching(message) });
+    const saved = await saveDraftRoute(putJson(path, patch), params);
+    expect(saved.status).toBe(422);
+    expect((await saved.json()).fields.minimumRequirements).toEqual(dto.fields.minimumRequirements.error);
+    expect(mocks.recordUpdate).not.toHaveBeenCalled();
+    expect(h.state.records[0].contentSha256).toBe(hash);
+  });
+
   it('creates a mock directly from complete editor fields and recorded readiness with no saved draft or side effects', async () => {
     seedDraft(null);
     h.state.records = [];
@@ -1484,6 +1557,8 @@ describe('two-stage routes: signing a J5 with the approved image', () => {
       expect(text).toContain('Typed Student | typed.student@example.test');
       expect(text).toContain('Typed Counselor | typed.counselor@example.test');
       expect(text).toContain('Synthetic Review Board');
+      expect(text).toContain('MINIMUM REQUIREMENTS');
+      expect(text).toContain('Battery Life: 3+ hours');
       expect(text).toContain('March 30, 2027');
       const metadata = await pdf.getMetadata();
       expect((metadata.info as { Title?: string }).Title).toContain('WAP-MOCK-PREVIEW');

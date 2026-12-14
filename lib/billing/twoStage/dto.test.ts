@@ -66,7 +66,8 @@ assertType<Equal<Blocker['waitingOn'], 'designated_signer' | undefined>>();
 // A partial draft may omit any field, including nested ones.
 const emptyPatch: DraftPatch<'j5'> = {};
 const nestedPatch: DraftPatch<'j6'> = { counselor: { phone: '(555) 010-0201' }, boardInvoiceArtifactId: null };
-const fullJ5: J5DraftInput = { boardName: 'B', student: { name: 'S', email: 's@example.test' }, counselor: { name: 'C', email: 'c@example.test', phone: '1' } };
+assertType<Equal<Extract<keyof DraftPatch<'j6'>, 'minimumRequirements'>, never>>();
+const fullJ5: J5DraftInput = { minimumRequirements: '', boardName: 'B', student: { name: 'S', email: 's@example.test' }, counselor: { name: 'C', email: 'c@example.test', phone: '1' } };
 const fullAsPatch: DraftPatch<'j5'> = fullJ5;
 
 describe('two-stage DTO module', () => {

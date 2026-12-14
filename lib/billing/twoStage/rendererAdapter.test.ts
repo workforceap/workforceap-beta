@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { Attestation } from './attestations';
-import { sha256Hex } from './canonical';
+import { contentSha256, sha256Hex } from './canonical';
 import { buildJ5Content, buildJ6Content, type J5Content, type J6Content } from './content';
 import { WAP_LOGO_PUBLIC_PATH } from './letterhead';
 import { syntheticPng } from '../../../tests/fixtures/billing/syntheticPng';
+import { STANDARD_MINIMUM_REQUIREMENTS } from './minimumRequirements';
 import { formatUsdCents } from './lineItem';
 import {
   FIXED_PRINTED_TEXT,
@@ -212,6 +213,36 @@ describe('two-stage renderer adapter: every printed field comes from frozen cont
       assert.equal(JSON.stringify(content), before);
     }
     await assert.rejects(renderMockJ5FromContent(j6(), { logoPng, frozenAt: '2026-10-01T18:30:00.000Z' }), /only for a saved J5/u);
+  });
+
+  it('prints only the frozen requirements and the approved heading and bullets', async () => {
+    const { j5StandardMinimumRequirements } = JSON.parse(readFileSync(join(process.cwd(), 'tests/fixtures/billing/two-stage-layout-reference.json'), 'utf8'));
+    assert.deepEqual(STANDARD_MINIMUM_REQUIREMENTS, j5StandardMinimumRequirements);
+    const requirements = ['Memory: 16 GB RAM', 'Webcam: 1080p'];
+    const content = j5({ minimumRequirements: requirements });
+    const opts = { logoPng, signaturePng, frozenAt: '2026-10-01T18:30:00.000Z' };
+    const text = await pageText(await renderDraftFromContent(content, opts));
+    assert.match(unsourcedRemainder(text, content), /^[\s|;,]*$/u);
+    assert.match(text, /MINIMUM REQUIREMENTS/u);
+    assert.equal(text.match(/•/gu)?.length, requirements.length);
+    for (const line of requirements) assert.ok(text.includes(line), line);
+    assert.notEqual(contentSha256(content), contentSha256(j5()));
+    const none = j5({ minimumRequirements: [] });
+    assert.notEqual(contentSha256(content), contentSha256(none));
+    for (const render of [renderDraftFromContent, renderMockJ5FromContent, renderSignedFromContent]) {
+      const pdf = await render(none, opts);
+      assert.doesNotMatch(await pageText(Uint8Array.from(pdf)), /MINIMUM REQUIREMENTS|•/u);
+    }
+  });
+
+  it('preserves pre-feature frozen J5 content hashes and signed PDF bytes', async () => {
+    const content = j5();
+    assert.ok(!('minimumRequirements' in content));
+    assert.deepEqual(printableIssues(content), []);
+    const bytes = await renderSignedFromContent(content, { logoPng, signaturePng, frozenAt: '2026-10-01T18:30:00.000Z' });
+    // Captured with the unmodified renderer at 7a616f449.
+    assert.equal(contentSha256(content), '66f903f5a6e0d3a8833cb627c9efebcd894dad22087dc1b2fbf6767c412f4b70');
+    assert.equal(sha256Hex(bytes), 'c1e41880687ab64bc67df52f5a6375fa62f98ae8af790482b2e646a7120e0683');
   });
 
   it('previews historical V1 snapshots without changing their dates or hashes', async () => {
