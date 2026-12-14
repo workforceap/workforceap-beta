@@ -189,7 +189,10 @@ const bodySchema = z.object({
     // Fall back to createUser + password-reset email (same pattern as
     // /api/admin/members/create).
     let supabaseUserId: string;
-    let createdSupabaseUser = false;
+    // Invite success is not a unique mint: inviteUserByEmail can return leftover
+    // or in-flight unconfirmed Auth. Only createUser in this request is ours to
+    // delete if the app write fails.
+    let uniquelyMintedAuth = false;
     try {
       const supabase = getSupabaseAdmin();
       const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.workforceap.org';
@@ -201,7 +204,6 @@ const bodySchema = z.object({
 
       if (!inviteError && inviteData.user) {
         supabaseUserId = inviteData.user.id;
-        createdSupabaseUser = true;
       } else if (
         inviteError?.message?.toLowerCase().includes('already') ||
         inviteError?.message?.toLowerCase().includes('registered') ||
@@ -245,7 +247,7 @@ const bodySchema = z.object({
           return NextResponse.json({ error: 'Supabase auth user creation returned no user' }, { status: 500 });
         }
         supabaseUserId = data.user.id;
-        createdSupabaseUser = true;
+        uniquelyMintedAuth = true;
 
         // Invite email didn't go out on this path — send a set-password link
         // so the account isn't created silently with no way to log in.
@@ -394,10 +396,9 @@ const bodySchema = z.object({
     } catch (err) {
       captureApiError(err, { route: 'admin/coursera/reconcile/add-to-wap' });
   
-      // Best-effort rollback of an Auth user minted in this request. Invite
-      // success is not proof of creation — only delete when no app User row
-      // claims this id.
-      if (createdSupabaseUser) {
+      // Best-effort rollback of Auth this request uniquely minted via
+      // createUser. Invite-created Auth is kept and adopted on retry.
+      if (uniquelyMintedAuth) {
         try {
           const supabase = getSupabaseAdmin();
           await deleteOrphanAuthUserAfterFailedProvision(supabase, supabaseUserId);
