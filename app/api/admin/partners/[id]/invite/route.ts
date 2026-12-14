@@ -136,6 +136,8 @@ export const POST = withApiGuc(async (request: NextRequest, { params }: { params
     const displayName = partner.contactName?.trim() || 'Partner User';
   
     let authUserId: string | null = null;
+    let adoptedExistingAuth = false;
+    let preexistingAuthLookupFailed = false;
     // Provider failures used to escape to the outer catch as a bare 500
     // "Internal server error" and the partner page showed nothing. Classify
     // them and answer with an "Invite not sent: …" reason (audit 2026-09-20).
@@ -149,6 +151,18 @@ export const POST = withApiGuc(async (request: NextRequest, { params }: { params
         { status: 503 },
       );
     }
+
+    // Look up Auth before inviting: inviteUserByEmail can succeed while
+    // returning an existing unconfirmed user (public signup that created Auth
+    // then failed the User write). Rollback must not deleteUser that id.
+    // provisionIntent.ts: only createUser proves this request minted Auth.
+    let preexistingAuth: Awaited<ReturnType<typeof findSupabaseAuthUserByEmail>> = null;
+    try {
+      preexistingAuth = await findSupabaseAuthUserByEmail(supabase, email);
+    } catch (err) {
+      preexistingAuthLookupFailed = true;
+      console.error('[admin/partners/invite] preexisting auth lookup failed', err);
+    }
   
     try {
       const { data: inviteData, error: inviteError } = await supabase.auth.admin.inviteUserByEmail(email, {
@@ -158,6 +172,9 @@ export const POST = withApiGuc(async (request: NextRequest, { params }: { params
   
       if (!inviteError && inviteData.user?.id) {
         authUserId = inviteData.user.id;
+        if (preexistingAuth?.id === authUserId) {
+          adoptedExistingAuth = true;
+        }
       } else {
         const inviteKind = inviteError ? classifyAuthProviderError(inviteError) : 'unknown';
         if (inviteKind === 'unavailable') {
@@ -167,7 +184,13 @@ export const POST = withApiGuc(async (request: NextRequest, { params }: { params
             { status: 503 },
           );
         }
-        authUserId = (await findSupabaseAuthUserByEmail(supabase, email, { perPage: 200, maxPages: 25 }))?.id ?? null;
+        authUserId =
+          preexistingAuth?.id ??
+          (await findSupabaseAuthUserByEmail(supabase, email, { perPage: 200, maxPages: 25 }))?.id ??
+          null;
+        if (authUserId) {
+          adoptedExistingAuth = true;
+        }
         if (!authUserId) {
           const kind = inviteKind === 'duplicate' ? 'unknown' : inviteKind;
           if (inviteError) captureApiError(inviteError, { route: 'admin/partners/invite', extra: { kind, stage: 'invite' } });
@@ -210,9 +233,13 @@ export const POST = withApiGuc(async (request: NextRequest, { params }: { params
         case 'lookup_failed':
           return NextResponse.json({ error: 'Failed to link partner user' }, { status: 500 });
         case 'unclaimed':
-          await supabase.auth.admin.deleteUser(authUserId).catch((cleanupError) => {
-            console.error('Failed to clean up auth user after partner invite DB error:', cleanupError);
-          });
+          // Only roll back Auth this request minted. Invite-success reuse and
+          // a failed pre-invite lookup must keep the leftover login.
+          if (!adoptedExistingAuth && !preexistingAuthLookupFailed) {
+            await supabase.auth.admin.deleteUser(authUserId).catch((cleanupError) => {
+              console.error('Failed to clean up auth user after partner invite DB error:', cleanupError);
+            });
+          }
           return NextResponse.json({ error: 'Failed to link partner user' }, { status: 500 });
         default: {
           const _exhaustive: never = classification;

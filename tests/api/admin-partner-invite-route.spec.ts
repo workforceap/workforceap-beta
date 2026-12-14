@@ -129,6 +129,8 @@ describe('POST /api/admin/partners/[id]/invite', () => {
         },
       },
     } as any);
+    // Minted invite: no Auth user existed before inviteUserByEmail.
+    vi.mocked(findSupabaseAuthUserByEmail).mockResolvedValue(null);
     return deleteUser;
   }
 
@@ -206,7 +208,10 @@ describe('POST /api/admin/partners/[id]/invite', () => {
       const res = await POST(makeRequest({ email: 'new@example.com' }), { params: Promise.resolve({ id: PARTNER_ID }) });
       expect(res.status).toBe(503);
       expect((await res.json()).error).toMatch(/^Invite not sent: the sign-in provider is unavailable/);
-      expect(findSupabaseAuthUserByEmail).not.toHaveBeenCalled();
+      // Pre-invite lookup runs so rollback can tell mint from adopt; an
+      // unavailable invite still must not fall through to linking.
+      expect(findSupabaseAuthUserByEmail).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'new@example.com');
+      expect(prisma.user.create).not.toHaveBeenCalled();
     });
 
     it('answers 503 when the provider client is not configured', async () => {
@@ -261,7 +266,64 @@ describe('POST /api/admin/partners/[id]/invite', () => {
 
       expect(res.status).toBe(500);
       expect(await res.json()).toEqual({ error: 'Failed to link partner user' });
+      expect(findSupabaseAuthUserByEmail).toHaveBeenCalledWith(expect.anything(), 'new@example.com');
       expect(deleteUser).toHaveBeenCalledExactlyOnceWith(USER_ID);
+    });
+
+    it('never deletes Auth when invite succeeds by returning a preexisting unconfirmed user', async () => {
+      const deleteUser = mockInviteSuccess();
+      vi.mocked(findSupabaseAuthUserByEmail).mockResolvedValue({ id: USER_ID } as any);
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.user.create).mockRejectedValue(new Error('insert failed'));
+
+      const res = await POST(makeRequest({ email: 'leftover@example.com' }), {
+        params: Promise.resolve({ id: PARTNER_ID }),
+      });
+
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: 'Failed to link partner user' });
+      expect(findSupabaseAuthUserByEmail).toHaveBeenCalledWith(expect.anything(), 'leftover@example.com');
+      expect(deleteUser).not.toHaveBeenCalled();
+    });
+
+    it('never deletes Auth after invite success when the preexisting lookup cannot run', async () => {
+      const deleteUser = mockInviteSuccess();
+      vi.mocked(findSupabaseAuthUserByEmail).mockRejectedValue(new Error('auth listUsers unavailable'));
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.user.create).mockRejectedValue(new Error('db timeout'));
+
+      const res = await POST(makeRequest({ email: 'unknown@example.com' }), {
+        params: Promise.resolve({ id: PARTNER_ID }),
+      });
+
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: 'Failed to link partner user' });
+      expect(deleteUser).not.toHaveBeenCalled();
+    });
+
+    it('never deletes Auth when invite fails and leftover Auth is adopted', async () => {
+      const deleteUser = vi.fn(async () => ({ data: {}, error: null }));
+      vi.mocked(getSupabaseAdmin).mockReturnValue({
+        auth: {
+          admin: {
+            inviteUserByEmail: vi.fn(() =>
+              Promise.resolve({ data: { user: null }, error: { message: 'User already registered' } }),
+            ),
+            deleteUser,
+          },
+        },
+      } as any);
+      vi.mocked(findSupabaseAuthUserByEmail).mockResolvedValue({ id: USER_ID } as any);
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.user.create).mockRejectedValue(new Error('insert failed'));
+
+      const res = await POST(makeRequest({ email: 'leftover@example.com' }), {
+        params: Promise.resolve({ id: PARTNER_ID }),
+      });
+
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: 'Failed to link partner user' });
+      expect(deleteUser).not.toHaveBeenCalled();
     });
 
     it('keeps Auth and reports success when User and PartnerUser already committed', async () => {
