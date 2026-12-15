@@ -34,6 +34,7 @@ import type { J5Content, J6Content } from './content';
 import {
   DRAFT_BADGE,
   DRAFT_ON_HOLD_BADGE,
+  isWapatTotalPct,
   isWinAnsiPrintable,
   MINIMUM_REQUIREMENTS_HEADING,
   MinimumRequirementsPrintError,
@@ -46,6 +47,7 @@ import {
   renderJ6InvoiceVoucherCoverLetterDraftPdf,
   renderJ6InvoiceVoucherCoverLetterSignedPdf,
   TWO_STAGE_TEXT_LIMITS,
+  WAPAT_SCORE_LABEL,
   type J5QuoteVoucherRequestFacts,
   type J6InvoiceVoucherCoverLetterFacts,
   type TwoStageDocumentFacts,
@@ -98,6 +100,7 @@ export const FIXED_PRINTED_TEXT = Object.freeze({
     'Total Required Cost',
     '$0.00',
     'Training hours',
+    WAPAT_SCORE_LABEL,
     'Class start',
     'Class end',
     'Voucher / PO',
@@ -181,6 +184,7 @@ export function printedContentFields(content: TwoStageContent): PrintedField[] {
       ...(Array.isArray(content.minimumRequirements) ? content.minimumRequirements.map((value: string) => ({
         field: 'minimumRequirements', value, max: MINIMUM_REQUIREMENTS_MAX_LINE_LENGTH,
       })) : []),
+      ...(isWapatTotalPct(content.wapatTotalPct) ? [{ field: 'wapatTotalPct', value: `${content.wapatTotalPct}%`, max: 5 }] : []),
     );
   } else {
     // J6 is addressed to board finance; counselor and student appear by name on the copy line.
@@ -222,6 +226,9 @@ export function printableIssues(content: TwoStageContent): PrintableIssue[] {
   if (content.kind === 'j5_quote_voucher_request' && content.minimumRequirements !== undefined) {
     const message = minimumRequirementsPrintIssue(content.minimumRequirements);
     if (message) return [{ code: 'TEXT_NOT_PRINTABLE', field: 'minimumRequirements', message }];
+  }
+  if (content.kind === 'j5_quote_voucher_request' && content.wapatTotalPct !== undefined && !isWapatTotalPct(content.wapatTotalPct)) {
+    return [{ code: 'TEXT_NOT_PRINTABLE', field: 'wapatTotalPct', message: 'wapatTotalPct must be a number from 0 to 100.' }];
   }
   // The document number is not on the page but is in the PDF metadata title, which the renderer also validates.
   const fields = [{ field: 'documentNumber', value: content.documentNumber, max: TWO_STAGE_TEXT_LIMITS.documentNumber }, ...printedContentFields(content)];
@@ -304,7 +311,12 @@ export function toRendererFacts(content: TwoStageContent, opts: RenderOptions): 
     },
   };
   if (content.kind === 'j5_quote_voucher_request') {
-    const facts: J5QuoteVoucherRequestFacts = { ...common, stage: 'j5', minimumRequirements: content.minimumRequirements };
+    const facts: J5QuoteVoucherRequestFacts = {
+      ...common,
+      stage: 'j5',
+      minimumRequirements: content.minimumRequirements,
+      ...(isWapatTotalPct(content.wapatTotalPct) ? { wapatTotalPct: content.wapatTotalPct } : {}),
+    };
     return facts;
   }
   const facts: J6InvoiceVoucherCoverLetterFacts = {

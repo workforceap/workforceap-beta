@@ -143,10 +143,11 @@ describe('two-stage WAP billing PDFs', () => {
         stage: 'j5', preparedAt: facts.frozenAt, student: facts.student,
         counselor: facts.counselor, finance: { name: null, email: null }, boardName: facts.boardName,
         className: syllabus.title, classDescription: syllabus.description, classHours: syllabus.totalHours,
-        minimumRequirements: STANDARD_MINIMUM_REQUIREMENTS,
+        minimumRequirements: STANDARD_MINIMUM_REQUIREMENTS, wapatTotalPct: 74.3,
         classStartDate: facts.classStartDate, classEndDate: facts.classEndDate, voucherReference: null,
         sourceNote: 'Approved program selected for preview.', signer: facts.signer, letterhead: facts.letterhead,
       }));
+      assert.match(text, /WAPAT Assessment Score\s+74\.3%/u, syllabus.slug);
       assert.ok(text.replace(/\s+/gu, ' ').includes(syllabus.description.replace(/\s+/gu, ' ').trim()), syllabus.slug);
       assert.match(text, /CLASS DESCRIPTION/u, syllabus.slug);
       assert.match(text, /MINIMUM REQUIREMENTS/u, syllabus.slug);
@@ -290,7 +291,7 @@ describe('two-stage WAP billing PDFs', () => {
   it('fits the complete syllabus description, standard bullets and signature block for every approved program', async () => {
     const norm = (value: string) => value.replace(/\s+/gu, ' ').trim();
     for (const syllabus of Object.values(PROGRAM_SYLLABI)) {
-      const facts = j5({ programSlug: syllabus.slug, className: syllabus.title, classDescription: syllabus.description.replace(/\s+/gu, ' ').trim(), classHours: syllabus.totalHours, minimumRequirements: STANDARD_MINIMUM_REQUIREMENTS });
+      const facts = j5({ programSlug: syllabus.slug, className: syllabus.title, classDescription: syllabus.description.replace(/\s+/gu, ' ').trim(), classHours: syllabus.totalHours, minimumRequirements: STANDARD_MINIMUM_REQUIREMENTS, wapatTotalPct: 74.3 });
       for (const bytes of [await renderJ5QuoteVoucherRequestDraftPdf(facts), await renderJ5QuoteVoucherRequestMockPdf(facts), await renderJ5QuoteVoucherRequestSignedPdf(facts, signaturePng)]) {
         if (process.env.WAP_PDF_PREVIEW_DIR) writeFileSync(join(process.env.WAP_PDF_PREVIEW_DIR, `J5-${syllabus.slug}.pdf`), bytes);
         const { text, positions } = await extract(Uint8Array.from(bytes));
@@ -299,6 +300,7 @@ describe('two-stage WAP billing PDFs', () => {
         assert.equal(text.match(/•/gu)?.length, 12, syllabus.slug);
         for (const line of STANDARD_MINIMUM_REQUIREMENTS) assert.ok(norm(text).includes(line), `${syllabus.slug}: ${line}`);
         assert.match(text, /Respectfully,/u, syllabus.slug);
+        assert.match(text, /WAPAT Assessment Score\s+74\.3%/u, syllabus.slug);
         assert.match(text, /Training and Fees\s+\$7,500\.00\s+Books & Supplies\s+\$0\.00\s+Total Required Cost\s+\$7,500\.00/u, syllabus.slug);
         assert.ok(norm(text).includes(norm(syllabus.description)), `${syllabus.slug}: full description printed`);
         for (const position of positions) {

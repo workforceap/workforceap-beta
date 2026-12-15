@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { wapatFromAnswers } from '@/lib/assessment/reviewRows';
 import { prisma } from '@/lib/db/prisma';
 import { resolveAssignedCounselorContact } from '@/lib/billing/packetAccess';
 import { canonicalizeProgramSlug, programSlugsEquivalent } from '@/lib/content/programSlug';
@@ -37,7 +38,8 @@ export async function buildMemberPreview<P>(ctx: TwoStageContext<P>, stage: Bill
   const [profile, counselor, logo] = await Promise.all([
     withTenantScope(ctx.member.organizationId, (db) => db.user.findFirst({
       where: { id: ctx.member.id, organizationId: ctx.member.organizationId, deletedAt: null },
-      select: { enrolledProgram: true, courseEnrollments: { where: { organizationId: ctx.member.organizationId }, select: { id: true, programSlug: true, isPrimary: true, enrolledAt: true }, orderBy: { enrolledAt: 'asc' } } },
+      // assessmentAnswers is read for J5 only and reduced to one number below; it is never returned.
+      select: { enrolledProgram: true, assessmentAnswers: stage === 'j5', courseEnrollments: { where: { organizationId: ctx.member.organizationId }, select: { id: true, programSlug: true, isPrimary: true, enrolledAt: true }, orderBy: { enrolledAt: 'asc' } } },
     })),
     resolveAssignedCounselorContact(ctx.member.id),
     readLetterheadLogo(),
@@ -111,6 +113,10 @@ export async function buildMemberPreview<P>(ctx: TwoStageContext<P>, stage: Bill
     : patch.minimumRequirements !== undefined ? normalizeMinimumRequirements(patch.minimumRequirements)
     : (saved?.kind === 'j5_quote_voucher_request' ? saved.minimumRequirements : undefined)
       ?? (savedStatus !== 'signed' && savedStatus !== 'sent' && (editorPreview || !saved) ? STANDARD_MINIMUM_REQUIREMENTS : undefined);
+  // Only a new quote or unsaved edits use current answers. Never backfill a saved snapshot.
+  const wapatTotalPct = stage !== 'j5' ? null
+    : !saved || (editorPreview && savedStatus === 'draft') ? wapatFromAnswers(profile?.assessmentAnswers).total.pct
+    : saved.kind === 'j5_quote_voucher_request' ? saved.wapatTotalPct : null;
   const choose = (typed: string | undefined, stored: unknown, fallback?: unknown) => typed !== undefined ? text(typed) : text(stored) ?? text(fallback);
   const letterhead = WAP_BILLING_LETTERHEAD;
   // Editor previews reflect new draft formatting; snapshots retain the exact
@@ -125,6 +131,7 @@ export async function buildMemberPreview<P>(ctx: TwoStageContext<P>, stage: Bill
     className: editorPreview ? (terms.ok ? terms.className : null) : text(saved?.training?.className) ?? (terms.ok ? terms.className : null),
     classDescription,
     ...(minimumRequirements === undefined ? {} : { minimumRequirements }),
+    ...(typeof wapatTotalPct === 'number' ? { wapatTotalPct } : {}),
     classHours: editorPreview ? (terms.ok ? terms.hours : null) : saved?.training?.contactHours ?? (terms.ok ? terms.hours : null),
     classStartDate: start, classEndDate: end, voucherReference: voucher, sourceNote,
     signer: AUTHORIZED_SIGNER,

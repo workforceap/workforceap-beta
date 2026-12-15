@@ -11,7 +11,9 @@ import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { auditLog } from '@/lib/audit';
 import { resolveAssignedCounselorContact } from '@/lib/billing/packetAccess';
+import { wapatFromAnswers } from '@/lib/assessment/reviewRows';
 import { prisma } from '@/lib/db/prisma';
+import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { CONTENT_VERSION, type BillingStage } from '../constants';
 import { buildJ5Content, buildJ6Content, formatStageDocumentNumber, recipientRowsForContent, type J5Content, type J6Content } from '../content';
 import { billingToday } from '../dates';
@@ -241,7 +243,7 @@ export function stagePrerequisiteBlockers(stage: BillingStage, snapshot: CaseSna
   return gate.ok ? { blockers: [], holds: gate.reviewReasons } : { blockers: blockersFromMessages(gate.errors), holds: [] };
 }
 
-function buildContent(stage: BillingStage, snapshot: CaseSnapshot, inputs: Inputs, args: { now: Date; documentNumber: string; logoSha256: string; editing: RecordWithRelations | null }): Built {
+function buildContent(stage: BillingStage, snapshot: CaseSnapshot, inputs: Inputs, args: { now: Date; documentNumber: string; logoSha256: string; editing: RecordWithRelations | null; wapatTotalPct: number | null }): Built {
   const issueDate = billingToday(args.now);
   // The designated signer's active signature image is frozen into the content, so the
   // version hash binds the exact image and the database can check it at sign time.
@@ -251,7 +253,7 @@ function buildContent(stage: BillingStage, snapshot: CaseSnapshot, inputs: Input
   if (stage === 'j5') {
     const readiness = latestAttestation(snapshot, 'j5_readiness');
     if (!readiness) return { ok: false, blockers: blockersFromMessages(['Record the J5 readiness attestation (with the confirmed class start date) first.']) };
-    const built = buildJ5Content({ ...common, programSlug: snapshot.billingCase.programSlug, readiness: toAttestation(readiness), minimumRequirements: inputs.minimumRequirements });
+    const built = buildJ5Content({ ...common, programSlug: snapshot.billingCase.programSlug, readiness: toAttestation(readiness), minimumRequirements: inputs.minimumRequirements, wapatTotalPct: args.wapatTotalPct });
     return built.ok ? { ok: true, content: built.content, contentSha256: built.contentSha256, holds: [] } : { ok: false, blockers: blockersFromMessages(built.errors) };
   }
   const prereq = j6Prerequisites(snapshot, { now: args.now, boardInvoiceArtifactId: inputs.boardInvoiceArtifactId, editingRecordId: args.editing?.id ?? null });
@@ -281,16 +283,28 @@ function currentDraft(snapshot: CaseSnapshot, stage: BillingStage): RecordWithRe
 
 const PLACEHOLDER_NUMBER = 'WAP-DRAFT-PREVIEW';
 
-async function loadForDraft<P>(ctx: TwoStageContext<P>) {
+/** J5 only: the member's current WAPAT Total %, scored on the server. Raw answers never leave this function. */
+async function currentWapatTotalPct<P>(ctx: TwoStageContext<P>): Promise<number | null> {
+  const row = await withTenantScope(ctx.member.organizationId, (db) => db.user.findFirst({
+    where: { id: ctx.member.id, organizationId: ctx.member.organizationId, deletedAt: null },
+    select: { assessmentAnswers: true },
+  }));
+  return wapatFromAnswers(row?.assessmentAnswers).total.pct;
+}
+
+async function loadForDraft<P>(ctx: TwoStageContext<P>, stage: BillingStage) {
   const snapshot = await loadCaseSnapshot(prisma, ctx.member.organizationId, ctx.billingCase!.id);
   if (!snapshot) throw apiError(404, 'CASE_NOT_FOUND', 'This item was not found.');
-  const counselor = await resolveAssignedCounselorContact(ctx.member.id);
-  return { snapshot, counselor: counselor ? { name: counselor.fullName, email: counselor.email } : null };
+  const [counselor, wapatTotalPct] = await Promise.all([
+    resolveAssignedCounselorContact(ctx.member.id),
+    stage === 'j5' ? currentWapatTotalPct(ctx) : null,
+  ]);
+  return { snapshot, counselor: counselor ? { name: counselor.fullName, email: counselor.email } : null, wapatTotalPct };
 }
 
 /** POST …/[stage]/draft/review — never writes. */
 export async function reviewDraft<P>(ctx: TwoStageContext<P>, stage: BillingStage, patch: StageDraftPatch): Promise<DraftReviewDto> {
-  const { snapshot, counselor } = await loadForDraft(ctx);
+  const { snapshot, counselor, wapatTotalPct } = await loadForDraft(ctx, stage);
   const editing = currentDraft(snapshot, stage);
   const values = applyPatch(baseInputs(stage, editing, ctx.member, counselor, issuedJ5Seed(snapshot)), patch);
   const fieldErrors = validateFields(stage, values, snapshot);
@@ -302,7 +316,7 @@ export async function reviewDraft<P>(ctx: TwoStageContext<P>, stage: BillingStag
   const prereqOk = prereq.blockers.every((b) => b.hardHold);
   if (fieldsOk && prereqOk) {
     const logo = await readLetterheadLogo();
-    const built = buildContent(stage, snapshot, inputs, { now: ctx.now, documentNumber: editing?.documentNumber ?? PLACEHOLDER_NUMBER, logoSha256: logo.sha256, editing });
+    const built = buildContent(stage, snapshot, inputs, { now: ctx.now, documentNumber: editing?.documentNumber ?? PLACEHOLDER_NUMBER, logoSha256: logo.sha256, editing, wapatTotalPct });
     if (built.ok) {
       holds = built.holds;
       const printIssue = await printableBlockers(built.content, logo.bytes, ctx.now);
@@ -320,13 +334,14 @@ export async function reviewDraft<P>(ctx: TwoStageContext<P>, stage: BillingStag
     complete: Object.keys(fieldErrors).length === 0 && prereqOk,
     holds,
     versionHashIfSaved,
+    ...(stage === 'j5' ? { wapatTotalPct } : {}),
   };
 }
 
 /** POST …/j5/draft/review?mode=mock — compose the editor values, without saving or allocating a document number. */
 export async function reviewMockJ5<P>(ctx: TwoStageContext<P>, stage: BillingStage, patch: StageDraftPatch & { expectedVersionHash?: string | null }): Promise<Response> {
   if (stage !== 'j5') throw apiError(400, 'PREVIEW_MODE_INVALID', 'Mock preview is available only for J5.');
-  const { snapshot, counselor } = await loadForDraft(ctx);
+  const { snapshot, counselor, wapatTotalPct } = await loadForDraft(ctx, stage);
   const editing = currentDraft(snapshot, stage);
   if (patch.expectedVersionHash !== undefined && patch.expectedVersionHash !== (editing?.contentSha256 ?? null)) {
     throw apiError(409, 'DRAFT_CONFLICT', 'The saved draft changed. Reload it before creating another mock.');
@@ -339,7 +354,7 @@ export async function reviewMockJ5<P>(ctx: TwoStageContext<P>, stage: BillingSta
     throw apiError(422, 'DRAFT_INCOMPLETE', 'Complete the highlighted fields and readiness details before reviewing the mock. Nothing was saved.', { fields, blockers: prereq.blockers });
   }
   const logo = await readLetterheadLogo();
-  const built = buildContent(stage, snapshot, inputs, { now: ctx.now, documentNumber: 'WAP-MOCK-PREVIEW', logoSha256: logo.sha256, editing });
+  const built = buildContent(stage, snapshot, inputs, { now: ctx.now, documentNumber: 'WAP-MOCK-PREVIEW', logoSha256: logo.sha256, editing, wapatTotalPct });
   if (!built.ok) throw apiError(422, 'DRAFT_INCOMPLETE', 'Complete the readiness details before reviewing the mock. Nothing was saved.', { blockers: built.blockers });
   let bytes: Uint8Array;
   try {
@@ -406,7 +421,7 @@ export async function saveDraft<P>(
   stage: BillingStage,
   patch: StageDraftPatch & { expectedVersionHash?: string | null },
 ): Promise<{ status: 200 | 201; body: DraftSaveDto }> {
-  const { snapshot, counselor } = await loadForDraft(ctx);
+  const { snapshot, counselor, wapatTotalPct } = await loadForDraft(ctx, stage);
   const latest = stageRecords(snapshot, stage)[0] ?? null;
   if (latest && (latest.status === 'signed' || latest.status === 'sent')) {
     throw apiError(409, 'STAGE_ALREADY_OPEN', 'This stage already has a signed or sent version. Supersede or void it first.');
@@ -435,7 +450,7 @@ export async function saveDraft<P>(
     try {
       const result = await prisma.$transaction(async (tx) => {
         const documentNumber = editing?.documentNumber ?? (await nextDocumentNumber(tx, ctx.member.organizationId, stage, issueDate));
-        const built = buildContent(stage, snapshot, inputs, { now: ctx.now, documentNumber, logoSha256: logo.sha256, editing });
+        const built = buildContent(stage, snapshot, inputs, { now: ctx.now, documentNumber, logoSha256: logo.sha256, editing, wapatTotalPct });
         if (!built.ok) throw apiError(422, stage === 'j5' ? 'J5_PREREQUISITES_MISSING' : 'J6_PREREQUISITES_MISSING', 'Complete the steps listed before creating this document.', { blockers: built.blockers });
         const printIssue = await printableBlockers(built.content, logo.bytes, ctx.now);
         if (printIssue) {
