@@ -66,6 +66,8 @@ export type J5Content = Common & {
   kind: typeof J5_KIND;
   /** Absent on older snapshots; an empty array is an explicit opt-out. */
   minimumRequirements?: readonly string[];
+  /** Server snapshot of the member's WAPAT Total % (never the legacy points score). Absent when unavailable or on older snapshots; 0 is a real score. */
+  wapatTotalPct?: number;
   readiness: {
     attestationId: string;
     attestedBySubjectId: string;
@@ -189,6 +191,8 @@ export function buildJ5Content(input: {
   programSlug: string;
   readiness: Attestation;
   minimumRequirements?: readonly string[];
+  /** WAPAT Total % from the server's wapatFromAnswers; null/undefined omits the field. */
+  wapatTotalPct?: number | null;
   /** The designated signer's active signature asset (signatureRefForContent), or null. */
   signatureAsset: SignatureAssetRef | null;
 }): ContentResult<J5Content> {
@@ -205,6 +209,7 @@ export function buildJ5Content(input: {
   const content: J5Content = {
     kind: J5_KIND,
     ...(input.minimumRequirements === undefined ? {} : { minimumRequirements: [...input.minimumRequirements] }),
+    ...(typeof input.wapatTotalPct === 'number' && Number.isFinite(input.wapatTotalPct) ? { wapatTotalPct: input.wapatTotalPct } : {}),
     contentVersion: CONTENT_VERSION,
     title: DOCUMENT_TITLES[J5_KIND],
     documentNumber: input.documentNumber.trim(),

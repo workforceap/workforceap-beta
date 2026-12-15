@@ -79,6 +79,7 @@ export function getMockBillingDocumentFacts(stage: BillingStage, logoPng: Uint8A
     stage,
     classDescription: getProgramSyllabus(sample.programSlug)?.description.replace(/\s+/gu, ' ').trim(),
     minimumRequirements: STANDARD_MINIMUM_REQUIREMENTS,
+    wapatTotalPct: 74.3,
   };
   return {
     ...common,

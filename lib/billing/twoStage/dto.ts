@@ -360,6 +360,8 @@ export type StageVersionView = {
   training: TrainingView;
   /** Frozen J5 only. An empty list is an explicit opt-out. */
   minimumRequirements?: readonly string[];
+  /** Frozen J5 only: the WAPAT Total % captured when this version was saved. Absent on older versions. */
+  wapatTotalPct?: number;
   amountCents: 750000;
   createdAt: IsoInstant;
   updatedAt: IsoInstant;
@@ -616,6 +618,8 @@ export type DraftReviewDto = {
   complete: boolean;
   holds: HoldReason[];
   versionHashIfSaved: Sha256Hex | null;
+  /** J5 only: the member's current WAPAT Total % (server-computed, read-only); null when unavailable. */
+  wapatTotalPct?: number | null;
 };
 
 /** PUT …/[stage]/draft: persists only a complete, validated set (merged over the saved draft on update). */

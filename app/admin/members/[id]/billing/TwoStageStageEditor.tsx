@@ -527,6 +527,9 @@ export default function TwoStageStageEditor({
   const reviewBlockers = reviewIsCurrent && !reviewPending && !summaryRefreshing && !loadError ? review?.blockers ?? [] : [];
   const invoiceChoices = boardInvoices.filter((a) => a.kind === 'board_invoice');
   const visibleMock = mockPreview?.scope === scope ? mockPreview : null;
+  const nextScore = review?.wapatTotalPct;
+  const savedScore = current?.wapatTotalPct;
+  const scoreChanged = current && (nextScore ?? null) !== (savedScore ?? null);
 
   const currentBoardCanonical = canonicalizeBoardName(values.boardName ?? '');
   const selectedSavedBoard =
@@ -709,6 +712,12 @@ export default function TwoStageStageEditor({
             </>
           ) : <div><dt>{TUITION_AND_FEES_LABEL}</dt><dd>{formatUsdCents(TUITION_AND_FEES_CENTS)}</dd></div>}
         </dl>
+        {stage === 'j5' && review ? (
+          <p className={styles.editorNote}>
+            WAPAT Assessment Score: {nextScore == null ? 'No score on file' : `${nextScore}%`}
+            {scoreChanged ? ` on next save (saved draft: ${savedScore == null ? 'not shown' : `${savedScore}%`})` : null}
+          </p>
+        ) : null}
         <p className={styles.editorNote}>Dates come from recorded {stage === 'j5' ? 'J5 readiness' : 'class-start'} evidence. Review the PDF before signing.</p>
       </section>
 

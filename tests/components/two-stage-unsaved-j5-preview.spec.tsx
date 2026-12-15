@@ -64,6 +64,21 @@ afterEach(() => {
 });
 
 describe('editor PDF preview', () => {
+  it.each([[74.3, '74.3%'], [0, '0%'], [null, 'No score on file']] as const)('shows the server score (%s) without submitting it', async (wapatTotalPct, display) => {
+    const calls = mockNetwork(undefined, review({ wapatTotalPct }));
+    render(editor());
+    expect(await screen.findByText(`WAPAT Assessment Score: ${display}`)).toBeVisible();
+    await startPreview();
+    await screen.findByTitle('Unsaved J5 PDF preview');
+    for (const call of calls) expect(call.body).not.toHaveProperty('wapatTotalPct');
+  });
+
+  it('distinguishes the latest score from the saved draft after a retake', async () => {
+    mockNetwork(undefined, review({ current: { ...j5Draft(), wapatTotalPct: 0 }, wapatTotalPct: 74.3 }));
+    render(editor());
+    expect(await screen.findByText('WAPAT Assessment Score: 74.3% on next save (saved draft: 0%)')).toBeVisible();
+  });
+
   it('prefills the standard requirements and sends custom or empty text to the preview', async () => {
     const dto = review();
     dto.fields.minimumRequirements = { value: STANDARD_MINIMUM_REQUIREMENTS_TEXT, source: 'default', error: null };

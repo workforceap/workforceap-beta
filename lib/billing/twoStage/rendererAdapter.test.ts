@@ -238,11 +238,54 @@ describe('two-stage renderer adapter: every printed field comes from frozen cont
   it('preserves pre-feature frozen J5 content hashes and signed PDF bytes', async () => {
     const content = j5();
     assert.ok(!('minimumRequirements' in content));
+    assert.ok(!('wapatTotalPct' in content));
     assert.deepEqual(printableIssues(content), []);
     const bytes = await renderSignedFromContent(content, { logoPng, signaturePng, frozenAt: '2026-10-01T18:30:00.000Z' });
     // Captured with the unmodified renderer at 7a616f449.
     assert.equal(contentSha256(content), '66f903f5a6e0d3a8833cb627c9efebcd894dad22087dc1b2fbf6767c412f4b70');
     assert.equal(sha256Hex(bytes), 'c1e41880687ab64bc67df52f5a6375fa62f98ae8af790482b2e646a7120e0683');
+  });
+
+  it('freezes an optional WAPAT total, binds it to the hash and prints it on draft, mock and signed J5 PDFs', async () => {
+    const opts = { logoPng, signaturePng, frozenAt: '2026-10-01T18:30:00.000Z' };
+    const legacy = j5();
+    const scored = j5({ wapatTotalPct: 74.3 });
+    const zero = j5({ wapatTotalPct: 0 });
+    assert.equal(scored.wapatTotalPct, 74.3);
+    assert.equal(zero.wapatTotalPct, 0, 'a genuine 0% is kept, not omitted');
+    assert.notEqual(contentSha256(scored), contentSha256(legacy));
+    assert.notEqual(contentSha256(zero), contentSha256(legacy));
+    assert.notEqual(contentSha256(zero), contentSha256(scored));
+    // No score on file: the key is absent, so the hash equals a pre-feature J5.
+    for (const none of [j5({ wapatTotalPct: null }), j5({ wapatTotalPct: undefined })]) {
+      assert.ok(!('wapatTotalPct' in none));
+      assert.equal(contentSha256(none), contentSha256(legacy));
+    }
+
+    // The adapter facts use the same name; a missing score adds no key.
+    const facts = toRendererFacts(scored, opts);
+    assert.ok(facts.stage === 'j5' && facts.wapatTotalPct === 74.3);
+    assert.ok(!('wapatTotalPct' in toRendererFacts(legacy, opts)));
+    const zeroFacts = toRendererFacts(zero, opts);
+    assert.ok(zeroFacts.stage === 'j5' && zeroFacts.wapatTotalPct === 0);
+
+    // Printed content fields carry the formatted percent for the length and parity checks.
+    assert.ok(printedContentFields(scored).some((f) => f.value === '74.3%'));
+    assert.ok(printedContentFields(zero).some((f) => f.value === '0%'));
+    assert.ok(!printedContentFields(legacy).some((f) => /%$/u.test(f.value)));
+    assert.deepEqual(printableIssues(scored), []);
+
+    for (const render of [renderDraftFromContent, renderMockJ5FromContent, renderSignedFromContent]) {
+      const scoredText = await pageText(Uint8Array.from(await render(scored, opts)));
+      assert.match(scoredText, /WAPAT Assessment Score\s+74\.3%/u, render.name);
+      assert.match(await pageText(Uint8Array.from(await render(zero, opts))), /WAPAT Assessment Score\s+0%/u, render.name);
+      assert.doesNotMatch(await pageText(Uint8Array.from(await render(legacy, opts))), /WAPAT/u, render.name);
+    }
+    // Nothing else is printed beyond the reviewed label and the frozen value.
+    const draftText = await pageText(await renderDraftFromContent(scored, opts));
+    assert.match(unsourcedRemainder(draftText, scored), /^[\s|;,]*$/u);
+    // A J6 never carries the score.
+    assert.ok(!('wapatTotalPct' in j6()));
   });
 
   it('previews historical V1 snapshots without changing their dates or hashes', async () => {
@@ -318,7 +361,7 @@ describe('two-stage renderer adapter: every printed field comes from frozen cont
     const a = ref.approvedFrozenStrings;
     // M1 now freezes exactly the approved strings (checked below), so the content is used as built.
     const refContacts = { student: ref.contacts.student, counselor: ref.contacts.counselor, boardName: ref.contacts.boardName };
-    const quote = j5({ ...refContacts, issueDate: '2026-09-27' });
+    const quote = j5({ ...refContacts, issueDate: '2026-09-27', wapatTotalPct: 74.3 });
     const letter = j6({ voucherReference: ref.contacts.voucherReference, ...refContacts, finance: ref.contacts.finance });
     for (const [content, lines] of [[quote, ref.j5], [letter, ref.j6]] as const) {
       const expected = collapse(lines.map((line) => line.replace('{className}', content.training.className).replace('{classDescription}', content.training.classDescription ?? '')).join(' '));
