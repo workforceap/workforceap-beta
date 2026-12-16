@@ -93,21 +93,14 @@ describe('curriculum-versioned portal reads', () => {
     expect(guide).toContain('curriculumCourseSlugs.has(row.courseSlug)');
   });
 
-  it('builds Learning Hub and certification pathway steps from the pinned version', () => {
+  // The Learning Hub's assigned steps are exercised in member-workspace-routes.spec.tsx.
+  it('pins the pathway builder and certifications to the assigned curriculum version', () => {
     const pathways = readRepo('lib/content/learningPathways.ts');
-    const learningHub = readRepo('app/(portal)/dashboard/learning/page.tsx');
     const certifications = readRepo('app/(portal)/dashboard/certifications/page.tsx');
 
     expect(pathways).toContain(
       'getProgramCoursesForCurriculumVersion(program, curriculumVersion)',
     );
-    expect(learningHub).toContain(
-      'getPathwayForProgram(enrolledProgram, curriculumVersion)',
-    );
-    expect(learningHub).toContain(
-      'programSlugsEquivalent(enrollment.programSlug, enrolledProgram)',
-    );
-    expect(learningHub).not.toContain('programMeta.courses');
     expect(certifications).toContain('primaryEnrollment?.curriculumVersion');
   });
 
