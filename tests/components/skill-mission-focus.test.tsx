@@ -76,9 +76,16 @@ describe('challenge dialog focus between steps', () => {
   });
 
   it.each([
-    [401, 'unauthorized'], [403, 'not_enrolled'], [403, 'course_incomplete'], [404, 'mission_not_found'],
-  ] as const)('explains %s %s without grading or prompting for another answer', async (status, code) => {
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ code }), { status }));
+    [401, 'unauthorized', '<html>Sign in</html>'],
+    [403, 'not_enrolled', JSON.stringify({ code: 'not_enrolled' })],
+    [403, 'course_incomplete', JSON.stringify({ code: 'course_incomplete' })],
+    [404, 'mission_not_found', JSON.stringify({ code: 'mission_not_found' })],
+    [403, 'access_unavailable', JSON.stringify({ code: 'unknown_policy' })],
+    [403, 'access_unavailable', JSON.stringify({ code: 'mission_not_found' })],
+    [404, 'access_unavailable', JSON.stringify({ error: 'Question not found' })],
+    [404, 'access_unavailable', JSON.stringify({ code: 'course_incomplete' })],
+  ] as const)('explains %s as %s without grading or prompting for another answer', async (status, code, body) => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(body, { status }));
     renderChallenge(<SkillMissionChallenge mission={mission} initialPhase={1} onClose={vi.fn()} onComplete={vi.fn()} />);
     const answer = screen.getByRole('button', { name: /Ask questions/ });
     await userEvent.click(answer);
@@ -89,16 +96,39 @@ describe('challenge dialog focus between steps', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the draft but blocks resubmission after an eligibility refusal', async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, code: 'course_incomplete' }), { status: 403 }));
+  it.each([
+    [401, 'unauthorized', '<html>Sign in</html>'],
+    [403, 'not_enrolled', JSON.stringify({ ok: false, code: 'not_enrolled' })],
+    [403, 'course_incomplete', JSON.stringify({ ok: false, code: 'course_incomplete' })],
+    [404, 'mission_not_found', JSON.stringify({ ok: false, code: 'mission_not_found' })],
+    [403, 'access_unavailable', '<html>Forbidden</html>'],
+    [404, 'access_unavailable', '<html>Not found</html>'],
+    [403, 'access_unavailable', JSON.stringify({ code: 'mission_not_found' })],
+    [404, 'access_unavailable', JSON.stringify({ code: 'not_enrolled' })],
+  ] as const)('keeps the draft but blocks resubmission for %s %s', async (status, code, body) => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(body, { status }));
     renderChallenge(<SkillMissionChallenge mission={mission} initialPhase={2} onClose={vi.fn()} onComplete={vi.fn()} />);
     const draft = 'I reviewed the logs and documented a diagnostic sequence.';
     await userEvent.type(screen.getByRole('textbox'), draft);
     const submit = screen.getByRole('button', { name: 'Submit for coaching' });
     await userEvent.click(submit);
-    expect(await screen.findByRole('alert')).toHaveTextContent(messages.skillMissions.challenge.errors.course_incomplete);
+    expect(await screen.findByRole('alert')).toHaveTextContent(messages.skillMissions.challenge.errors[code]);
     expect(screen.getByRole('textbox')).toHaveValue(draft);
     expect(submit).toBeDisabled();
+    await userEvent.click(submit);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a 500 retryable even if its body contains an access code', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, code: 'not_enrolled' }), { status: 500 }));
+    renderChallenge(<SkillMissionChallenge mission={mission} initialPhase={2} onClose={vi.fn()} onComplete={vi.fn()} />);
+    const draft = 'I reviewed the logs and documented a diagnostic sequence.';
+    await userEvent.type(screen.getByRole('textbox'), draft);
+    const submit = screen.getByRole('button', { name: 'Submit for coaching' });
+    await userEvent.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent(messages.skillMissions.challenge.fallbackError);
+    expect(screen.getByRole('textbox')).toHaveValue(draft);
+    expect(submit).toBeEnabled();
   });
 
   it('lands on the message when a submission fails, so Submit is one Tab away', async () => {

@@ -4971,6 +4971,7 @@
         "unauthorized": "Your session ended. Sign in again to continue.",
         "rate_limited": "Rate limit exceeded. Please try again in a few minutes.",
         "mission_not_found": "Mission not found",
+        "access_unavailable": "This step is unavailable. Close the mission and return to your learning hub.",
         "not_enrolled": "You must be enrolled in a program to attempt skill missions.",
         "course_incomplete": "Course completion hasn’t been verified. If you finished, refresh after your progress syncs.",
         "attempt_cap": "Daily attempt limit reached for this mission. Take a break and come back tomorrow.",

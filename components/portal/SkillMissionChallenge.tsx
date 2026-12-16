@@ -40,11 +40,16 @@ type QuizQuestion = {
 
 class MissionAccessError extends Error {}
 
-function accessErrorCode(status: number, code: unknown) {
-  if (status === 401) return 'unauthorized';
-  if (status === 404) return 'mission_not_found';
-  if (status === 403) return code === 'course_incomplete' ? 'course_incomplete' : 'not_enrolled';
-  return null;
+// Only consume denial bodies here. Other responses must keep their original
+// JSON parse errors so requestFailureMessage can log and translate them.
+async function accessErrorCode(res: Response) {
+  if (res.status === 401) return 'unauthorized';
+  if (res.status !== 403 && res.status !== 404) return null;
+  const body = await res.json().catch(() => null);
+  const code: unknown = body?.code;
+  if (res.status === 403 && (code === 'course_incomplete' || code === 'not_enrolled')) return code;
+  if (res.status === 404 && code === 'mission_not_found') return code;
+  return 'access_unavailable';
 }
 
 type QuizCheckResponse = {
@@ -318,8 +323,7 @@ function PhaseQuiz({
         },
       );
       if (!res.ok) {
-        const reason = res.status === 403 ? await res.json().catch(() => null) : null;
-        const code = accessErrorCode(res.status, reason?.code);
+        const code = await accessErrorCode(res);
         setSelectedThisQ(null);
         setBlocked(Boolean(code));
         setCheckError(code ? t(`challenge.errors.${code}`) : t('challenge.checkError'));
@@ -826,12 +830,17 @@ function ChallengeDialog({
           },
         );
 
-        const data: MissionEvalResponse | null = await res.json().catch(() => null);
-        const refusal = accessErrorCode(res.status, data && !data.ok ? data.code : null);
-        if (refusal) throw new MissionAccessError(t(`challenge.errors.${refusal}`));
+        const denial = await accessErrorCode(res);
+        if (denial) throw new MissionAccessError(t(`challenge.errors.${denial}`));
+        const data: MissionEvalResponse | null = await res.json();
         if (!data || (!res.ok && data.ok)) throw new Error(t('challenge.fallbackError'));
 
         if (!data.ok) {
+          // An access code on another status is not a denial.
+          if (data.code === 'unauthorized' || data.code === 'not_enrolled'
+            || data.code === 'course_incomplete' || data.code === 'mission_not_found') {
+            throw new Error(t('challenge.fallbackError'));
+          }
           // A known reason code reads in the member's language; anything else
           // falls back to the server's own sentence.
           const key = data.code ? `challenge.errors.${data.code}` : null;

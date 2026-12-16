@@ -21,8 +21,13 @@ vi.mock('@/app/(portal)/dashboard/_actions/analyticsActions', () => ({ logCourse
 // Server pages: auth, DB and loaders are stubbed; translations are the real en.json.
 vi.mock('@/app/seo', () => ({ buildPageMetadataAsync: vi.fn(async (input: unknown) => input) }));
 vi.mock('@/lib/auth/server', () => ({ getUser: vi.fn(async () => ({ id: 'member-1' })) }));
+const progress = vi.hoisted(() => ({
+  courseProgress: { findMany: vi.fn() },
+  courseraCourseProgress: { findMany: vi.fn() },
+}));
 vi.mock('@/lib/db/prisma', () => ({
   prisma: {
+    $transaction: (run: (tx: typeof progress) => unknown) => run(progress),
     user: { findUnique: vi.fn() },
     pathwayStepProgress: { findMany: vi.fn(async () => []) },
     counselorAssignment: { findFirst: vi.fn(async () => null) },
@@ -207,13 +212,23 @@ describe('/dashboard/learning page', () => {
     const second = courses[1];
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       enrolledProgram: null,
+      organizationId: 'org-1',
       assessmentCompleted: true,
       courseraEnrollmentApproved: true,
       courseEnrollments: [{ id: 'assignment', programSlug, curriculumVersion: 'legacy-v1', isPrimary: true, enrolledAt: new Date('2026-10-01') }],
-      courseProgress: [{ programSlug, courseSlug: first.slug, courseId: first.courseraCourseId, status: 'IN_PROGRESS', percentComplete: 55, scoreScaled: 0.85 }],
-      courseraCourseProgress: [{ programSlug, courseraCourseId: second.courseraCourseId, overallProgress: 0, isCompleted: false, isRemovedFromProgram: false, courseGrade: null }],
     } as never);
+    progress.courseProgress.findMany.mockResolvedValueOnce([
+      { programSlug, courseSlug: first.slug, courseId: first.courseraCourseId, status: 'IN_PROGRESS', percentComplete: 55, scoreScaled: 0.85 },
+    ]);
+    progress.courseraCourseProgress.findMany.mockResolvedValueOnce([
+      { programSlug, courseraCourseId: second.courseraCourseId, overallProgress: 0, isCompleted: false, isRemovedFromProgram: false, courseGrade: null },
+    ]);
     const { container } = portal('en', <>{await LearningPage({})}</>);
+    const where = { userId: 'member-1', programSlug: { in: [programSlug] } };
+    expect(progress.courseProgress.findMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where }));
+    expect(progress.courseraCourseProgress.findMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      where: { ...where, organizationId: 'org-1' },
+    }));
     const firstCard = container.querySelector<HTMLElement>(`.training-course-card[data-course-slug="${first.slug}"]`)!;
     expect(within(firstCard).getByRole('progressbar', { name: `${first.name} progress` })).toHaveAttribute('aria-valuenow', '55');
     expect(within(firstCard).getByText('Grade: 85% (Coursera)')).toBeInTheDocument();

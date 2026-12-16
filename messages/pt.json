@@ -4853,6 +4853,7 @@
         "unauthorized": "Sua sessão terminou. Entre novamente para continuar.",
         "rate_limited": "Limite de solicitações excedido. Tente novamente em alguns minutos.",
         "mission_not_found": "Missão não encontrada",
+        "access_unavailable": "Esta etapa está indisponível. Feche a missão e volte à central de aprendizagem.",
         "not_enrolled": "Você precisa estar inscrito em um programa para tentar as missões de competências.",
         "course_incomplete": "A conclusão do curso não foi verificada. Se você já terminou, atualize a página após a sincronização do progresso.",
         "attempt_cap": "Limite diário de tentativas atingido para esta missão. Faça uma pausa e volte amanhã.",

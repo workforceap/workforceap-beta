@@ -4853,6 +4853,7 @@
         "unauthorized": "Votre session a pris fin. Reconnectez-vous pour continuer.",
         "rate_limited": "Limite de requêtes dépassée. Réessayez dans quelques minutes.",
         "mission_not_found": "Mission introuvable",
+        "access_unavailable": "Cette étape est indisponible. Fermez la mission et revenez au centre d’apprentissage.",
         "not_enrolled": "Vous devez être inscrit à un programme pour tenter les missions de compétences.",
         "course_incomplete": "La fin du cours n’a pas été vérifiée. Si vous l’avez terminé, actualisez la page après la synchronisation de votre progression.",
         "attempt_cap": "Limite quotidienne d’essais atteinte pour cette mission. Faites une pause et revenez demain.",
