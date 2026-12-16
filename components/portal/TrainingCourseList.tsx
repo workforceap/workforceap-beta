@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import type { LearningHubProviderPath } from '@/lib/member/learningHubCourseProgress';
 import TrackedCourseraLaunchLink from '@/components/portal/TrackedCourseraLaunchLink';
 import type { CourseProgressStatus } from '@prisma/client';
 import type { ProgramCourse } from '@/lib/content/programs';
@@ -52,6 +53,9 @@ type TrainingCourseListProps = {
   enrolledCourseraCourseIds?: string[];
   /** Preserve the selected enrollment when a secondary My Program course opens. */
   enrollmentProgramSlug?: string;
+  providerView?: Pick<LearningHubProviderPath, 'providerOnlySlugs' | 'missingSlugs'> & {
+    readOnly: string; missing: string; pending: string;
+  };
 };
 
 function chipClass(status: 'complete' | 'in_progress' | 'not_started', isUpNext: boolean): string {
@@ -74,6 +78,7 @@ export default function TrainingCourseList({
   eligibilityApproved = false,
   enrolledCourseraCourseIds = [],
   enrollmentProgramSlug,
+  providerView,
 }: TrainingCourseListProps) {
   const router = useRouter();
   const announce = useAnnounce();
@@ -260,7 +265,7 @@ export default function TrainingCourseList({
       })
     : courses;
 
-  const firstNotStartedSlug = visibleCourses.find((c) => getStatus(c.slug) !== 'complete')?.slug ?? null;
+  const firstNotStartedSlug = visibleCourses.find((c) => !providerView?.providerOnlySlugs.includes(c.slug) && getStatus(c.slug) !== 'complete')?.slug ?? null;
 
   const statusLabel = (slug: string) => {
     const s = getStatus(slug);
@@ -421,6 +426,9 @@ export default function TrainingCourseList({
         const isComplete = status === 'complete';
         const isUpNext = !isComplete && c.slug === firstNotStartedSlug;
         const pct = progressBySlug?.[c.slug]?.percentComplete;
+        const readOnly = providerView?.providerOnlySlugs.includes(c.slug);
+        const progressNote = providerView?.missingSlugs.includes(c.slug) ? providerView.missing
+          : providerView && !isComplete && pct === 100 ? providerView.pending : null;
         const gradePct = progressBySlug?.[c.slug]?.gradePercent;
         const showBar = !isComplete && pct != null && pct > 0 && pct < 100;
         const workforceApModule = isWorkforceApCourse(c);
@@ -452,7 +460,9 @@ export default function TrainingCourseList({
                   Up next →
                 </span>
               ) : null}
-              {isComplete ? (
+              {progressNote ? (
+                <p className="wa-kit-meta">{progressNote}</p>
+              ) : isComplete ? (
                 <>
                   <p
                     style={{
@@ -518,7 +528,7 @@ export default function TrainingCourseList({
               ) : null}
             </div>
             <div className="training-course-card__actions">
-              <span className={chipClass(status, isUpNext)}>{statusLabel(c.slug)}</span>
+              {!progressNote && <span className={chipClass(status, isUpNext)}>{statusLabel(c.slug)}</span>}
               {/* Enroll / Continue / Locked tri-state. The B4B "Enroll" path is
                   gated behind three checks:
                     1. eligibilityApproved — server-truth flag, hides button
@@ -536,7 +546,9 @@ export default function TrainingCourseList({
                        progress as enrolled for UI purposes.
                   Already-complete courses skip all of this — they get the
                   existing "Open in Coursera" review link. */}
-              {workforceApModule ? (
+              {readOnly ? (
+                <span className="wa-kit-meta">{providerView?.readOnly}</span>
+              ) : workforceApModule ? (
                 <Link
                   href={workforceApCourseHref(c.slug, programSlug)}
                   className="btn btn-primary training-course-cta-primary"
@@ -605,7 +617,7 @@ export default function TrainingCourseList({
                   {primaryCta}
                 </TrackedCourseraLaunchLink>
               )}
-              {!isComplete && (
+              {!readOnly && !isComplete && (
                 <button
                   type="button"
                   className="btn btn-outline"

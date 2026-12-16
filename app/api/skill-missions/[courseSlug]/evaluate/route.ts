@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getUser } from '@/lib/auth/server';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
-import { prisma } from '@/lib/db/prisma';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
 import {
   discardMissionArtifact,
@@ -14,13 +13,7 @@ import {
   commitMissionVerdict,
   reserveMissionAttempt,
 } from '@/lib/member/skillMissions';
-import {
-  buildSkillMissionEventKey,
-  parseSkillMissionEventKey,
-  resolveSkillMissionAssignment,
-  resolveSkillMissionForCurriculum,
-} from '@/lib/member/skillMissionCurriculum';
-import { programSlugReadCandidates } from '@/lib/content/programSlug';
+import { checkSkillMissionAccess } from '@/lib/member/skillMissionAccess';
 import type { MissionEvalErrorCode, MissionEvalResponse, MissionResult } from '@/lib/ai/skillMissionEval';
 
 const MAX_ATTEMPTS_PER_DAY = 5;
@@ -81,8 +74,6 @@ export const POST = withApiGuc(
         return fail(parsed.error.errors[0]?.message ?? 'Validation failed', 400);
       }
       const { missionKey, quizAnswers, scenarioResponse } = parsed.data;
-      const requestedMission = parseSkillMissionEventKey(missionKey);
-      if (!requestedMission) return fail('Mission not found', 404, 'mission_not_found');
 
       // Each question must be answered exactly once
       const answeredIndexes = new Set(quizAnswers.map((a) => a.questionIndex));
@@ -92,59 +83,17 @@ export const POST = withApiGuc(
 
       const { courseSlug } = await context.params;
 
-      // 4. Bind the program to the member's enrollment — never to the body
-      const dbUser = await prisma.$transaction((tx) => tx.user.findUnique({
-        where: { id: user.id },
-        select: {
-          enrolledProgram: true,
-          courseEnrollments: {
-            select: { programSlug: true, curriculumVersion: true, isPrimary: true },
-            orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
-          },
-        },
-      }));
-      const assignment = resolveSkillMissionAssignment({
-        enrolledProgram: dbUser?.enrolledProgram,
-        enrollments: dbUser?.courseEnrollments ?? [],
-        requestedProgramSlug: requestedMission.programSlug,
-      });
-      if (!assignment) {
-        return fail('You must be enrolled in a program to attempt skill missions.', 403, 'not_enrolled');
+      // 4–6. Bind the mission to the assigned program/version and saved completion.
+      const access = await checkSkillMissionAccess(user.id, courseSlug, missionKey);
+      if (access.code === 'not_enrolled') {
+        return fail('You must be enrolled in a program to attempt skill missions.', 403, access.code);
       }
-      const { programSlug, curriculumVersion } = assignment;
-
-      // 5. Look up the mission for (enrolled program, course) and verify the
-      //    client is talking about the same mission
-      const resolvedMission = resolveSkillMissionForCurriculum({
-        programSlug,
-        curriculumVersion,
-        missionCourseSlug: courseSlug,
-      });
-      const expectedMissionKey = resolvedMission
-        ? buildSkillMissionEventKey({
-            programSlug,
-            curriculumVersion,
-            missionCourseSlug: resolvedMission.definition.courseSlug,
-          })
-        : null;
-      if (!resolvedMission || expectedMissionKey !== missionKey) {
-        return fail('Mission not found', 404, 'mission_not_found');
+      if (access.code === 'mission_not_found') return fail('Mission not found', 404, access.code);
+      if (access.code === 'course_incomplete') {
+        return fail('Course completion has not been verified.', 403, access.code);
       }
+      const { programSlug, curriculumVersion, resolvedMission } = access;
       const missionDef = resolvedMission.definition;
-
-      // 6. Verify the student has completed this course
-      const progress = await prisma.$transaction((tx) => tx.courseProgress.findFirst({
-        where: {
-          userId: user.id,
-          programSlug: { in: programSlugReadCandidates(programSlug) },
-          courseSlug: { in: resolvedMission.unlockSlugs },
-          status: 'COMPLETED',
-        },
-        select: { id: true },
-      }));
-      if (!progress) {
-        return fail('You must complete this course before attempting its skill mission.', 403, 'course_incomplete');
-      }
 
       // 7. Grade the quiz server-side against the catalog
       const quizCorrectCount = quizAnswers.reduce((count, answer) => {

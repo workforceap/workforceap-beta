@@ -26,14 +26,14 @@ vi.mock('next-intl/server', () => ({
 }));
 vi.mock('@/app/seo', () => ({ buildPageMetadataAsync: vi.fn(async (input: unknown) => input) }));
 vi.mock('@/lib/auth/server', () => ({ getUser: vi.fn() }));
-vi.mock('@/lib/db/prisma', () => ({ prisma: { user: { findUnique: vi.fn() } } }));
+vi.mock('@/lib/member/skillMissionAccess', () => ({ loadAssignedMissionProgress: vi.fn() }));
 vi.mock('@/lib/member/getActiveProgramForDashboard', () => ({ getActiveProgramForDashboard: vi.fn() }));
 vi.mock('@/lib/member/skillMissions', () => ({ loadSkillMissionSummary: vi.fn() }));
 vi.mock('@/components/portal/SkillMissionPanel', () => ({ default: () => <div>Mission panel fixture</div> }));
 
 import SkillMissionsPage, { generateMetadata } from '@/app/(portal)/dashboard/missions/page';
 import { getUser } from '@/lib/auth/server';
-import { prisma } from '@/lib/db/prisma';
+import { loadAssignedMissionProgress } from '@/lib/member/skillMissionAccess';
 import { getActiveProgramForDashboard } from '@/lib/member/getActiveProgramForDashboard';
 import { loadSkillMissionSummary } from '@/lib/member/skillMissions';
 
@@ -53,7 +53,7 @@ describe('/dashboard/missions page', () => {
     vi.clearAllMocks();
     activeLocale.value = 'en';
     vi.mocked(getUser).mockResolvedValue({ id: 'user-1' } as never);
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({ courseProgress: [] } as never);
+    vi.mocked(loadAssignedMissionProgress).mockImplementation(async (_, programSlug) => ({ programSlug, curriculumVersion: 'legacy-v1', completedCourseSlugs: ['verified'] }));
     vi.mocked(loadSkillMissionSummary).mockResolvedValue(null);
   });
 
@@ -63,10 +63,7 @@ describe('/dashboard/missions page', () => {
     render(await SkillMissionsPage());
 
     expect(getActiveProgramForDashboard).toHaveBeenCalledWith({ userId: 'user-1' });
-    // The page's own Prisma read only fetches course progress; enrollment truth
-    // comes from the helper, never from User.enrolledProgram.
-    const select = vi.mocked(prisma.user.findUnique).mock.calls[0]![0]!.select as Record<string, unknown>;
-    expect(select).not.toHaveProperty('enrolledProgram');
+    expect(loadAssignedMissionProgress).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: 'No program enrolled' })).toBeInTheDocument();
     // No program is a first step (choose one); the shell is the one KitEmptyState in a kit card.
     const empty = document.querySelector<HTMLElement>('.wa-kit-empty')!;
@@ -93,7 +90,7 @@ describe('/dashboard/missions page', () => {
     render(await SkillMissionsPage());
 
     expect(loadSkillMissionSummary).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'user-1', programSlug: 'ai-professional-practitioner-certificate', curriculumVersion: 'legacy-v1' }),
+      expect.objectContaining({ userId: 'user-1', programSlug: 'ai-professional-practitioner-certificate', curriculumVersion: 'legacy-v1', completedCourseSlugs: ['verified'] }),
     );
     expect(screen.getByRole('heading', { name: 'No missions for AI Professional Practitioner Certificate yet' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Continue training' })).toHaveAttribute('href', '/dashboard/program');
@@ -164,9 +161,13 @@ describe('/dashboard/missions page', () => {
     expect(loadSkillMissionSummary).not.toHaveBeenCalled();
   });
 
-  it('reads the signed-in member only', async () => {
-    vi.mocked(getActiveProgramForDashboard).mockResolvedValue(view());
+  it.each([true, false])('does not promote progress or staff preview to assignment (noProgram=%s)', async noProgram => {
+    const activeProgramSlug = 'comptia-a-professional-certificate';
+    vi.mocked(getActiveProgramForDashboard).mockResolvedValue(view({ activeProgramSlug, noProgram }));
+    vi.mocked(loadAssignedMissionProgress).mockResolvedValueOnce(null);
     render(await SkillMissionsPage());
-    expect(vi.mocked(prisma.user.findUnique).mock.calls[0]![0]!.where).toEqual({ id: 'user-1' });
+    expect(loadAssignedMissionProgress).toHaveBeenCalledWith('user-1', activeProgramSlug);
+    expect(loadSkillMissionSummary).not.toHaveBeenCalled();
+    expect(screen.getByRole('link', { name: 'Choose program' })).toBeInTheDocument();
   });
 });

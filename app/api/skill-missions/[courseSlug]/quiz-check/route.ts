@@ -2,14 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getUser } from '@/lib/auth/server';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
-import { prisma } from '@/lib/db/prisma';
-import {
-  buildSkillMissionEventKey,
-  parseSkillMissionEventKey,
-  resolveSkillMissionAssignment,
-  resolveSkillMissionForCurriculum,
-} from '@/lib/member/skillMissionCurriculum';
-import { programSlugReadCandidates } from '@/lib/content/programSlug';
+import { checkSkillMissionAccess } from '@/lib/member/skillMissionAccess';
 
 /* Grades a single quiz answer so the mission modal can show instant
    feedback without correctIndex/explanation ever shipping in the page
@@ -47,62 +40,20 @@ export const POST = withApiGuc(
       }
 
       const { courseSlug } = await context.params;
-      const requestedMission = parseSkillMissionEventKey(parsed.data.missionKey);
-      if (!requestedMission) {
-        return NextResponse.json({ error: 'Mission not found' }, { status: 404 });
+      const access = await checkSkillMissionAccess(user.id, courseSlug, parsed.data.missionKey);
+      if (access.code === 'not_enrolled') {
+        return NextResponse.json({ error: 'Not enrolled in a program', code: access.code }, { status: 403 });
       }
-
-      const dbUser = await prisma.$transaction((tx) => tx.user.findUnique({
-        where: { id: user.id },
-        select: {
-          enrolledProgram: true,
-          courseEnrollments: {
-            select: { programSlug: true, curriculumVersion: true, isPrimary: true },
-            orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
-          },
-        },
-      }));
-      const assignment = resolveSkillMissionAssignment({
-        enrolledProgram: dbUser?.enrolledProgram,
-        enrollments: dbUser?.courseEnrollments ?? [],
-        requestedProgramSlug: requestedMission.programSlug,
-      });
-      if (!assignment) {
-        return NextResponse.json({ error: 'Not enrolled in a program' }, { status: 403 });
+      if (access.code === 'mission_not_found') {
+        return NextResponse.json({ error: 'Mission not found', code: access.code }, { status: 404 });
       }
-
-      const resolvedMission = resolveSkillMissionForCurriculum({
-        programSlug: assignment.programSlug,
-        curriculumVersion: assignment.curriculumVersion,
-        missionCourseSlug: courseSlug,
-      });
-      const expectedMissionKey = resolvedMission
-        ? buildSkillMissionEventKey({
-            programSlug: assignment.programSlug,
-            curriculumVersion: assignment.curriculumVersion,
-            missionCourseSlug: resolvedMission.definition.courseSlug,
-          })
-        : null;
-      if (!resolvedMission || expectedMissionKey !== parsed.data.missionKey) {
-        return NextResponse.json({ error: 'Mission not found' }, { status: 404 });
-      }
-      const missionDef = resolvedMission.definition;
-
-      const progress = await prisma.$transaction((tx) => tx.courseProgress.findFirst({
-        where: {
-          userId: user.id,
-          programSlug: { in: programSlugReadCandidates(assignment.programSlug) },
-          courseSlug: { in: resolvedMission.unlockSlugs },
-          status: 'COMPLETED',
-        },
-        select: { id: true },
-      }));
-      if (!progress) {
+      if (access.code === 'course_incomplete') {
         return NextResponse.json(
-          { error: 'You must complete this course before checking its mission quiz.' },
+          { error: 'Course completion has not been verified.', code: access.code },
           { status: 403 },
         );
       }
+      const missionDef = access.resolvedMission.definition;
 
       const question = missionDef.quizQuestions[parsed.data.questionIndex];
       if (!question) {

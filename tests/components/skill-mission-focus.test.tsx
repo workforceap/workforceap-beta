@@ -71,6 +71,34 @@ describe('challenge dialog focus between steps', () => {
     await userEvent.click(screen.getByRole('button', { name: /Ask questions/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not check your answer');
     await waitFor(() => expect(screen.getByRole('button', { name: /Ask questions/ })).toHaveFocus());
+    await userEvent.click(screen.getByRole('button', { name: /Ask questions/ }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Clarify first.');
+  });
+
+  it.each([
+    [401, 'unauthorized'], [403, 'not_enrolled'], [403, 'course_incomplete'], [404, 'mission_not_found'],
+  ] as const)('explains %s %s without grading or prompting for another answer', async (status, code) => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ code }), { status }));
+    renderChallenge(<SkillMissionChallenge mission={mission} initialPhase={1} onClose={vi.fn()} onComplete={vi.fn()} />);
+    const answer = screen.getByRole('button', { name: /Ask questions/ });
+    await userEvent.click(answer);
+    expect(await screen.findByRole('alert')).toHaveTextContent(messages.skillMissions.challenge.errors[code]);
+    expect(screen.queryByRole('button', { name: /Next/ })).toBeNull();
+    expect(answer).toBeDisabled();
+    await userEvent.click(answer);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the draft but blocks resubmission after an eligibility refusal', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, code: 'course_incomplete' }), { status: 403 }));
+    renderChallenge(<SkillMissionChallenge mission={mission} initialPhase={2} onClose={vi.fn()} onComplete={vi.fn()} />);
+    const draft = 'I reviewed the logs and documented a diagnostic sequence.';
+    await userEvent.type(screen.getByRole('textbox'), draft);
+    const submit = screen.getByRole('button', { name: 'Submit for coaching' });
+    await userEvent.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent(messages.skillMissions.challenge.errors.course_incomplete);
+    expect(screen.getByRole('textbox')).toHaveValue(draft);
+    expect(submit).toBeDisabled();
   });
 
   it('lands on the message when a submission fails, so Submit is one Tab away', async () => {

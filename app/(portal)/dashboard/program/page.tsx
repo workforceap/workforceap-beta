@@ -206,7 +206,7 @@ export default async function ProgramPage({
   // unenrolled "choose your program" picker above keeps its own legacy UI.
   if (requestedUi !== 'legacy') {
     const coursePractice = workspaceResult.workspace
-      ? await loadTrainingCoursePractice({ userId: user.id, workspace: workspaceResult.workspace, completedCourseSlugs: [...completedSet] })
+      ? await loadTrainingCoursePractice({ userId: user.id, workspace: workspaceResult.workspace })
           .then((missions) => ({ missions, unavailable: false }))
           .catch(() => ({ missions: [], unavailable: true }))
       : { missions: [], unavailable: false };

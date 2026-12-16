@@ -38,6 +38,15 @@ type QuizQuestion = {
   options: [string, string, string, string];
 };
 
+class MissionAccessError extends Error {}
+
+function accessErrorCode(status: number, code: unknown) {
+  if (status === 401) return 'unauthorized';
+  if (status === 404) return 'mission_not_found';
+  if (status === 403) return code === 'course_incomplete' ? 'course_incomplete' : 'not_enrolled';
+  return null;
+}
+
 type QuizCheckResponse = {
   correct: boolean;
   correctIndex: number;
@@ -257,6 +266,8 @@ function PhaseQuiz({
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
 
+  const [blocked, setBlocked] = useState(false);
+  const alertRef = useRef<HTMLParagraphElement>(null);
   const question = questions[currentQ];
   const questionMounted = useRef(false);
   const questionRef = useRef<HTMLHeadingElement>(null);
@@ -306,7 +317,14 @@ function PhaseQuiz({
           }),
         },
       );
-      if (!res.ok) throw new Error('check failed');
+      if (!res.ok) {
+        const reason = res.status === 403 ? await res.json().catch(() => null) : null;
+        const code = accessErrorCode(res.status, reason?.code);
+        setSelectedThisQ(null);
+        setBlocked(Boolean(code));
+        setCheckError(code ? t(`challenge.errors.${code}`) : t('challenge.checkError'));
+        return;
+      }
       const data = (await res.json()) as QuizCheckResponse;
       setFeedback(data);
       setAnswers((prev) => [
@@ -338,8 +356,9 @@ function PhaseQuiz({
     if (feedback) feedbackRef.current?.focus();
   }, [feedback]);
   useEffect(() => {
-    if (checkError) optionsRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-  }, [checkError]);
+    if (blocked) alertRef.current?.focus();
+    else if (checkError) optionsRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  }, [blocked, checkError]);
 
   return (
     <div className={styles.dialog}>
@@ -380,7 +399,7 @@ function PhaseQuiz({
               key={idx}
               type="button"
               onClick={() => void handleSelect(idx)}
-              disabled={isAnswered || checking}
+              disabled={isAnswered || checking || blocked}
               data-state={state}
               className={cx('wa-kit-focus', styles.option)}
             >
@@ -406,7 +425,7 @@ function PhaseQuiz({
       {/* Checking / error states */}
       {checking && <p className={styles.status}>{t('challenge.checking')}</p>}
       {checkError && (
-        <p role="alert" className={cx(styles.error)}>
+        <p ref={alertRef} tabIndex={-1} role="alert" className={cx('wa-kit-focus', styles.error)}>
           {checkError}
         </p>
       )}
@@ -472,7 +491,8 @@ function PhaseScenario({
   const charCount = trimmed.length;
   const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
   const correctCount = quizAnswers.filter((a) => a.correct).length;
-  const canSubmit = charCount >= MIN_RESPONSE_CHARS;
+  const [blocked, setBlocked] = useState(false);
+  const canSubmit = !blocked && charCount >= MIN_RESPONSE_CHARS;
 
   async function handleSubmit() {
     // A ref, not state: a second click in the same tick must not send a second request.
@@ -483,6 +503,7 @@ function PhaseScenario({
     try {
       await onSubmit(response);
     } catch (err) {
+      setBlocked(err instanceof MissionAccessError);
       setError(
         requestFailureMessage(
           err,
@@ -805,7 +826,10 @@ function ChallengeDialog({
           },
         );
 
-        const data: MissionEvalResponse = await res.json();
+        const data: MissionEvalResponse | null = await res.json().catch(() => null);
+        const refusal = accessErrorCode(res.status, data && !data.ok ? data.code : null);
+        if (refusal) throw new MissionAccessError(t(`challenge.errors.${refusal}`));
+        if (!data || (!res.ok && data.ok)) throw new Error(t('challenge.fallbackError'));
 
         if (!data.ok) {
           // A known reason code reads in the member's language; anything else
