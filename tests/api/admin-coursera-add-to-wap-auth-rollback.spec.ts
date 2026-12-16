@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   createUser: vi.fn(),
   deleteUser: vi.fn(),
   rollback: vi.fn(),
+  findAuthByEmail: vi.fn(),
 }));
 
 vi.mock('next/server', () => ({
@@ -56,6 +57,9 @@ vi.mock('@/lib/supabase-admin', () => ({
 }));
 vi.mock('@/lib/admin/deleteOrphanAuthUser', () => ({
   deleteOrphanAuthUserAfterFailedProvision: mocks.rollback,
+}));
+vi.mock('@/lib/auth/supabaseAdminUsers', () => ({
+  findSupabaseAuthUserByEmail: mocks.findAuthByEmail,
 }));
 vi.mock('@/lib/coursera/b4bClient', () => ({
   listAllUsers: mocks.listAllUsers,
@@ -116,6 +120,7 @@ describe('POST /api/admin/coursera/reconcile/add-to-wap auth rollback', () => {
     mocks.invite.mockResolvedValue({ data: { user: { id: AUTH_ID, email: EMAIL } }, error: null });
     mocks.deleteUser.mockResolvedValue({});
     mocks.rollback.mockResolvedValue(false);
+    mocks.findAuthByEmail.mockResolvedValue(null);
   });
 
   it('refuses an existing mixed-case app user before inviting', async () => {
@@ -143,7 +148,26 @@ describe('POST /api/admin/coursera/reconcile/add-to-wap auth rollback', () => {
     mocks.transaction.mockRejectedValueOnce(new Error('Unique constraint failed'));
     const response = await POST(request() as never);
     expect(response.status).toBe(500);
+    expect(mocks.findAuthByEmail).toHaveBeenCalledExactlyOnceWith(expect.anything(), EMAIL);
     expect(mocks.rollback).toHaveBeenCalledWith(expect.anything(), AUTH_ID);
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('does not roll back Auth when invite succeeds by returning a preexisting unconfirmed user', async () => {
+    mocks.findAuthByEmail.mockResolvedValue({ id: AUTH_ID, email: EMAIL });
+    mocks.transaction.mockRejectedValueOnce(new Error('Unique constraint failed'));
+    const response = await POST(request() as never);
+    expect(response.status).toBe(500);
+    expect(mocks.rollback).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('does not roll back Auth after invite success when the preexisting lookup cannot run', async () => {
+    mocks.findAuthByEmail.mockRejectedValueOnce(new Error('auth listUsers unavailable'));
+    mocks.transaction.mockRejectedValueOnce(new Error('db timeout'));
+    const response = await POST(request() as never);
+    expect(response.status).toBe(500);
+    expect(mocks.rollback).not.toHaveBeenCalled();
     expect(mocks.deleteUser).not.toHaveBeenCalled();
   });
 });

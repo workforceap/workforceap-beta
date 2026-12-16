@@ -55,6 +55,9 @@ vi.mock('@/lib/coursera/b4bClient', () => ({ listPrograms: mocks.listPrograms, l
 vi.mock('@/lib/coursera/b4bBindingSuggestions.server', () => ({ getBindingSuggestions: mocks.getBindingSuggestions }));
 vi.mock('@/lib/coursera/b4bBindingSuggestions', () => ({ renderPatchHint: vi.fn(() => '') }));
 vi.mock('@/lib/supabase-admin', () => ({ getSupabaseAdmin: mocks.getSupabaseAdmin }));
+vi.mock('@/lib/auth/supabaseAdminUsers', () => ({
+  findSupabaseAuthUserByEmail: vi.fn(async () => null),
+}));
 vi.mock('@/lib/coursera/courseKickoff', () => ({ maybeSendCourseKickoffEmail: vi.fn(async () => undefined) }));
 vi.mock('@/lib/auth/passwordReset', () => ({ sendPasswordResetEmail: vi.fn(async () => undefined) }));
 vi.mock('@/lib/coursera/csvImport.server', () => ({

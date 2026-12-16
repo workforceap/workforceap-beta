@@ -31,6 +31,7 @@ import { LEGACY_CURRICULUM_VERSION } from '@/lib/content/programCurriculumManife
 import { upsertEquivalentCourseEnrollment } from '@/lib/member/courseEnrollmentAssignment';
 import { deleteOrphanAuthUserAfterFailedProvision } from '@/lib/admin/deleteOrphanAuthUser';
 import { EXACT_EMAIL_CANDIDATE_LIMIT, pickExactEmailMatch } from '@/lib/db/exactEmailMatch';
+import { findSupabaseAuthUserByEmail } from '@/lib/auth/supabaseAdminUsers';
 
 /**
  * POST /api/admin/coursera/reconcile/add-to-wap
@@ -194,6 +195,18 @@ const bodySchema = z.object({
       const supabase = getSupabaseAdmin();
       const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.workforceap.org';
 
+      // inviteUserByEmail can succeed while returning an existing unconfirmed
+      // Auth user. Only treat the identity as minted when the pre-invite
+      // lookup ran and found no matching id (provisionIntent.ts).
+      let preexistingAuth: Awaited<ReturnType<typeof findSupabaseAuthUserByEmail>> = null;
+      let preexistingAuthLookupFailed = false;
+      try {
+        preexistingAuth = await findSupabaseAuthUserByEmail(supabase, email);
+      } catch (err) {
+        preexistingAuthLookupFailed = true;
+        console.error('[admin/coursera/add-to-wap] preexisting auth lookup failed', err);
+      }
+
       const { data: inviteData, error: inviteError } = await supabase.auth.admin.inviteUserByEmail(email, {
         redirectTo: `${siteUrl}/dashboard`,
         data: { full_name: fullName, source: 'coursera-reconcile' },
@@ -201,7 +214,8 @@ const bodySchema = z.object({
 
       if (!inviteError && inviteData.user) {
         supabaseUserId = inviteData.user.id;
-        createdSupabaseUser = true;
+        createdSupabaseUser =
+          !preexistingAuthLookupFailed && preexistingAuth?.id !== inviteData.user.id;
       } else if (
         inviteError?.message?.toLowerCase().includes('already') ||
         inviteError?.message?.toLowerCase().includes('registered') ||

@@ -24,6 +24,7 @@ import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { crossTenantOK } from '@/lib/tenant/withTenantScope';
 import { classifyFailedAdminMemberProvision } from '@/lib/admin/memberCreateAuthCleanup';
+import { findSupabaseAuthUserByEmail } from '@/lib/auth/supabaseAdminUsers';
 
 const DUPLICATE_EMAIL_ERROR = 'An account with this email already exists.';
 
@@ -142,10 +143,24 @@ const ETHNICITY_OPTIONS = [
     }
 
     const supabase = getSupabaseAdmin();
+
+    // Look up Auth before inviting: inviteUserByEmail can succeed while
+    // returning an existing unconfirmed user (public signup that created Auth
+    // then failed the User write). Rollback must not deleteUser that id.
+    // provisionIntent.ts: only createUser proves this request minted Auth.
+    let preexistingAuth: Awaited<ReturnType<typeof findSupabaseAuthUserByEmail>> = null;
+    let preexistingAuthLookupFailed = false;
+    try {
+      preexistingAuth = await findSupabaseAuthUserByEmail(supabase, email);
+    } catch (err) {
+      preexistingAuthLookupFailed = true;
+      console.error('[admin/members/create] preexisting auth lookup failed', err);
+    }
   
     // Try invite first (sends set-password email). Fall back to createUser if invite not supported.
     let authUser: { id: string; email?: string } | null = null;
     let welcomeEmailSent = false;
+    let adoptedExistingAuth = false;
   
     const { data: inviteData, error: inviteError } = await supabase.auth.admin.inviteUserByEmail(email, {
       redirectTo: `${siteUrl}/dashboard`,
@@ -155,6 +170,9 @@ const ETHNICITY_OPTIONS = [
     if (!inviteError && inviteData.user) {
       authUser = inviteData.user;
       welcomeEmailSent = true;
+      if (preexistingAuth?.id === authUser.id) {
+        adoptedExistingAuth = true;
+      }
     } else if (inviteError?.message?.includes('already') || inviteError?.code === 'user_already_exists') {
       return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 400 });
     } else {
@@ -311,9 +329,11 @@ const ETHNICITY_OPTIONS = [
         return NextResponse.json({ error: 'Failed to create member. Please try again.' }, { status: 500 });
       }
       if (outcome === 'unclaimed') {
-        await supabase.auth.admin.deleteUser(authUserId).catch((cleanupError) => {
-          console.error('Failed to clean up auth user after member DB error:', cleanupError);
-        });
+        if (!adoptedExistingAuth && !preexistingAuthLookupFailed) {
+          await supabase.auth.admin.deleteUser(authUserId).catch((cleanupError) => {
+            console.error('Failed to clean up auth user after member DB error:', cleanupError);
+          });
+        }
         return NextResponse.json({ error: 'Failed to create member. Please try again.' }, { status: 500 });
       }
       // 'continue': the member committed in this org; report success.
