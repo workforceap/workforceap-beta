@@ -93,11 +93,31 @@ export function applicationReportDate(date: string | null): string {
   return date ? new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(date)) + ' Central' : 'Not recorded';
 }
 
+/** E.164 `tel:` target for a US number, or null when the text isn't one. */
+export function telHref(value: string | null | undefined): string | null {
+  const digits = (value ?? '').replace(/\D/g, '');
+  const national = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+  return national.length === 10 ? `tel:+1${national}` : null;
+}
+
+/** Tap-to-call / tap-to-email for contact fields; everything else stays plain escaped text. */
+function reportValueHtml(label: string, value: string): string {
+  const text = escapeHtml(value);
+  if (/phone$/i.test(label)) {
+    const href = telHref(value);
+    return href ? `<a href="${href}">${text}</a>` : text;
+  }
+  if (/email$/i.test(label) && /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(value)) {
+    return `<a href="mailto:${encodeURIComponent(value).replace(/%40/g, '@')}">${text}</a>`;
+  }
+  return text;
+}
+
 export function applicationReportHtml(report: ApplicationReport): string {
   return `<p>Print the attached application report for the applicant’s file. A saved copy is available on their profile.</p>
     <p><strong>Submitted:</strong> ${escapeHtml(applicationReportDate(report.submittedAt))}</p>` +
     report.sections.map((section) => `<h3 style="font-size:16px;margin:18px 0 6px">${escapeHtml(section.title)}</h3>
       <table role="presentation" style="width:100%;border-collapse:collapse">${section.fields.map(({ label, value }) =>
-      `<tr><td style="padding:4px 8px 4px 0;vertical-align:top;width:42%"><strong>${escapeHtml(label)}</strong></td><td style="padding:4px 0;overflow-wrap:anywhere">${escapeHtml(value)}</td></tr>`).join('')}</table>`).join('') +
+      `<tr><td style="padding:4px 8px 4px 0;vertical-align:top;width:42%"><strong>${escapeHtml(label)}</strong></td><td style="padding:4px 0;overflow-wrap:anywhere">${reportValueHtml(label, value)}</td></tr>`).join('')}</table>`).join('') +
     '<p style="font-size:13px">Screening answers are self-reported and do not establish funding approval. Staff filing copy; handle as confidential applicant information.</p>';
 }
