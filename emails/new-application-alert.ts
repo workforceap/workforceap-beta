@@ -3,7 +3,7 @@
  */
 
 import { escapeHtml } from '@/lib/email/escapeHtml';
-import { applicationReportHtml, type ApplicationReport } from '@/lib/apply/applicationReport';
+import { applicationReportHtml, telHref, type ApplicationReport } from '@/lib/apply/applicationReport';
 
 export function newApplicationAlertHtml(params: {
   applicantName: string;
@@ -27,8 +27,10 @@ export function newApplicationAlertHtml(params: {
       (applicationNotes?.trim() ? `<p><strong>Staff routing notes:</strong> ${escapeHtml(applicationNotes).replace(/\n/g, '<br>')}</p>` : '') +
       `<p><strong>Application ID:</strong> ${escapeHtml(applicationId)}</p>`;
   }
-  const phoneLine = applicantPhone?.trim()
-    ? `<p><strong>Phone:</strong> ${escapeHtml(applicantPhone.trim())}</p>`
+  const phone = applicantPhone?.trim();
+  const phoneHref = telHref(phone);
+  const phoneLine = phone
+    ? `<p><strong>Phone:</strong> ${phoneHref ? `<a href="${phoneHref}">${escapeHtml(phone)}</a>` : escapeHtml(phone)}</p>`
     : '';
   const detailsBlock = applicationNotes?.trim()
     ? `<p><strong>Application details:</strong></p>
