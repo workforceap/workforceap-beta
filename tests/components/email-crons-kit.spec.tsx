@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   EmailCronsKit,
+  resolveCronNextAction,
   type AIProviderHealthRow,
   type EmailCronRow,
 } from '@/components/portal/kit/pages/admin-subviews/EmailCronsKit';
@@ -51,7 +52,7 @@ const PROVIDERS: AIProviderHealthRow[] = [
 ];
 
 describe('EmailCronsKit 10-second cockpit', () => {
-  it('renders warning KPI, job summaries, and filters by status', () => {
+  it('renders flat KPI band, job summaries, next-action deep links, filters, and instant search', () => {
     render(
       <EmailCronsKit
         jobs={JOBS}
@@ -62,9 +63,13 @@ describe('EmailCronsKit 10-second cockpit', () => {
       />,
     );
 
-    expect(screen.getAllByText('Warning').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('Healthy')).toBeInTheDocument();
+    expect(screen.getByText('Warnings')).toBeInTheDocument();
+    expect(screen.getAllByText('Failed').length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText('no_skillsets_configured').length).toBeGreaterThan(0);
     expect(screen.getAllByText('SMTP timeout').length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('link', { name: /Configure/ })[0]).toHaveAttribute('href', '/admin/coursera');
+    expect(screen.getAllByRole('link', { name: /Review Queue/ })[0]).toHaveAttribute('href', '/counselor/at-risk');
     expect(screen.getByText('Showing 3 of 3')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Warning · 1' }));
@@ -72,12 +77,28 @@ describe('EmailCronsKit 10-second cockpit', () => {
     expect(screen.queryByText('At-risk alerts')).toBeNull();
     expect(screen.getByText('Showing 1 of 3')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Failing · 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'All · 3' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search jobs and routes' }), {
+      target: { value: 'smtp' },
+    });
     expect(screen.getAllByText('At-risk alerts').length).toBeGreaterThan(0);
     expect(screen.queryByText('Coursera sync')).toBeNull();
+    expect(screen.getByText('Showing 1 of 3')).toBeInTheDocument();
   });
 
-  it('renders decoupled AI provider health rows when provided', () => {
+  it('maps known job ids to safe admin deep links', () => {
+    expect(resolveCronNextAction({ id: 'message-sla-escalation', job: 'SLA', schedule: '4h', lastRun: '1m', status: 'Success' })).toEqual({
+      href: '/admin/messages',
+      label: 'Open Inbox',
+    });
+    expect(resolveCronNextAction({ id: 'wioa-report', job: 'WIOA', schedule: '1mo', lastRun: '2d', status: 'Success' })).toEqual({
+      href: '/admin/reports',
+      label: 'View Reports',
+    });
+    expect(resolveCronNextAction({ id: 'weekly-recap', job: 'Recap', schedule: '7d', lastRun: '1d', status: 'Success' })).toBeNull();
+  });
+
+  it('renders Live AI Provider Routing & Circuit Breakers and AI Failover Ready KPI', () => {
     render(
       <EmailCronsKit
         jobs={JOBS}
@@ -89,11 +110,15 @@ describe('EmailCronsKit 10-second cockpit', () => {
       />,
     );
 
-    expect(screen.getByRole('heading', { name: 'AI Provider Health' })).toBeInTheDocument();
+    expect(screen.getByText('AI Failover Ready')).toBeInTheDocument();
+    expect(screen.getByText('50%')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2 endpoints OK')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Live AI Provider Routing & Circuit Breakers' })).toBeInTheDocument();
+    expect(screen.getByText('2 endpoints active')).toBeInTheDocument();
     expect(screen.getByText('Groq')).toBeInTheDocument();
     expect(screen.getByText('429 rate limit')).toBeInTheDocument();
     expect(screen.getByText('Anthropic')).toBeInTheDocument();
-    expect(screen.getByText('Healthy')).toBeInTheDocument();
+    expect(screen.getAllByText('Healthy').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('Open')).toBeInTheDocument();
     expect(screen.getByText('Unavailable')).toBeInTheDocument();
   });

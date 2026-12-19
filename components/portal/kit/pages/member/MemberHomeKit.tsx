@@ -17,6 +17,7 @@ import { MemberTaskLinkRow, WhatNext } from './MemberTaskRow';
 import MemberAdvisorCard from '@/components/portal/kit/pages/member/MemberAdvisorCard';
 import MemberHandoffSummary from './MemberHandoffSummary';
 import { SyncFreshnessLine, type SyncFreshnessLineProps } from '@/components/portal/kit/SyncFreshnessLine';
+import { LearningLoopStrip, type LearningLoopStep } from '@/components/portal/kit/LearningLoopStrip';
 import type { MemberHandoffEvidence } from '@/lib/member/loadMemberDashboardHome';
 import type { AssignedCounselor } from '@/lib/member/counselorContext';
 import First90DaysCard, { type First90DaysCardProps } from '@/components/portal/First90DaysCard';
@@ -590,12 +591,19 @@ export function MemberHomeKit({
                 </div>
               ) : null}
               <div className={styles.certTop}>
-                <ProgressRing pct={pct} size={72} tone={pct >= 100 ? 'ok' : undefined} label={t('home.courseCompletion')} />
+                <ProgressRing pct={pct} size={76} tone={pct >= 100 ? 'ok' : undefined} label={t('home.courseCompletion')} />
                 <div className={styles.certCopy}>
                   <div className={styles.certTitleRow}>
                     <h3 className={styles.certTitle}>{programTitle ?? t('home.noProgramEnrolled')}</h3>
-                    {programStatus ? <StatusTag tone="info">{programStatus}</StatusTag> : null}
+                    {programStatus ? <StatusTag tone={pct >= 100 ? 'ok' : 'info'}>{programStatus}</StatusTag> : null}
                   </div>
+                  {hasModuleRow ? (
+                    <p className={styles.certCountReadout}>
+                      {moduleDone >= moduleTotal
+                        ? `${moduleDone} of ${moduleTotal} courses complete`
+                        : `${moduleDone} of ${moduleTotal} courses complete · Module ${Math.min(moduleDone + 1, moduleTotal)} of ${moduleTotal}`}
+                    </p>
+                  ) : null}
                   {nextLesson ? (
                     <p className={styles.certMeta}>
                       {t('home.nextLesson')}{' '}
@@ -618,13 +626,6 @@ export function MemberHomeKit({
                       {programTitle ? t('home.noNextModule') : t('home.chooseProgramToStart')}
                     </p>
                   )}
-                  {hasModuleRow && segmentsCompact ? (
-                    <p className={styles.certCountReadout}>
-                      {moduleDone >= moduleTotal
-                        ? `${moduleDone} of ${moduleTotal} complete`
-                        : `Module ${Math.min(moduleDone + 1, moduleTotal)} of ${moduleTotal}`}
-                    </p>
-                  ) : null}
                   {courseraSync ? (
                     <SyncFreshnessLine {...courseraSync} className={styles.certSync} testId="home-coursera-sync" />
                   ) : null}
@@ -689,6 +690,97 @@ export function MemberHomeKit({
                 </Link>
               </div>
             </section>
+
+            {/* Closed-loop Next Best Action journey: Course -> Skill Mission -> AI Resume Studio -> Interview Ready */}
+            {programTitle ? (
+              <section className={cx('wa-kit-card', styles.loopCard)} aria-label="Closed-loop next best action journey">
+                {(() => {
+                  const courseHref = nextLessonHref ?? resolveMemberProgramHref(resumeHref);
+                  const loopSteps: LearningLoopStep[] = [
+                    {
+                      key: 'course',
+                      label: nextLesson ? `Course · ${nextLesson}` : 'Active course',
+                      detail: pct >= 100
+                        ? 'All assigned courses recorded complete.'
+                        : hasModuleRow
+                          ? `${moduleDone} of ${moduleTotal} courses complete.`
+                          : 'Continue your assigned learning path.',
+                      state: pct >= 100 ? 'done' : 'current',
+                      href: pct >= 100 ? undefined : courseHref,
+                      ctaLabel: pct >= 100 ? undefined : 'Open course',
+                    },
+                    {
+                      key: 'mission',
+                      label: 'Skill Mission',
+                      detail: 'Practice real workplace scenarios with AI coaching hints.',
+                      state: pct >= 100 || moduleDone > 0 ? 'current' : 'todo',
+                      href: missionsHref,
+                      ctaLabel: 'Open missions',
+                    },
+                    {
+                      key: 'ai-tool',
+                      label: recommendedTool?.title ?? 'AI Resume Studio',
+                      detail: recommendedTool?.body ?? 'Turn completed courses into tailored resume bullets.',
+                      state: 'todo',
+                      href: recommendedTool?.href ?? resumeStudioHref,
+                      ctaLabel: recommendedTool?.cta ?? 'Build resume',
+                    },
+                    {
+                      key: 'job-ready',
+                      label: 'Interview Ready',
+                      detail: 'Review readiness milestones and advisor check-ins.',
+                      state: 'todo',
+                      href: progressHref,
+                      ctaLabel: 'View readiness',
+                    },
+                  ];
+                  return (
+                    <LearningLoopStrip
+                      heading="Your closed-loop career journey"
+                      steps={loopSteps}
+                      testId="home-learning-loop"
+                    />
+                  );
+                })()}
+              </section>
+            ) : null}
+
+            {/* Hairline-split summary: Skill Missions + AI Career Co-Pilot & Counselor */}
+            {programTitle ? (
+              <section className={cx('wa-kit-card', styles.dualSummary)} aria-label="Skill missions and career support">
+                <div className={styles.dualCell}>
+                  <div className={styles.dualHead}>
+                    <Target size={16} aria-hidden="true" className={styles.dualIconGold} />
+                    <h2 className={styles.dualTitle}>Skill Missions</h2>
+                  </div>
+                  <p className={styles.dualBody}>
+                    Hands-on scenarios unlock as courses complete. Pre-submission AI coaching hints help you sharpen evidence before grading.
+                  </p>
+                  <Link href={missionsHref} className={cx('wa-kit-focus', styles.dualLink)}>
+                    Explore missions <ArrowRight size={14} aria-hidden="true" />
+                  </Link>
+                </div>
+                <div className={cx(styles.dualCell, styles.dualCellDivided)}>
+                  <div className={styles.dualHead}>
+                    <Wand2 size={16} aria-hidden="true" className={styles.dualIconInfo} />
+                    <h2 className={styles.dualTitle}>AI Career Co-Pilot &amp; Counselor</h2>
+                  </div>
+                  <p className={styles.dualBody}>
+                    {advisor?.firstName
+                      ? `AI Interview Coach ready · Message ${advisor.firstName} directly anytime in Counselor Chat.`
+                      : 'AI Interview Coach ready · Message your WorkforceAP counselor directly anytime.'}
+                  </p>
+                  <div className={styles.dualActions}>
+                    <Link href={toolkitHref} className={cx('wa-kit-focus', styles.dualLink)}>
+                      Open AI Tools <ArrowRight size={14} aria-hidden="true" />
+                    </Link>
+                    <Link href={advisor?.messagingHref ?? '/dashboard/messages'} className={cx('wa-kit-focus', styles.dualLinkMuted)}>
+                      Message counselor <ArrowRight size={14} aria-hidden="true" />
+                    </Link>
+                  </div>
+                </div>
+              </section>
+            ) : null}
 
             {/* One quiet row of links. Points, the streak and the ledger live on the
                 Points page now (the only route that shows them to a signed-in member);

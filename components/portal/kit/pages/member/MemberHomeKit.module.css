@@ -121,6 +121,94 @@
 .certSync {
   margin-top: 6px;
 }
+
+/* Closed-loop Next Best Action journey */
+.loopCard {
+  padding: 20px 24px;
+}
+
+/* Hairline-split Skill Missions + AI Career Co-Pilot summary */
+.dualSummary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  overflow: hidden;
+}
+@media (min-width: 768px) {
+  .dualSummary {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+.dualCell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 20px 24px;
+  min-width: 0;
+}
+.dualCellDivided {
+  border-top: 1px solid var(--wa-border);
+}
+@media (min-width: 768px) {
+  .dualCellDivided {
+    border-top: 0;
+    border-left: 1px solid var(--wa-border);
+  }
+}
+.dualHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dualIconGold {
+  color: var(--wa-gold-dark);
+  flex-shrink: 0;
+}
+.dualIconInfo {
+  color: var(--wa-info-dark);
+  flex-shrink: 0;
+}
+.dualTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--wa-text);
+  line-height: 1.3;
+}
+.dualBody {
+  margin: 0;
+  font-size: var(--wa-type-meta);
+  color: var(--wa-muted);
+  line-height: 1.5;
+  flex: 1;
+}
+.dualActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+.dualLink,
+.dualLinkMuted {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: var(--wa-type-meta);
+  font-weight: 600;
+  text-decoration: none;
+}
+.dualLink {
+  color: var(--wa-accent-text);
+}
+.dualLinkMuted {
+  color: var(--wa-text);
+}
+.dualLink:hover,
+.dualLinkMuted:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .certSwitch {
   display: grid;
   gap: 6px;
