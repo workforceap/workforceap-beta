@@ -13,6 +13,7 @@ vi.mock('@/lib/db/prisma', () => ({ prisma: {
   aIToolResult: { findMany: h.ai }, userCertification: { count: async () => 0 },
   jobApplication: { findMany: async () => [], count: async () => 0 },
   application: { findMany: async () => [], count: async () => 0 },
+  memberEvent: { findMany: async () => [] },
 } }));
 vi.mock('@/lib/tenant/organization', () => ({ getActorOrganizationId: h.org }));
 vi.mock('@/lib/admin/applicantTriageLoad', () => ({ loadApplicantTriageByUserIds: async () => new Map() }));
@@ -23,6 +24,7 @@ import { getAdminCommandCenter } from '@/lib/admin/commandCenter';
 import { getCounselorCommandCenter } from '@/lib/counselor/commandCenter';
 import { matchesWhere } from '@/tests/helpers/prismaWhereMatches';
 import { confirmedCurrentProgramAssignmentsSql } from '@/lib/reporting/currentProgramAssignment';
+import { SYSTEM_ONLY_MEMBER_EVENT_NAMES } from '@/lib/member/systemMemberEvents';
 
 const now = new Date('2026-09-19T12:00:00Z');
 const row = (overrides: Partial<PersistedAtRiskMember> = {}): PersistedAtRiskMember => ({
@@ -48,9 +50,9 @@ beforeEach(() => {
 describe('persisted risk selection contract', () => {
   it('selects active saved cases, distinct before paging, with stable severity/update/id ordering', async () => {
     const result = await loadPersistedAtRiskMembers({ organizationId: 'org-1' }, { limit: 25, offset: 25 });
-    expect(result).toEqual({ total: 43, rows: [row()] });
+    expect(result).toEqual({ total: 43, rows: [{ ...row(), pendingHitlOutreach: null }] });
     const query = riskQueries()[0];
-    expect(query.values).toEqual([...confirmedCurrentProgramAssignmentsSql().values, ...MEMBER_ONLY_EXCLUDED_EMAILS, ...MEMBER_ONLY_EXCLUDED_EMAIL_PATTERNS, 'open', 'acknowledged', 'escalated', 0, 'org-1', 25, 25]);
+    expect(query.values).toEqual([...confirmedCurrentProgramAssignmentsSql().values, ...MEMBER_ONLY_EXCLUDED_EMAILS, ...MEMBER_ONLY_EXCLUDED_EMAIL_PATTERNS, 'open', 'acknowledged', 'escalated', 0, 'org-1', 25, 25, ...SYSTEM_ONLY_MEMBER_EVENT_NAMES]);
     // Member-role accounts only: the KPI must agree with the /admin attention tile (number audit S2).
     expect(query.sql).toContain(memberOnlySqlJoin().sql.replace(/\s+/g, ' ').trim());
     expect(query.sql).toMatch(/PARTITION BY a.user_id ORDER BY a.score DESC, a.updated_at DESC, a.id ASC/);
@@ -92,7 +94,7 @@ describe('persisted risk selection contract', () => {
 
   it('only includes resolved cases when explicitly requesting history', async () => {
     await loadPersistedAtRiskMembers({ organizationId: 'org-1' }, { limit: 20, threshold: 50, status: 'resolved' });
-    expect(riskQueries()[0].values).toEqual([...confirmedCurrentProgramAssignmentsSql().values, ...MEMBER_ONLY_EXCLUDED_EMAILS, ...MEMBER_ONLY_EXCLUDED_EMAIL_PATTERNS, 'resolved', 50, 'org-1', 20, 0]);
+    expect(riskQueries()[0].values).toEqual([...confirmedCurrentProgramAssignmentsSql().values, ...MEMBER_ONLY_EXCLUDED_EMAILS, ...MEMBER_ONLY_EXCLUDED_EMAIL_PATTERNS, 'resolved', 50, 'org-1', 20, 0, ...SYSTEM_ONLY_MEMBER_EVENT_NAMES]);
   });
 
   it('retains the full member total for an empty page and propagates read failures', async () => {

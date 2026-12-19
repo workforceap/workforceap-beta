@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   enrollmentFindMany: vi.fn(),
   rollupFindMany: vi.fn(),
   progressGroupBy: vi.fn(),
+  courseraGroupBy: vi.fn(),
   userFindMany: vi.fn(),
   userUpdateMany: vi.fn(),
 }));
@@ -13,6 +14,7 @@ vi.mock('@/lib/db/prisma', () => ({
     courseEnrollment: { findMany: mocks.enrollmentFindMany },
     memberProgramProgress: { findMany: mocks.rollupFindMany },
     courseProgress: { groupBy: mocks.progressGroupBy },
+    courseraCourseProgress: { groupBy: mocks.courseraGroupBy },
     user: {
       findMany: mocks.userFindMany,
       updateMany: mocks.userUpdateMany,
@@ -44,9 +46,11 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
         userId: USER_ID,
         programSlug: CANONICAL_PROGRAM,
         curriculumVersion: LEGACY_CURRICULUM_VERSION,
+        user: { courseraEnrollmentApproved: true },
       },
     ]);
     mocks.progressGroupBy.mockResolvedValue([]);
+    mocks.courseraGroupBy.mockResolvedValue([]);
     mocks.userUpdateMany.mockResolvedValue({ count: 1 });
   });
 
@@ -93,6 +97,14 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
         averagePercent: 100,
       },
     ]);
+    // Verified stale Coursera activity (older than stale cutoff, not unmapped zero-row).
+    mocks.progressGroupBy.mockResolvedValue([
+      {
+        userId: USER_ID,
+        programSlug: CANONICAL_PROGRAM,
+        _max: { lastUpdatedAt: new Date('2026-01-01T00:00:00.000Z') },
+      },
+    ]);
     mocks.userFindMany.mockResolvedValue([
       { id: USER_ID, staleTrainingDetectedAt: null },
     ]);
@@ -116,12 +128,14 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
           userId: USER_ID,
           programSlug: CANONICAL_PROGRAM,
           curriculumVersion: LEGACY_CURRICULUM_VERSION,
+          user: { courseraEnrollmentApproved: true },
         },
         {
           id: 'enrollment-b',
           userId: USER_ID,
           programSlug: SECOND_PROGRAM,
           curriculumVersion: LEGACY_CURRICULUM_VERSION,
+          user: { courseraEnrollmentApproved: true },
         },
       ]);
       mocks.rollupFindMany.mockResolvedValue(
@@ -143,8 +157,19 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
                 programSlug: CANONICAL_PROGRAM,
                 _max: { lastUpdatedAt: new Date() },
               },
+              {
+                userId: USER_ID,
+                programSlug: SECOND_PROGRAM,
+                _max: { lastUpdatedAt: new Date('2026-01-01T00:00:00.000Z') },
+              },
             ]
-          : [],
+          : [
+              {
+                userId: USER_ID,
+                programSlug: SECOND_PROGRAM,
+                _max: { lastUpdatedAt: new Date('2026-01-01T00:00:00.000Z') },
+              },
+            ],
       );
       mocks.userFindMany.mockResolvedValue([
         { id: USER_ID, staleTrainingDetectedAt: new Date('2026-08-01T00:00:00.000Z') },
@@ -175,18 +200,26 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
       userId: `member-${String(index).padStart(4, '0')}`,
       programSlug: CANONICAL_PROGRAM,
       curriculumVersion: LEGACY_CURRICULUM_VERSION,
+      user: { courseraEnrollmentApproved: true },
     }));
     const finalEnrollment = {
       id: 'enrollment-0500',
       userId: 'member-0500',
       programSlug: CANONICAL_PROGRAM,
       curriculumVersion: LEGACY_CURRICULUM_VERSION,
+      user: { courseraEnrollmentApproved: true },
     };
     mocks.enrollmentFindMany
       .mockResolvedValueOnce(firstPage)
       .mockResolvedValueOnce([finalEnrollment]);
     mocks.rollupFindMany.mockResolvedValue([]);
-    mocks.progressGroupBy.mockResolvedValue([]);
+    mocks.progressGroupBy.mockResolvedValue(
+      [...firstPage, finalEnrollment].map((enrollment) => ({
+        userId: enrollment.userId,
+        programSlug: CANONICAL_PROGRAM,
+        _max: { lastUpdatedAt: new Date('2026-01-01T00:00:00.000Z') },
+      })),
+    );
     mocks.userFindMany.mockResolvedValue(
       [...firstPage, finalEnrollment].map((enrollment) => ({
         id: enrollment.userId,
