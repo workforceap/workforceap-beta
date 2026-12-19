@@ -27,7 +27,9 @@ import { prisma } from '@/lib/db/prisma';
 import {
   aggregateFunderOutcomes,
   computeWageGainSummary,
+  countValidatedCompletersForPeriod,
   funderMemberWhere,
+  programCompletionOccurredAt,
   verifiedPlacementWhere,
   VERIFIED_CERT_STATUS,
   type FunderMemberFixture,
@@ -156,6 +158,10 @@ describe('Funder outcome single source of truth & parity', () => {
         },
       ],
       memberProgramProgress: m.memberProgramProgress,
+      courseProgress: Array.from({ length: m.memberProgramProgress[0]?.coursesCompleted ?? 0 }, (_, i) => ({
+        programSlug: PROGRAM_SLUG,
+        completedAt: new Date(PERIOD_START.getTime() + i * 3600_000),
+      })),
       placementRecord: m.placementRecord
         ? { id: `pr-${m.id}`, startDateVerified: m.placementRecord.startDateVerified }
         : null,
@@ -230,6 +236,92 @@ describe('Funder outcome single source of truth & parity', () => {
     const weeksSql = rawSqls.find((s) => s.includes('AVG(EXTRACT(EPOCH'));
     expect(medianSql).toContain('pr.start_date_verified = true');
     expect(weeksSql).toContain('pr.start_date_verified = true');
+  });
+
+  it('dates program completion from the Nth course completedAt, not rollup lastUpdatedAt', () => {
+    const spec = {
+      canonicalSlug: PROGRAM_SLUG,
+      totalCourses: 3,
+      storageValues: [PROGRAM_SLUG],
+    };
+    const january = new Date('2026-01-10T00:00:00.000Z');
+    const february = new Date('2026-02-10T00:00:00.000Z');
+    const march = new Date('2026-03-10T00:00:00.000Z');
+    expect(
+      programCompletionOccurredAt(spec, [
+        { programSlug: PROGRAM_SLUG, completedAt: january },
+        { programSlug: PROGRAM_SLUG, completedAt: february },
+        { programSlug: PROGRAM_SLUG, completedAt: march },
+      ]),
+    ).toEqual(march);
+    expect(
+      programCompletionOccurredAt(spec, [
+        { programSlug: PROGRAM_SLUG, completedAt: january },
+        { programSlug: PROGRAM_SLUG, completedAt: february },
+      ]),
+    ).toBeNull();
+  });
+
+  it('does not recount a historical completer when only the rollup was refreshed this month', async () => {
+    const completedLastMonth = Array.from({ length: TOTAL_COURSES }, (_, i) => ({
+      programSlug: PROGRAM_SLUG,
+      completedAt: new Date(Date.UTC(2026, 8, 1, 12, i, 0)),
+    }));
+    vi.mocked(prisma.user.findMany).mockResolvedValue([
+      {
+        id: 'historical-completer',
+        enrolledProgram: PROGRAM_SLUG,
+        courseEnrollments: [
+          {
+            programSlug: PROGRAM_SLUG,
+            curriculumVersion: LEGACY_CURRICULUM_VERSION,
+            isPrimary: true,
+            enrolledAt: new Date('2026-08-01T00:00:00.000Z'),
+          },
+        ],
+        memberProgramProgress: [{ programSlug: PROGRAM_SLUG, coursesCompleted: TOTAL_COURSES }],
+        courseProgress: completedLastMonth,
+      },
+    ] as never);
+
+    const recounted = await countValidatedCompletersForPeriod({
+      organizationId: 'org-1',
+      start: PERIOD_START,
+      end: PERIOD_END,
+    });
+    expect(recounted.totalCompleters).toBe(0);
+
+    const findWhere = vi.mocked(prisma.user.findMany).mock.calls[0]?.[0] as {
+      where: { courseProgress?: { some: { completedAt?: unknown; status?: string } } };
+    };
+    expect(findWhere.where.courseProgress?.some).toMatchObject({
+      status: 'COMPLETED',
+      completedAt: { gte: PERIOD_START, lte: PERIOD_END },
+    });
+    expect(JSON.stringify(findWhere.where)).not.toContain('lastUpdatedAt');
+  });
+
+  it('counts a legacy enrolledProgram completer who finished the required courses in the period', async () => {
+    vi.mocked(prisma.user.findMany).mockResolvedValue([
+      {
+        id: 'legacy-completer',
+        enrolledProgram: PROGRAM_SLUG,
+        courseEnrollments: [],
+        memberProgramProgress: [{ programSlug: PROGRAM_SLUG, coursesCompleted: TOTAL_COURSES }],
+        courseProgress: Array.from({ length: TOTAL_COURSES }, (_, i) => ({
+          programSlug: PROGRAM_SLUG,
+          completedAt: new Date(PERIOD_START.getTime() + i * 3600_000),
+        })),
+      },
+    ] as never);
+
+    const counted = await countValidatedCompletersForPeriod({
+      organizationId: 'org-1',
+      start: PERIOD_START,
+      end: PERIOD_END,
+    });
+    expect(counted.totalCompleters).toBe(1);
+    expect(counted.byProgram.get(PROGRAM_SLUG)).toBe(1);
   });
 
   it('ignores non-positive and missing wages when computing wage gains', () => {
