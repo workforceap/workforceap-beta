@@ -43,7 +43,7 @@ const vercelScheduleByPath = new Map(vercelCrons.map((c) => [c.path, c.schedule]
  * decision (job-alerts is a member email in the M08 lane). This list may only
  * shrink.
  */
-const SCHEDULED_BUT_NOT_IN_REGISTRY = ['/api/cron/job-alerts', '/api/cron/retention-decisions'];
+const SCHEDULED_BUT_NOT_IN_REGISTRY: string[] = [];
 
 test('vercel.json schedules each cron path once', () => {
   assert.deepEqual(duplicates(vercelCrons.map((c) => c.path)), []);

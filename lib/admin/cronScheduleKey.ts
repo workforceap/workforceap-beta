@@ -39,6 +39,7 @@ export const CRON_JOB_NAME_BY_PATH: Readonly<Record<string, string | null>> = {
   '/api/cron/onboarding-stalls': 'cron_onboarding_stalls',
   '/api/cron/employer-pending-applicants': 'cron_employer_pending_applicants',
   '/api/cron/job-expiry': 'cron_job_expiry',
+  '/api/cron/message-sla-escalation': 'cron_message_sla_escalation',
   '/api/cron/retention-decisions': 'cron_retention_decisions',
   '/api/cron/job-alerts': 'cron_job_alerts',
   // No `cron_` prefix: WORKFLOW_KEY = 'milestone_cascade_draft' / '..._expire'.

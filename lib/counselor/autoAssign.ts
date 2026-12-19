@@ -79,17 +79,29 @@ async function findActiveAssignment(
 }
 
 /**
- * A member who arrived through a partner (has a `PartnerReferral` row) is
- * the partner's caseload, not the WorkforceAP self-serve pool. Owner decision
- * 2026-09-19: "self service are just wap counselors" — partner-referred
- * members are left for the partner (or an explicit admin assignment).
+ * A member who arrived through a partner (has a `PartnerReferral` row) belongs
+ * to the partner's caseload ONLY when that partner actually has an active
+ * counselor to serve them. If the partner has zero active counselors, fall
+ * through to the org's WAP staff pool so the member is never left orphaned
+ * without an owner.
  */
-async function hasPartnerReferral(memberId: string): Promise<boolean> {
+async function hasActivePartnerCounselor(memberId: string): Promise<{
+  hasReferral: boolean;
+  hasActivePartnerCounselor: boolean;
+}> {
   const referral = await prisma.partnerReferral.findFirst({
     where: { memberId },
-    select: { id: true },
+    select: { partnerId: true },
   });
-  return referral !== null;
+  if (!referral) return { hasReferral: false, hasActivePartnerCounselor: false };
+  const activeCount = await prisma.counselor.count({
+    where: {
+      partnerId: referral.partnerId,
+      active: true,
+      user: { deletedAt: null },
+    },
+  });
+  return { hasReferral: true, hasActivePartnerCounselor: activeCount > 0 };
 }
 
 /**
@@ -175,7 +187,8 @@ export async function ensureSelfServeCounselorAssigned(input: {
     return { assigned: false, counselorUserId: null, reason: 'staff_account' };
   }
 
-  if (await hasPartnerReferral(input.memberId)) {
+  const partnerState = await hasActivePartnerCounselor(input.memberId);
+  if (partnerState.hasReferral && partnerState.hasActivePartnerCounselor) {
     return { assigned: false, counselorUserId: null, reason: 'partner_referred' };
   }
 

@@ -29,6 +29,7 @@ import {
 } from '@/lib/content/programs';
 import { LEGACY_CURRICULUM_VERSION } from '@/lib/content/programCurriculumManifest';
 import { upsertEquivalentCourseEnrollment } from '@/lib/member/courseEnrollmentAssignment';
+import { ensureSelfServeCounselorAssigned } from '@/lib/counselor/autoAssign';
 import { deleteOrphanAuthUserAfterFailedProvision } from '@/lib/admin/deleteOrphanAuthUser';
 import { EXACT_EMAIL_CANDIDATE_LIMIT, pickExactEmailMatch } from '@/lib/db/exactEmailMatch';
 
@@ -371,6 +372,11 @@ const bodySchema = z.object({
         userId: result.id,
         courseraEmail: email,
       });
+
+      await ensureSelfServeCounselorAssigned({
+        memberId: result.id,
+        organizationId: actorOrgId,
+      }).catch((err) => console.error('[reconcile/add-to-wap] auto-assign failed:', err));
 
       // Sprint R3 — fire-and-forget kickoff email (idempotent per enrollment row).
       if (result.enrollmentId && programSlug) {

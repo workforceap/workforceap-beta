@@ -41,6 +41,7 @@ import { invalidateLearnerProgressCacheForEmail } from '@/lib/coursera/learnerPr
 import { getMilestonesCrossed, trackLearningMilestoneServer } from '@/lib/analytics/track';
 import { extractGradebookCourseScoreScaled } from '@/lib/coursera/courseGradeDisplay';
 import { upsertEquivalentCourseEnrollment } from '@/lib/member/courseEnrollmentAssignment';
+import { ensureSelfServeCounselorAssigned } from '@/lib/counselor/autoAssign';
 import {
   matchLearningPathReport,
   resolveReportCollection,
@@ -563,6 +564,12 @@ export async function syncUserFromB4B(args: {
       } else {
         updatedEnrollments += 1;
       }
+    }
+    if (seededEnrollments > 0 || updatedEnrollments > 0) {
+      await ensureSelfServeCounselorAssigned({
+        memberId: args.wapUserId,
+        organizationId: args.orgId,
+      }).catch((err) => console.warn('[syncUserFromB4B] auto-assign failed:', err instanceof Error ? err.message : err));
     }
     primaryProgramSlug = primaryPlan.primaryProgramSlug;
 
