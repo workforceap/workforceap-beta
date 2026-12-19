@@ -226,6 +226,8 @@ type OperationalCourseSnapshot = {
   name: string;
   hours: number;
   description: string;
+  courseraSlug?: string;
+  courseraCourseId?: string;
 };
 
 /**
@@ -267,6 +269,95 @@ const LEGACY_OPERATIONAL_COURSES: Readonly<Record<string, readonly OperationalCo
   ],
 };
 
+/**
+ * Live Coursera Learning Path operational course lists where Enterprise
+ * delivery contains more courses than the verbatim TWC filing PDF.
+ *
+ * For Net+Sec+ (`cybersecurity-professional-certificate-google`):
+ * - TWC filing (`shared/programSyllabi.ts` + `marketing/src/data/programs.ts`)
+ *   stays strictly locked to the 14-row, 160-hour signed PDF
+ *   (`sourceSha256: 22f28a7d1e174054d5d7226b559b7ccaeddd885d8f77cfcf78f7a05289af6da2`)
+ *   so `/programs/price-list` and `lib/billing/twoStage/**` never drift from
+ *   the regulatory filing.
+ * - Live Coursera delivery (collection `81uci`, Learning Path
+ *   `gCtwKvPFS36rcCrzxSt-Yg`) contains all 18 courses below: the 13 shared
+ *   courses, 3 Google Cybersecurity courses omitted from the PDF (Automate
+ *   Cybersecurity Tasks with Python, Tools of the Trade: Linux and SQL, Sound
+ *   the Alarm: Detection and Response), and the 2 separate Infosec exam-prep
+ *   courses (CompTIA Network+, CompTIA Security+ 701) that the PDF collapsed
+ *   into row 14.
+ * - Keeping the app operational list locked to all 18 courses prevents
+ *   inflated early percentages (10/14 = 71% vs 10/18 = 56%; 13/14 = 93% vs
+ *   13/18 = 72%), eliminates the unreachable 93% ceiling, and ensures all 18
+ *   courses launch, reconcile, unlock Skill Missions, and celebrate completion
+ *   accurately at 18/18 = 100%. Planned hours remain scaled to 160 total
+ *   (proportional to Coursera duration hours) to match the program syllabus.
+ *   Do NOT "fix" this back to 14 rows without updating Coursera collection
+ *   `81uci` and obtaining a matching TWC amendment.
+ *
+ * For CompTIA A+ (`comptia-a-professional-certificate`) and Digital Marketing
+ * & E-Commerce (`digital-marketing-e-commerce-google`):
+ * - TWC filings (`shared/programSyllabi.ts` + `marketing/src/data/programs.ts`)
+ *   remain strictly locked to their signed PDFs (160h each).
+ * - Live Coursera collections `JpPZG` (10 courses, incl. `pG5HkGel…`) and
+ *   `pzskj` (11 courses; Coursera dropped *Make the Sale* and added 5 live
+ *   courses) both carry a WorkforceAP `Lab, Project, and Test Preparation` row
+ *   at the end to preserve Mike's 2026-09-20 denominator rule and the existing
+ *   syllabus-index `COURSE_SLUG_REMAP` anchors (A+ #5/#9, DM #5).
+ * - Planned hours remain scaled to each TWC PDF's exact clockHours + labHours
+ *   (A+: 83 + 77 = 160h; DM: 102 + 58 = 160h) via largest-remainder scaling of
+ *   Coursera `durationHours`.
+ */
+const LIVE_OPERATIONAL_COURSES: Readonly<Record<string, readonly OperationalCourseSnapshot[]>> = {
+  'comptia-a-professional-certificate': [
+    { name: 'Technical Support Fundamentals', hours: 14, description: 'Introduction to Information Technology — computer hardware, the Internet, computer software, troubleshooting, and customer service.' },
+    { name: 'IT Fundamentals and Hardware Essentials', hours: 9, description: 'Identify and install key PC hardware components. Understand the role of BIOS, RAM, and CPU and their impact on system performance.' },
+    { name: 'Foundations of IT and Core Hardware Components', hours: 12, description: 'In-depth understanding of key IT concepts and the critical hardware components that power modern computers — preparing for the CompTIA A+ certification.' },
+    { name: 'Foundations of Computer Hardware and Storage', hours: 5, description: 'A solid foundation in computer hardware and mass storage technologies, focused on concepts critical to passing the CompTIA A+ exams.' },
+    { name: 'Operating Systems and Network Fundamentals', hours: 11, description: 'Comprehensive understanding of operating systems and networking essentials, including installations across Windows 10/11, macOS, and Linux.', courseraSlug: 'packt-operating-systems-and-networking-fundamentals-bokjh', courseraCourseId: 'RP5nqGeBEe-ZVAr_5CUYPw' },
+    { name: 'Networking, Peripherals, and Wireless Technologies', hours: 8, description: 'Identify and configure essential peripheral devices for optimal system performance, troubleshoot displays, and install graphics cards.' },
+    { name: 'Advanced Networking, Security, and IT Operations', hours: 6, description: 'Configure wireless access points (WAPs), secure connections with encryption, and troubleshoot wireless issues in home and enterprise environments.' },
+    { name: 'CompTIA Practice', hours: 5, description: 'Geared towards anyone preparing for the CompTIA A+ exam — focused on computer support and helpdesk learning techniques.' },
+    { name: 'Practice Exams for CompTIA A+ Certification', hours: 6, description: 'Comprehensively prepare for the exam with expert-designed cheat sheets and two simulated mock exams.', courseraSlug: 'practice-exam-for-comptia-a', courseraCourseId: 'bbLUnmLQEe66xBLRCmM3Cw' },
+    { name: 'Advanced Networking, Virtualization, and IT Security', hours: 7, description: 'Live Coursera collection JpPZG course covering advanced networking, virtualization concepts, and IT security practices supporting CompTIA A+ readiness.' },
+    { name: 'Lab, Project, and Test Preparation', hours: 77, description: 'Hands-on labs, project work, and test preparation supporting all program competencies.' },
+  ],
+  'digital-marketing-e-commerce-google': [
+    { name: 'Foundations of Digital Marketing and E-Commerce', hours: 13, description: 'Explore entry-level jobs in digital marketing and e-commerce and identify the roles and functions those jobs play within an organization.' },
+    { name: 'Attract and Engage Customers with Digital Marketing', hours: 13, description: 'Attract and engage customers online using SEO, SEM, and display ads. Explore the marketing funnel and how to guide customers through each stage.' },
+    { name: 'From Likes to Leads: Interact with Customers Online', hours: 13, description: 'Create effective social media marketing strategies. Build a strong online presence as part of any digital marketing plan.' },
+    { name: 'Think Outside the Inbox: Email Marketing', hours: 10, description: 'Run a successful email marketing campaign — connect with customers, boost engagement, drive sales, and build loyalty.' },
+    { name: 'Assess for Success: Market Analytics and Measurement', hours: 12, description: 'Use marketing analytics tools and practices. Analyze data from websites, marketing channels, and online stores to understand customer behavior.', courseraSlug: 'assess-for-success', courseraCourseId: 'FOu5AXsIEeynSxJpnIcphQ' },
+    { name: 'Social Media and Digital Marketing Fundamentals', hours: 7, description: 'Live Coursera collection pzskj course covering core social media platforms, audience engagement, and integrated digital marketing fundamentals.' },
+    { name: 'Social Media Content and Strategy', hours: 6, description: 'Live Coursera collection pzskj course covering social media content planning, creative formats, publishing workflows, and campaign strategy.' },
+    { name: 'Strategic Digital Marketing: Digital Marketing Channels', hours: 4, description: 'Live Coursera collection pzskj course evaluating paid, owned, and earned digital marketing channels and how they work together across the funnel.' },
+    { name: 'Satisfaction Guaranteed: Develop Customer Loyalty Online', hours: 7, description: 'Strategies for building customer loyalty in e-commerce, w/ tools to develop client relationships.' },
+    { name: 'SEO and Content Optimization for Digital Marketing', hours: 11, description: 'Live Coursera collection pzskj course covering search engine optimization, keyword strategy, on-page structure, and content performance.' },
+    { name: 'Digital Marketing with AI', hours: 6, description: 'Live Coursera collection pzskj course applying generative AI workflows to content ideation, campaign personalization, and marketing operations.' },
+    { name: 'Lab, Project, and Test Preparation', hours: 58, description: 'Hands-on labs, project work, and test preparation supporting all program competencies.' },
+  ],
+  'cybersecurity-professional-certificate-google': [
+    { name: 'Introduction to Networking', hours: 2, description: 'Phase 1 (Net+): Ethernet technology basics and how data is forwarded across an Ethernet network. Establishes shared vocabulary for everything that follows.' },
+    { name: 'Networking Fundamentals', hours: 12, description: 'Phase 1 (Net+): Master network theory, internet infrastructure, basic network security, management, and structured troubleshooting — the core competencies measured on the CompTIA Network+ exam.' },
+    { name: 'Network Foundations and Addressing', hours: 11, description: 'Phase 1 (Net+): Design efficient network architectures for both small and enterprise environments. IP addressing, subnetting, and architecture trade-offs.' },
+    { name: 'CCNA Foundations – Networking Basics and Cisco IOS Essentials', hours: 8, description: 'Phase 1 (Net+): Foundational understanding of the OSI and TCP/IP networking models and how Cisco IOS implements them.' },
+    { name: 'TCP/IP and Advanced Topics', hours: 4, description: 'Phase 1 (Net+): In-depth study of the TCP/IP protocol suite — ports, services, encapsulation, and protocol-level troubleshooting.' },
+    { name: 'Basics of Cisco Networking', hours: 5, description: 'Phase 1 (Net+): Hands-on Cisco device configuration — switching, routing fundamentals, and command-line operations on enterprise networking equipment.' },
+    { name: 'Networking, Peripherals, and Wireless Technologies', hours: 10, description: 'Phase 1 (Net+): Wireless networking standards, peripheral configuration, and the integration points between end-user devices and the network.' },
+    { name: 'Networking in Google Cloud: Network Security', hours: 2, description: 'Bridge Phase: Modern cloud networking — VPCs, firewall rules, Cloud Armor, Identity-Aware Proxy, and hybrid/multi-cloud connectivity.' },
+    { name: 'Foundations of Cybersecurity', hours: 8, description: 'Phase 2 (Sec+): Recognize core cybersecurity analyst competencies, identify how attacks impact business operations, explain security ethics, and identify common analyst tools — including an introduction to SIEM platforms.' },
+    { name: 'Connect and Protect: Networks and Network Security', hours: 9, description: 'Phase 2 (Sec+): Apply networking knowledge to defense — secure networks against intrusion tactics, apply system hardening, and configure VPNs, firewalls, and segmentation.' },
+    { name: 'Play It Safe: Manage Security Risks', hours: 8, description: 'Phase 2 (Sec+): Examine how organizations use security frameworks (NIST CSF, ISO 27001) and controls to protect operations. Use SIEM tools and incident-response playbooks.' },
+    { name: 'Automate Cybersecurity Tasks with Python', hours: 13, description: 'Phase 2 (Sec+): Use Python scripting, regular expressions, file I/O, and automation logic to parse logs, streamline analyst workflows, and scale security operations.' },
+    { name: 'Tools of the Trade: Linux and SQL', hours: 12, description: 'Phase 2 (Sec+): Build hands-on command-line fluency in Linux and query security access logs using SQL filters, joins, and aggregations.' },
+    { name: 'Assets, Threats, and Vulnerabilities', hours: 11, description: 'Phase 2 (Sec+): Classify assets, analyze attack surfaces, identify threats (social engineering, malware, web exploits), and summarize threat modeling — including the MITRE ATT&CK framework and cryptography fundamentals.' },
+    { name: 'Sound the Alarm: Detection and Response', hours: 9, description: 'Phase 2 (Sec+): Monitor alerts with SIEM and packet analyzers, triage incidents, follow incident-response playbooks, and document containment and recovery steps.' },
+    { name: 'Put It to Work: Prepare for Cybersecurity Jobs', hours: 5, description: 'Phase 3: Determine when and how to escalate incidents, engage with the cybersecurity community, and prepare for interviews.' },
+    { name: 'CompTIA Network+', hours: 11, description: 'Phase 3 (Exam Prep): Targeted CompTIA Network+ (N10-009) exam preparation covering networking concepts, infrastructure, operations, security, and troubleshooting.' },
+    { name: 'CompTIA Security+ 701', hours: 20, description: 'Phase 3 (Exam Prep): Targeted CompTIA Security+ (SY0-701) exam preparation covering general security concepts, threats and vulnerabilities, security architecture, operations, and governance.' },
+  ],
+};
+
 function mkProgram(
   title: string,
   category: string,
@@ -305,7 +396,8 @@ function mkProgram(
   // operational snapshot outranks both — see LEGACY_OPERATIONAL_COURSES.
   const curriculum = syllabus ? undefined : getProgramCurriculum(slug);
   const legacyOperationalCourses = LEGACY_OPERATIONAL_COURSES[slug];
-  const operationalCourses = legacyOperationalCourses ?? syllabus?.courses;
+  const liveOperationalCourses = LIVE_OPERATIONAL_COURSES[slug];
+  const operationalCourses = legacyOperationalCourses ?? liveOperationalCourses ?? syllabus?.courses;
   const normalizeCourseName = (name: string) =>
     name
       .toLowerCase()
@@ -412,7 +504,9 @@ export const PROGRAMS: Program[] = [
     courses: digitalLiteracyCatalogCourses(DIGITAL_LITERACY_PROGRAM_SLUG),
   },
   mkProgram('IT Support Professional Certificate (IBM)', 'it-cyber', 'IT & Cybersecurity', '#ad2c4d', '💻', '3-5 months, 10 hrs/week', ['Help desk', 'Hardware', 'Software', 'Customer service'], ['Introduction to Technical Support', 'Introduction to Hardware and Operating Systems', 'Introduction to Software, Programming, and Databases', 'Introduction to Networking and Storage', 'Introduction to Cybersecurity Essentials', 'Introduction to Cloud Computing', 'Technical Support Case Studies and Capstone Project'], 'IBM', 10, undefined, 'WIOA', { es: 'ai-subtitles', pt: 'full', fr: 'ai-subtitles' }),
-  mkProgram('IT Support and Entry-level Cybersecurity Certificate (IBM)', 'it-cyber-entry', 'IT & Cybersecurity', '#ad2c4d', '🛡️', '3-5 months, 10 hrs/week', ['Help desk', 'Networking', 'Security fundamentals', 'Incident response'], ['IT Support Foundations', 'Computer Hardware and Operating Systems', 'Networking Fundamentals', 'Cybersecurity Essentials', 'Entry-Level Security Operations', 'Career Preparation for IT and Cybersecurity'], 'IBM', 10, 'it-support-and-entry-level-cyber-security-certificate', 'WIOA', { es: 'ai-subtitles', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
+  // Collection tEMYo has 12 discovered Coursera courses (learningPathId still pending capture from admin UI);
+  // defaultHours=10 sums to 120h placeholder until a TWC syllabus PDF is supplied.
+  mkProgram('IT Support and Entry-level Cybersecurity Certificate (IBM)', 'it-cyber-entry', 'IT & Cybersecurity', '#ad2c4d', '🛡️', '3-5 months, 10 hrs/week', ['Help desk', 'Networking', 'Security fundamentals', 'Incident response'], [], 'IBM', 10, 'it-support-and-entry-level-cyber-security-certificate', 'WIOA', { es: 'ai-subtitles', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
   mkProgram('AI Practitioner Professional Certificate (AWS)', 'ai-software', 'AI & Software Dev', '#8b4a9b', '🤖', '3-5 months, 10 hrs/week', ['AI/ML', 'Generative AI', 'AI ethics', 'NLP'], ['Introduction to Artificial Intelligence (AI)', 'Artificial Intelligence: An Overview', 'Introduction to Digital Transformation Part 1', 'AI For All', 'AI Concepts and Strategy', 'Generative AI for Everyone', 'Machine Learning for All', 'AI Ethics and Governance', 'Natural Language Processing', 'Computer Vision Fundamentals', 'AI for Healthcare', 'AI Product Management', 'Reinforcement Learning', 'AI Capstone Project', 'AI Practitioner Cert Prep', 'Emerging AI Technologies'], 'Amazon Web Services', 10, 'ai-practitioner-professional-certificate-aws', 'WIOA', { es: 'ai-subtitles', pt: 'full', fr: 'none' }),
   mkProgram('AI and Software Developer Professional Certificate (IBM)', 'ai-software', 'AI & Software Dev', '#8b4a9b', '🤖', '3-5 months, 10 hrs/week', ['Software engineering', 'Python', 'React', 'Cloud'], ['Introduction to Software Engineering', 'Introduction to HTML, CSS, & JavaScript', 'Getting Started with Git and GitHub', 'Python for Data Science, AI & Development', 'Developing Front-End Apps with React', 'Developing Back-End Apps with Node.js and Express', 'Django Application Development with SQL and Databases', 'Introduction to Containers w/ Docker, Kubernetes & OpenShift', 'Application Development using Microservices and Serverless', 'Software Developer Career Guide and Interview Preparation'], 'IBM', 10, 'software-developer-professional-certificate-ibm', 'WIOA', { es: 'ai-subtitles', pt: 'full', fr: 'none' }),
   mkProgram('Project Management Professional Certificate (Microsoft)', 'business', 'Business', '#a47f38', '💼', '3-5 months, 10 hrs/week', ['Agile', 'Scrum', 'MS Project', 'Risk management'], ['Project Management Foundations', 'Initiating and Planning Projects', 'Project Scheduling and Cost Management', 'Managing Project Risks, Changes and Stakeholders', 'Project Leadership, Communication and Stakeholder Management', 'Agile Project Management', 'Microsoft Project & Power BI for Project Managers', 'Project Management Capstone'], 'Microsoft', 10, undefined, 'WIOA', { es: 'full', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
@@ -420,11 +514,11 @@ export const PROGRAMS: Program[] = [
   mkProgram('Database Administrator (DBA) Professional Certificate (IBM)', 'cloud-data', 'Cloud & Data', '#a47f38', '📊', '3-5 months, 10 hrs/week', ['SQL', 'Database administration', 'Data engineering', 'Backup & recovery'], ['What is Data Science?', 'Tools for Data Science', 'Data Science Methodology', 'Python for Data Science, AI & Development', 'Python Project for Data Science', 'Databases and SQL for Data Science with Python', 'Data Analysis with Python', 'Data Visualization with Python', 'Machine Learning with Python', 'Applied Data Science Capstone'], 'IBM', 10, 'data-science-professional-certificate-ibm', 'WIOA', { es: 'ai-subtitles', pt: 'full', fr: 'ai-subtitles' }),
   mkProgram('AWS Cloud Technology Certificate', 'cloud-data', 'Cloud & Data', '#2b7bb9', '☁️', '3-5 months, 10 hrs/week', ['AWS', 'Cloud architecture', 'DevOps', 'Python'], ['Introduction to Information Technology and AWS Cloud', 'Providing Technical Support for AWS Workloads', 'Developing Applications in Python on AWS', 'Skills for Working as an AWS Cloud Consultant', 'DevOps on AWS and Project Management', 'Automation in the AWS Cloud', 'Data Analytics and Databases on AWS', 'Capstone: Following the AWS Well Architected Framework'], 'Amazon Web Services', 10, 'aws-cloud-technology-amazon', 'WIOA', { es: 'ai-subtitles', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
   mkProgram('IT Automation with Python Certificate (Google)', 'it-cyber', 'IT & Cybersecurity', '#ad2c4d', '💻', '3-5 months, 10 hrs/week', ['Python', 'Git', 'Bash', 'APIs', 'IT automation'], ['Crash Course on Python', 'Using Python to Interact with the Operating System', 'Introduction to Git and GitHub', 'Troubleshooting and Debugging Techniques', 'Configuration Management and the Cloud', 'Automating Real-World Tasks with Python'], 'Google', 10, 'it-automation-with-python-google', 'WIOA', { es: 'full', pt: 'full', fr: 'ai-subtitles' }),
-  mkProgram('CompTIA A+ Professional Certificate (CompTIA A+)', 'it-cyber', 'IT & Cybersecurity', '#ad2c4d', '🛡️', '3-5 months, 10 hrs/week', ['Hardware', 'Networking', 'Security', 'OS'], ['IT Fundamentals and Hardware Essentials', 'Networking, Peripherals, and Wireless Technologies', 'Advanced Networking, Virtualization, and IT Security', 'Foundations of Computer Hardware and Storage', 'Operating Systems and Networking Fundamentals', 'Advanced Networking, Security, and IT Operations', 'Practice Exams for CompTIA A+ Core 1 & Core 2'], 'CompTIA', 10, 'comptia-a-professional-certificate', 'WIOA', { es: 'subtitles', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
+  mkProgram('CompTIA A+ Professional Certificate (CompTIA A+)', 'it-cyber', 'IT & Cybersecurity', '#ad2c4d', '🛡️', '3-5 months, 10 hrs/week', ['Hardware', 'Networking', 'Security', 'OS'], [], 'CompTIA', 10, 'comptia-a-professional-certificate', 'WIOA', { es: 'subtitles', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
   mkProgram('CompTIA Net+ Professional Certificate (CompTIA Net+)', 'it-cyber', 'IT & Cybersecurity', '#ad2c4d', '🛡️', '3-5 months, 10 hrs/week', ['Networking', 'TCP/IP', 'Cisco', 'Wireless'], ['Introduction to Networking', 'Networking Fundamentals', 'Introduction to Contemporary Operating Systems and Hardware', 'Introduction to Networking and Storage', 'Basics of Cisco Networking', 'CCNA Foundations', 'TCP/IP and Advanced Topics', 'Operating Systems and Networking Fundamentals', 'Network Foundations and Addressing'], 'CompTIA', 10, 'comptia-network-professional-certificate', 'WIOA', { es: 'ai-subtitles', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
-  mkProgram('CompTIA Sec+ Professional Certificate (CompTIA Sec+)', 'it-cyber', 'IT & Cybersecurity', '#ad2c4d', '🛡️', '3-5 months, 10 hrs/week', ['Network security', 'Risk management', 'Cryptography'], ['Network Security', 'Introduction to Network Security', 'System and Network Security', 'Computer Networks and Network Security'], 'CompTIA', 10, 'comptia-security-professional-certificate', 'WIOA', { es: 'ai-subtitles', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
-  mkProgram('Networking and Cybersecurity Professional Certificate (CompTIA Net+, Sec+)', 'it-cyber', 'IT & Cybersecurity', '#ad2c4d', '🛡️', '3-5 months, 10 hrs/week (164 contact hours total)', ['Networking', 'Network security', 'Incident response', 'SIEM'], ['Introduction to Networking', 'Networking Fundamentals', 'Network Foundations and Addressing', 'CCNA Foundations: Networking Basics and Cisco IOS Essentials', 'TCP/IP and Advanced Topics', 'Basics of Cisco Networking', 'Networking, Peripherals, and Wireless Technologies', 'Networking in Google Cloud: Network Security', 'Foundations of Cybersecurity', 'Connect and Protect: Networks and Network Security', 'Play It Safe: Manage Security Risks', 'Assets, Threats, and Vulnerabilities', 'Sound the Alarm: Detection and Response', 'Put It to Work: Prepare for Cybersecurity Jobs', 'CompTIA Network+ and Security+ Exam Practice'], 'Google', 10, 'cybersecurity-professional-certificate-google', 'WIOA', { es: 'full', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
-  mkProgram('Digital Marketing & E-Commerce Professional Certificate (Google)', 'business', 'Business', '#a47f38', '💼', '3-5 months, 10 hrs/week', ['SEO', 'SEM', 'Email marketing', 'Analytics'], ['Foundations of Digital Marketing and E-commerce', 'Attract and Engage Customers with Digital Marketing', 'From Likes to Leads: Interact with Customers Online', 'Think Outside the Inbox: Email Marketing', 'Assess for Success: Marketing Analytics and Measurement', 'Make the Sale: Build, Launch, and Manage E-commerce Stores', 'Satisfaction Guaranteed: Develop Customer Loyalty Online'], 'Google', 10, 'digital-marketing-e-commerce-google', 'WIOA', { es: 'full', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
+  mkProgram('CompTIA Sec+ Professional Certificate (CompTIA Sec+)', 'it-cyber', 'IT & Cybersecurity', '#ad2c4d', '🛡️', '3-5 months, 10 hrs/week', ['Network security', 'Risk management', 'Cryptography'], [], 'CompTIA', 10, 'comptia-security-professional-certificate', 'WIOA', { es: 'ai-subtitles', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
+  mkProgram('Networking and Cybersecurity Professional Certificate (CompTIA Net+, Sec+)', 'it-cyber', 'IT & Cybersecurity', '#ad2c4d', '🛡️', '3-5 months, 10 hrs/week', ['Networking', 'Network security', 'Incident response', 'SIEM'], [], 'Google', 10, 'cybersecurity-professional-certificate-google', 'WIOA', { es: 'full', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
+  mkProgram('Digital Marketing & E-Commerce Professional Certificate (Google)', 'business', 'Business', '#a47f38', '💼', '3-5 months, 10 hrs/week', ['SEO', 'SEM', 'Email marketing', 'Analytics'], [], 'Google', 10, 'digital-marketing-e-commerce-google', 'WIOA', { es: 'full', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
   mkProgram('User Experience & Interface Design Professional Certificate', 'business', 'Business', '#a47f38', '💼', '3-5 months, 10 hrs/week', ['User research', 'Wireframing', 'Figma', 'Prototyping'], ['Foundations of User Experience (UX) Design', 'Start the UX Design Process: Empathize, Define, and Ideate', 'Build Wireframes and Low-Fidelity Prototypes', 'Conduct UX Research and Test Early Concepts', 'Create High-Fidelity Designs and Prototypes in Figma', 'Build Dynamic User Interfaces (UI) for Websites', 'Design a User Experience for Social Good & Prepare for Jobs', 'Lab, Project, and Test Preparation'], 'Google', 10, 'ux-design-professional-certificate-google', 'WIOA', { es: 'full', pt: 'ai-subtitles', fr: 'ai-subtitles' }),
   mkProgram(
     'Medical Billing, Coding, and Health Information Technician Certificate (MBCHIT)',
@@ -459,7 +553,15 @@ export const PROGRAMS: Program[] = [
   ),
   mkProgram('Certified Production Technician (CPT)', 'manufacturing', 'Manufacturing', '#1a1a1a', '🏭', '3-5 months, 10 hrs/week', ['Safety', 'Quality practices', 'Manufacturing processes', 'Maintenance awareness'], ['Introduction to Manufacturing', 'Blueprint Reading and Technical Drawing', 'Machining and CNC Operations', 'Welding Fundamentals', 'Quality Control and Inspection', 'Safety and OSHA Compliance', 'Lean Manufacturing Principles', 'Production Technology Capstone'], 'MSSC / NAM', 10, undefined, 'WIOA', { es: 'none', pt: 'none', fr: 'none' }),
   mkProgram('Certified Logistics Technician (CLT)', 'manufacturing', 'Manufacturing', '#1a1a1a', '🏭', '3-5 months, 10 hrs/week', ['Logistics fundamentals', 'Safety', 'Inventory', 'Material handling', 'Transportation'], ['Introduction to Supply Chain Management', 'Inventory Management and Control', 'Transportation and Distribution', 'Warehouse Operations', 'Procurement and Vendor Management', 'Supply Chain Technology and SAP', 'Global Supply Chain and Trade', 'CLT Certification Preparation'], 'MSSC / NAM', 10, undefined, 'WIOA', { es: 'none', pt: 'none', fr: 'none' }),
-  mkProgram('Core Construction', 'manufacturing', 'Construction & Trades', '#1a1a1a', '🏗️', '5 hours per section', ['OSHA-10', 'Blueprint reading', 'Construction fundamentals'], ['Introduction to Construction Industry', 'Blueprint Reading and Construction Math', 'Construction Safety and OSHA-10', 'Hand and Power Tools', 'Concrete and Masonry Fundamentals', 'Carpentry and Framing Basics', 'Electrical and Plumbing Basics', 'Construction Readiness Capstone'], 'OSHA-10 / Grant', 10, 'core-construction-training-certificate', 'WIOA', { es: 'none', pt: 'none', fr: 'none' }),
+  (() => {
+    const base = mkProgram('Core Construction', 'manufacturing', 'Construction & Trades', '#1a1a1a', '🏗️', '5 hours per section', ['OSHA-10', 'Blueprint reading', 'Construction fundamentals'], ['Introduction to Construction Industry', 'Blueprint Reading and Construction Math', 'Construction Safety and OSHA-10', 'Hand and Power Tools', 'Concrete and Masonry Fundamentals', 'Carpentry and Framing Basics', 'Electrical and Plumbing Basics', 'Construction Readiness Capstone'], 'OSHA-10 / Grant', 10, 'core-construction-training-certificate', 'WIOA', { es: 'none', pt: 'none', fr: 'none' });
+    // Non-Coursera OSHA-10 / Grant track: mark all 8 courses explicitly as
+    // WorkforceAP-delivered so portal launch routes open in-platform modules.
+    return {
+      ...base,
+      courses: base.courses.map((course) => ({ ...course, kind: 'workforceap' as const })),
+    };
+  })(),
 ];
 
 /** Canonical number of training tracks in the public catalog (keep stats + hero aligned). */

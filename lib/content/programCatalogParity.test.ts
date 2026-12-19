@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { PROGRAMS as APP_PROGRAMS } from './programs';
 import { PROGRAMS as MARKETING_PROGRAMS } from '../../marketing/src/data/programs';
 import { getProgramSyllabus } from '../../shared/programSyllabi';
+import { CURATED_COLLECTIONS } from './coursera/curatedCollections';
+import { normalizeCourseraCourseId } from './programCurriculumManifest';
 import { programFundingRequiresConfirmation, publicProgramFundingCopy, publicProgramFundingLabel } from '../../marketing/src/data/programFunding';
 
 /**
@@ -30,6 +32,15 @@ const sharedSlugs = [...marketingBySlug.keys()];
 const FROZEN_OPERATIONAL_PROGRAMS = new Set([
   'data-analytics-professional-certificate-google',
   'data-science-professional-certificate-ibm',
+]);
+// Marketing stays strictly locked to the signed TWC PDFs (160h each); the app
+// portal runs the live Coursera Learning Path collections (plus Mike's
+// 2026-09-20 WorkforceAP Lab row where the syllabus carries one), scaled to the
+// same 160h total so progress, launches, and Skill Missions match Coursera.
+const LIVE_COURSERA_COLLECTION_OVERRIDES = new Map([
+  ['cybersecurity-professional-certificate-google', '81uci'],
+  ['comptia-a-professional-certificate', 'JpPZG'],
+  ['digital-marketing-e-commerce-google', 'pzskj'],
 ]);
 
 test('October catalog funding exclusions change public claims without changing enrollment policy', () => {
@@ -101,6 +112,28 @@ for (const slug of sharedSlugs) {
       assert.deepEqual(projectCourses(marketingProgram), syllabus.courses.map(({ name, hours }) => ({
         name, estimatedHours: hours,
       })));
+      return;
+    }
+    const collectionId = LIVE_COURSERA_COLLECTION_OVERRIDES.get(slug);
+    if (collectionId) {
+      const syllabus = getProgramSyllabus(slug);
+      assert.ok(syllabus, `expected an approved syllabus for ${slug}`);
+      assert.deepEqual(projectCourses(marketingProgram), syllabus.courses.map(({ name, hours }) => ({
+        name, estimatedHours: hours,
+      })));
+      const collection = CURATED_COLLECTIONS.find((row) => row.collectionId === collectionId);
+      assert.ok(collection, `expected curated collection ${collectionId} for ${slug}`);
+      const appCourseraIds = appProgram.courses
+        .map((course) => normalizeCourseraCourseId(course.courseraCourseId))
+        .filter((id): id is string => Boolean(id));
+      const curatedIds = collection.courses.map((course) => normalizeCourseraCourseId(course.courseId));
+      if (slug === 'cybersecurity-professional-certificate-google') {
+        assert.deepEqual(appCourseraIds, curatedIds);
+      } else {
+        // CompTIA A+ keeps COURSE_SLUG_REMAP positions #5/#9 and both A+/DM keep
+        // their unbound WorkforceAP Lab row, so compare the live Coursera ID set.
+        assert.deepEqual([...appCourseraIds].sort(), [...curatedIds].sort());
+      }
       return;
     }
     assert.deepEqual(projectCourses(marketingProgram), projectCourses(appProgram));

@@ -69,7 +69,23 @@ describe('TWC syllabus source lock', () => {
           description: course.description,
         })),
       );
-      if (!nextProgram?.curriculumMigrationPending) {
+      if (slug === 'cybersecurity-professional-certificate-google') {
+        // Operational app catalog follows the 18-course live Coursera collection (81uci)
+        // while the TWC filing / marketing surface stays locked to the 14-row PDF above.
+        expect(nextProgram?.courses).toHaveLength(18);
+        expect(nextProgram?.courses.reduce((sum, course) => sum + course.estimatedHours, 0)).toBe(syllabus.totalHours);
+        expect(nextProgram?.courses.every((course) => Boolean(course.courseraCourseId && course.courseraSlug))).toBe(true);
+      } else if (slug === 'comptia-a-professional-certificate') {
+        // Live Coursera collection JpPZG (10 courses) + unbound WorkforceAP Lab row (77h) = 11 rows / 160h.
+        expect(nextProgram?.courses).toHaveLength(11);
+        expect(nextProgram?.courses.reduce((sum, course) => sum + course.estimatedHours, 0)).toBe(syllabus.totalHours);
+        expect(nextProgram?.courses.filter((course) => Boolean(course.courseraCourseId && course.courseraSlug))).toHaveLength(10);
+      } else if (slug === 'digital-marketing-e-commerce-google') {
+        // Live Coursera collection pzskj (11 courses, Make the Sale dropped) + unbound WorkforceAP Lab row (58h) = 12 rows / 160h.
+        expect(nextProgram?.courses).toHaveLength(12);
+        expect(nextProgram?.courses.reduce((sum, course) => sum + course.estimatedHours, 0)).toBe(syllabus.totalHours);
+        expect(nextProgram?.courses.filter((course) => Boolean(course.courseraCourseId && course.courseraSlug))).toHaveLength(11);
+      } else if (!nextProgram?.curriculumMigrationPending) {
         expect(nextProgram?.courses.map(({ name, estimatedHours, description }) => ({ name, estimatedHours, description }))).toEqual(
           syllabus.courses.map((course) => ({
             name: course.name,
@@ -89,7 +105,8 @@ describe('TWC syllabus source lock', () => {
     expect(management?.curriculumMigrationPending).toBe(true);
     expect(management?.courses).toHaveLength(13);
     expect(management?.courses[0]).toMatchObject({
-      slug: 'data-analytics-professional-certificate-google-course-1',
+      slug: 'introduction-to-management-consulting',
+      courseraCourseId: '1psdSVOIEeyc0w4h2jEFEQ',
       name: 'Introduction to Management Consulting',
       estimatedHours: 5,
     });
@@ -97,7 +114,8 @@ describe('TWC syllabus source lock', () => {
     expect(dba?.courses).toHaveLength(9);
     expect(dba?.courses[0]).toMatchObject({ slug: 'what-is-datascience', name: 'What is Data Science?' });
     expect(dba?.courses[7]).toMatchObject({
-      slug: 'data-science-professional-certificate-ibm-course-8',
+      slug: 'relational-database-administration',
+      courseraCourseId: 'XXZBGc97EeufchLeGgZGZQ',
       name: 'Relational Database Administration (DBA)',
     });
   });
