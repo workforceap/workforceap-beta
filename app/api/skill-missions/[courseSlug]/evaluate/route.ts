@@ -16,11 +16,12 @@ import {
 } from '@/lib/member/skillMissions';
 import {
   buildSkillMissionEventKey,
+  isCurriculumVersionMismatch,
   parseSkillMissionEventKey,
   resolveSkillMissionAssignment,
   resolveSkillMissionForCurriculum,
 } from '@/lib/member/skillMissionCurriculum';
-import { programSlugReadCandidates } from '@/lib/content/programSlug';
+import { isSkillMissionCourseUnlocked } from '@/lib/member/skillMissionCompletion';
 import type { MissionEvalErrorCode, MissionEvalResponse, MissionResult } from '@/lib/ai/skillMissionEval';
 
 const MAX_ATTEMPTS_PER_DAY = 5;
@@ -74,11 +75,11 @@ export const POST = withApiGuc(
       try {
         rawBody = await request.json();
       } catch {
-        return fail('Invalid JSON', 400);
+        return fail('Invalid JSON', 400, 'invalid_request');
       }
       const parsed = bodySchema.safeParse(rawBody);
       if (!parsed.success) {
-        return fail(parsed.error.errors[0]?.message ?? 'Validation failed', 400);
+        return fail(parsed.error.errors[0]?.message ?? 'Validation failed', 400, 'invalid_request');
       }
       const { missionKey, quizAnswers, scenarioResponse } = parsed.data;
       const requestedMission = parseSkillMissionEventKey(missionKey);
@@ -87,7 +88,7 @@ export const POST = withApiGuc(
       // Each question must be answered exactly once
       const answeredIndexes = new Set(quizAnswers.map((a) => a.questionIndex));
       if (answeredIndexes.size !== 3) {
-        return fail('Each quiz question must be answered exactly once.', 400);
+        return fail('Each quiz question must be answered exactly once.', 400, 'invalid_request');
       }
 
       const { courseSlug } = await context.params;
@@ -113,6 +114,14 @@ export const POST = withApiGuc(
       }
       const { programSlug, curriculumVersion } = assignment;
 
+      if (isCurriculumVersionMismatch({ requested: requestedMission, assignment, routeCourseSlug: courseSlug })) {
+        return fail(
+          'Your program curriculum was updated. Reload this page to continue with the latest mission.',
+          409,
+          'curriculum_version_mismatch',
+        );
+      }
+
       // 5. Look up the mission for (enrolled program, course) and verify the
       //    client is talking about the same mission
       const resolvedMission = resolveSkillMissionForCurriculum({
@@ -132,17 +141,17 @@ export const POST = withApiGuc(
       }
       const missionDef = resolvedMission.definition;
 
-      // 6. Verify the student has completed this course
-      const progress = await prisma.$transaction((tx) => tx.courseProgress.findFirst({
-        where: {
-          userId: user.id,
-          programSlug: { in: programSlugReadCandidates(programSlug) },
-          courseSlug: { in: resolvedMission.unlockSlugs },
-          status: 'COMPLETED',
-        },
-        select: { id: true },
-      }));
-      if (!progress) {
+      // 6. Verify the student has completed this course (reconciling CourseProgress
+      //    by slug/courseId, CourseraCourseProgress, and cached B4B fallback).
+      const unlocked = await isSkillMissionCourseUnlocked({
+        userId: user.id,
+        programSlug,
+        resolvedMission,
+        userEmail: user.email ?? null,
+        allowB4BFallback: true,
+        b4bTimeoutMs: 1200,
+      });
+      if (!unlocked) {
         return fail('You must complete this course before attempting its skill mission.', 403, 'course_incomplete');
       }
 

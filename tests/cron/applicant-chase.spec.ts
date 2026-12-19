@@ -135,7 +135,15 @@ describe('GET /api/cron/applicant-followup', () => {
       { gte: new Date(NOW.getTime() - 23 * DAY), lte: new Date(NOW.getTime() - 20 * DAY) },
     ]);
     for (const [args] of vi.mocked(prisma.application.findMany).mock.calls) {
-      expect((args as { where: { status: string } }).where.status).toBe('PENDING');
+      const where = (args as { where: { status: string; user: Record<string, unknown> } }).where;
+      expect(where.status).toBe('PENDING');
+      expect(where.user).toEqual(expect.objectContaining({
+        deletedAt: null,
+        notificationsReminders: true,
+        enrolledProgram: null,
+        courseraEnrollmentApproved: false,
+        courseEnrollments: { none: {} },
+      }));
     }
   });
 

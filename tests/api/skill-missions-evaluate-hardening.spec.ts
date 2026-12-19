@@ -28,6 +28,7 @@ vi.mock('@/lib/db/prisma', () => ({
     $executeRaw: vi.fn(async () => 0),
     user: { findUnique: vi.fn() },
     courseProgress: { findFirst: vi.fn() },
+    courseraCourseProgress: { findFirst: vi.fn() },
     memberEvent: { count: vi.fn(), create: vi.fn(), findFirst: vi.fn() },
   },
 }));
@@ -428,14 +429,28 @@ describe('POST /api/skill-missions/[courseSlug]/quiz-check gates', () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue({ enrolledProgram: null, courseEnrollments: [] } as any);
     const res = await check(quizRequest());
     expect(res.status).toBe(403);
-    expect(JSON.stringify(await res.json())).not.toContain('correctIndex');
+    const body = await res.json();
+    expect(body.code).toBe('not_enrolled');
+    expect(JSON.stringify(body)).not.toContain('correctIndex');
   });
 
   it('reveals no answer before the course is complete', async () => {
     vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.courseraCourseProgress.findFirst).mockResolvedValue(null);
     const res = await check(quizRequest());
     expect(res.status).toBe(403);
-    expect(JSON.stringify(await res.json())).not.toContain('correctIndex');
+    const body = await res.json();
+    expect(body.code).toBe('course_incomplete');
+    expect(JSON.stringify(body)).not.toContain('correctIndex');
+  });
+
+  it('unlocks quiz-check from CourseraCourseProgress completion when CourseProgress slug is missing', async () => {
+    vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.courseraCourseProgress.findFirst).mockResolvedValue({ id: 'coursera-row-1' } as any);
+    const res = await check(quizRequest());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(typeof body.correct).toBe('boolean');
   });
 
   it('grades one answer after the course is complete and writes nothing', async () => {

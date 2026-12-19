@@ -28,16 +28,6 @@ function isLabRow(course: { name: string }): boolean {
 }
 const UNBOUND_PROVIDER_ROWS: ReadonlyArray<{ program: string; name: string; reason: string }> = [
   {
-    program: 'cybersecurity-professional-certificate-google',
-    name: 'CompTIA Network+ and Security+ Exam Practice',
-    reason: 'one syllabus row spans two catalog courses (CompTIA Network+ _jlsu7N_EfChNw6iIZDwyw and Security+ 701 bfGb13eJEe-cBRK_mZB3Bw); a single id would credit half the row',
-  },
-  {
-    program: 'digital-marketing-e-commerce-google',
-    name: 'Make the Sale: Build, Launch, and Manage E-commerce Stores',
-    reason: 'no course by this title in lib/content/courseraDiscoveredCatalog.ts for this program (regenerate with scripts/backfill-coursera-courseids.cjs before binding)',
-  },
-  {
     program: 'data-analytics-professional-certificate-google',
     name: 'Introduction to Management Consulting',
     reason: 'no course by this title in lib/content/courseraDiscoveredCatalog.ts for this program (regenerate with scripts/backfill-coursera-courseids.cjs before binding)',

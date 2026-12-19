@@ -419,6 +419,13 @@
   color: var(--wa-danger-text);
 }
 
+.errorActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

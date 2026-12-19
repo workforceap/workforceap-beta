@@ -283,4 +283,27 @@ describe('Skill Mission curriculum-version mutation gates', () => {
     expect(res.status).toBe(404);
     expect(prisma.courseProgress.findFirst).not.toHaveBeenCalled();
   });
+
+  it('returns 409 curriculum_version_mismatch when a stale mission key targets the assigned program and course', async () => {
+    const courseSlug = 'data-analytics-course-1';
+    const staleLegacyKey = `${PROGRAM}:mission:${courseSlug}`;
+
+    const evalRes = await evaluateMission(missionRequest(staleLegacyKey) as any, {
+      params: Promise.resolve({ courseSlug }),
+    });
+    expect(evalRes.status).toBe(409);
+    expect((await evalRes.json()).code).toBe('curriculum_version_mismatch');
+
+    const quizRes = await checkQuiz(new Request(
+      `http://localhost/api/skill-missions/${courseSlug}/quiz-check`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ missionKey: staleLegacyKey, questionIndex: 0, selectedIndex: 0 }),
+      },
+    ) as any, { params: Promise.resolve({ courseSlug }) });
+    expect(quizRes.status).toBe(409);
+    expect((await quizRes.json()).code).toBe('curriculum_version_mismatch');
+    expect(prisma.courseProgress.findFirst).not.toHaveBeenCalled();
+  });
 });

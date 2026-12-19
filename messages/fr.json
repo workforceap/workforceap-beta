@@ -4802,7 +4802,7 @@
       "correctAnswerSr": "(bonne réponse)",
       "wrongAnswerSr": "(votre réponse, incorrecte)",
       "checking": "Vérification…",
-      "checkError": "Impossible de vérifier votre réponse. Choisissez une option pour réessayer.",
+      "checkError": "Impossible de vérifier votre réponse pour le moment. Votre sélection est conservée. Veuillez réessayer.",
       "correct": "Correct.",
       "explainWhy": "Voici pourquoi :",
       "seeResult": "Voir votre résultat →",
@@ -4844,17 +4844,36 @@
       "copied": "Copié !",
       "closeNotice": "Votre entraînement est encore en cours de vérification. Attendez le résultat avant de fermer.",
       "leaveConfirm": "Quitter cet entraînement ? Vos réponses et votre texte non enregistrés seront perdus.",
+      "retryCheck": "Réessayer",
+      "reloadMission": "Recharger la mission",
+      "signInAgain": "Se reconnecter",
       "errors": {
         "unauthorized": "Votre session a pris fin. Reconnectez-vous pour continuer.",
         "rate_limited": "Limite de requêtes dépassée. Réessayez dans quelques minutes.",
         "mission_not_found": "Mission introuvable",
         "not_enrolled": "Vous devez être inscrit à un programme pour tenter les missions de compétences.",
         "course_incomplete": "Vous devez terminer ce cours avant de tenter sa mission de compétences.",
+        "curriculum_version_mismatch": "Le programme de votre formation a été mis à jour. Rechargez cette page pour continuer avec la dernière mission.",
+        "invalid_request": "Nous n’avons pas pu lire votre réponse. Veuillez réessayer.",
         "attempt_cap": "Limite quotidienne d’essais atteinte pour cette mission. Faites une pause et revenez demain.",
         "coach_unavailable": "Notre coach n’est pas disponible pour le moment. Votre réponse n’a pas été évaluée. Réessayez dans quelques minutes.",
         "save_failed": "Nous n’avons pas pu enregistrer votre résultat. Votre mission n’est pas encore marquée comme réussie. Réessayez.",
         "server_error": "Un problème est survenu de notre côté. Votre réponse n’a pas été évaluée. Réessayez."
       }
+    },
+    "teaser": {
+      "openMissions": "Ouvrir les missions de compétences",
+      "startChallenge": "Commencer le défi",
+      "retryMission": "Refaire la mission",
+      "openCareerProof": "Ouvrir les preuves de carrière",
+      "defaultStatus": "Réussissez une mission après chaque cours pour obtenir une puce de CV.",
+      "readyCourse": "Prête pour {course}.",
+      "readyGeneric": "Une mission est prête.",
+      "retryStatus": "Relisez la tentative précédente, puis réessayez.",
+      "progressStatus": "Terminez le prochain cours pour débloquer une autre mission.",
+      "lockedStatus": "Terminez un cours pour débloquer la première mission.",
+      "passedFraction": "{passed}/{total} réussies",
+      "progressAria": "{pct} % des missions de compétences réussies"
     }
   }
 }

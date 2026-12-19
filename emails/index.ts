@@ -65,6 +65,7 @@ export {
 } from './member-check-in';
 export { memberComeBackHtml, memberComeBackSubject } from './member-come-back';
 export { memberStuckHtml, memberStuckSubject } from './member-stuck';
+export { memberMomentumHtml, memberMomentumSubject } from './member-momentum';
 export { jobAlertDigestHtml } from './job-alert-digest';
 export { employerPendingApplicantsHtml } from './employer-pending-applicants';
 export { adminStaleApplicantsDigestHtml } from './admin-stale-applicants-digest';

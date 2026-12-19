@@ -5068,7 +5068,7 @@
       "correctAnswerSr": "(respuesta correcta)",
       "wrongAnswerSr": "(tu respuesta, no es correcta)",
       "checking": "Comprobando…",
-      "checkError": "No se pudo comprobar tu respuesta. Elige una opción para intentarlo de nuevo.",
+      "checkError": "No se pudo comprobar tu respuesta ahora mismo. Tu selección está guardada. Intenta de nuevo.",
       "correct": "Correcto.",
       "explainWhy": "Esta es la razón:",
       "seeResult": "Ver cómo te fue →",
@@ -5110,17 +5110,36 @@
       "copied": "¡Copiado!",
       "closeNotice": "Tu práctica todavía se está revisando. Espera el resultado antes de cerrar.",
       "leaveConfirm": "¿Salir de esta práctica? Se perderán tus respuestas y tu texto sin guardar.",
+      "retryCheck": "Intentar de nuevo",
+      "reloadMission": "Recargar misión",
+      "signInAgain": "Iniciar sesión de nuevo",
       "errors": {
         "unauthorized": "Tu sesión terminó. Inicia sesión de nuevo para continuar.",
         "rate_limited": "Se superó el límite de solicitudes. Intenta de nuevo en unos minutos.",
         "mission_not_found": "No se encontró la misión",
         "not_enrolled": "Debes estar inscrito en un programa para intentar las misiones de habilidades.",
         "course_incomplete": "Debes completar este curso antes de intentar su misión de habilidades.",
+        "curriculum_version_mismatch": "El plan de estudios de tu programa se actualizó. Recarga esta página para continuar con la misión más reciente.",
+        "invalid_request": "No pudimos leer tu respuesta. Intenta de nuevo.",
         "attempt_cap": "Alcanzaste el límite diario de intentos para esta misión. Descansa y vuelve mañana.",
         "coach_unavailable": "Nuestro entrenador no está disponible ahora. Tu respuesta no fue evaluada. Intenta de nuevo en unos minutos.",
         "save_failed": "No pudimos guardar tu resultado. Tu misión aún no está marcada como aprobada. Intenta de nuevo.",
         "server_error": "Algo salió mal de nuestro lado. Tu respuesta no fue evaluada. Intenta de nuevo."
       }
+    },
+    "teaser": {
+      "openMissions": "Abrir misiones de habilidades",
+      "startChallenge": "Empezar desafío",
+      "retryMission": "Reintentar misión",
+      "openCareerProof": "Abrir evidencia profesional",
+      "defaultStatus": "Aprueba una misión después de cada curso para obtener una viñeta de currículum.",
+      "readyCourse": "Lista para {course}.",
+      "readyGeneric": "Hay una misión lista.",
+      "retryStatus": "Revisa el último intento y vuelve a intentarlo.",
+      "progressStatus": "Termina el siguiente curso para desbloquear otra misión.",
+      "lockedStatus": "Termina un curso para desbloquear la primera misión.",
+      "passedFraction": "{passed}/{total} aprobadas",
+      "progressAria": "{pct}% de las misiones de habilidades aprobadas"
     }
   }
 }

@@ -373,6 +373,7 @@ export default function SkillMissionPanel({
           preview={preview}
           onClose={closeChallenge}
           onComplete={closeChallenge}
+          onRefresh={() => router.refresh()}
         />
       ) : null}
     </>

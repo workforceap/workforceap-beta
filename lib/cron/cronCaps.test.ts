@@ -66,7 +66,7 @@ test('hottest cron routes honor newly bounded takes', () => {
 
 test('coursera-sync and b4b-sync no longer share the same minute', () => {
   const vercel = readRepo('vercel.json');
-  assert.match(vercel, /"path": "\/api\/cron\/coursera-sync"[\s\S]*?"schedule": "0 \*\/6 \* \* \*"/);
+  assert.match(vercel, /"path": "\/api\/cron\/coursera-sync"[\s\S]*?"schedule": "3 \*\/6 \* \* \*"/);
   assert.match(vercel, /"path": "\/api\/cron\/coursera-b4b-sync"[\s\S]*?"schedule": "30 \*\/6 \* \* \*"/);
 });
 

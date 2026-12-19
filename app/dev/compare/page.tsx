@@ -81,8 +81,6 @@ export default function DevComparePage() {
       </div>
 
       <p style={{ marginTop: 32, fontSize: 13, color: '#888' }}>
-        Mock screenshot: <Link href="/.qa/portal-mockup/wap2-member-dashboard.png">wap2-member-dashboard.png</Link>
-        {' · '}
         Preview base: {PREVIEW_BASE}
       </p>
     </main>

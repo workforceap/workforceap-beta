@@ -333,7 +333,7 @@ export function classifyMember(input: ClassifyMemberInput): ClassifyMemberResult
     }
   }
 
-  if (input.staleTrainingDetectedAt && daysStale >= 14) {
+  if (!activeInTraining7d && input.staleTrainingDetectedAt && daysStale >= 14) {
     bump('red', `Training stalled for ${daysStale} days`);
   }
 
@@ -379,6 +379,7 @@ export function classifyMember(input: ClassifyMemberInput): ClassifyMemberResult
 
   if (
     state.tier !== 'red' &&
+    !activeInTraining7d &&
     input.staleTrainingDetectedAt &&
     daysStale >= 1 &&
     daysStale < 14

@@ -1881,6 +1881,7 @@ model Employer {
   hiringIntents  EmployerHiringIntent[]
 
   @@index([organizationId])
+  @@index([approvedById])
   @@map("employers")
 }
 
@@ -2323,6 +2324,7 @@ model BillingArtifact {
   @@unique([id, sha256])
   @@unique([storageBucket, storageKey])
   @@index([caseId, kind, createdAt(sort: Desc)])
+  @@index([stageRecordId])
   @@map("billing_artifacts")
 }
 
@@ -2525,6 +2527,15 @@ model BillingStageRecord {
   @@unique([id, caseId, stage])
   @@unique([id, caseId, stage, version])
   @@index([caseId, stage, createdAt(sort: Desc)])
+  @@index([priorJ5RecordId])
+  @@index([externalJ5AttestationId])
+  @@index([readinessAttestationId])
+  @@index([classStartAttestationId])
+  @@index([voucherArtifactId])
+  @@index([voucherAttestationId])
+  @@index([boardInvoiceArtifactId])
+  @@index([signedArtifactId])
+  @@index([signedViaDelegationId])
   @@map("billing_stage_records")
 }
 
@@ -3838,7 +3849,7 @@ model SavedJob {
   job  Job  @relation(fields: [jobId], references: [id], onDelete: Cascade)
 
   @@unique([userId, jobId])
-  @@index([userId])
+  @@index([jobId])
   @@map("saved_jobs")
 }
 

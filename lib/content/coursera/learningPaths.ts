@@ -197,7 +197,7 @@ export const COURSERA_LEARNING_PATHS: readonly CourseraLearningPath[] = Object.f
     programSlug: 'it-support-and-entry-level-cyber-security-certificate',
     collectionId: 'tEMYo',
     unverified: true,
-    note: 'Path id not yet captured; the WAP program has no courseraDiscoveredCatalog entry, so its course rows stay program-level until one is added.',
+    note: 'Path id not yet captured from Coursera admin URL; courseraDiscoveredCatalog.ts carries all 12 curated tEMYo courses, reachable by collection id.',
   },
 ]);
 

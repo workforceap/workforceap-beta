@@ -14,6 +14,7 @@ type StaleTrainingEnrollment = {
   userId: string;
   programSlug: string;
   curriculumVersion: string;
+  courseraEnrollmentApproved: boolean;
 };
 
 export type StaleTrainingCronResult = {
@@ -29,7 +30,13 @@ async function loadActiveCourseEnrollments() {
   let cursorId: string | null = null;
 
   for (;;) {
-    const page: StaleTrainingEnrollment[] = await prisma.courseEnrollment.findMany({
+    const page: Array<{
+      id: string;
+      userId: string;
+      programSlug: string;
+      curriculumVersion: string;
+      user: { courseraEnrollmentApproved: boolean };
+    }> = await prisma.courseEnrollment.findMany({
       take: ENROLLMENT_PAGE_SIZE,
       orderBy: { id: 'asc' },
       ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
@@ -39,9 +46,18 @@ async function loadActiveCourseEnrollments() {
         userId: true,
         programSlug: true,
         curriculumVersion: true,
+        user: { select: { courseraEnrollmentApproved: true } },
       },
     });
-    enrollments.push(...page);
+    enrollments.push(
+      ...page.map((row) => ({
+        id: row.id,
+        userId: row.userId,
+        programSlug: row.programSlug,
+        curriculumVersion: row.curriculumVersion,
+        courseraEnrollmentApproved: row.user.courseraEnrollmentApproved,
+      })),
+    );
 
     if (page.length < ENROLLMENT_PAGE_SIZE) break;
     const nextCursorId: string | undefined = page.at(-1)?.id;
@@ -120,14 +136,29 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
     }
   }
 
-  // Batch 2: max lastUpdatedAt per (userId, stored program value) from courseProgress.
-  // Fold aliases back onto their canonical key so a historical slug cannot
-  // make otherwise-current activity look stale.
+  // Batch 2: max lastUpdatedAt / lastActivityAt / completedAt per (userId, stored program value) from courseProgress,
+  // plus raw CourseraCourseProgress activity so active Coursera learners are never flagged stale.
   const progressAgg = await prisma.courseProgress.groupBy({
     by: ['userId', 'programSlug'],
     where: { OR: enrolledProgramWhere },
-    _max: { lastUpdatedAt: true },
+    _max: { lastUpdatedAt: true, lastActivityAt: true, completedAt: true },
   });
+  const enrolledUserIds = [...new Set(enrollments.map((e) => e.userId))];
+  const rawCourseraAgg = await prisma.courseraCourseProgress.groupBy({
+    by: ['userId'],
+    where: { userId: { in: enrolledUserIds } },
+    _max: { lastActivityTime: true, completionTime: true },
+  }).catch(() => []);
+  const rawActivityByUser = new Map<string, Date>();
+  for (const row of rawCourseraAgg) {
+    if (!row.userId) continue;
+    const candidates = [row._max.lastActivityTime, row._max.completionTime].filter(
+      (d): d is Date => d instanceof Date && !Number.isNaN(d.getTime()),
+    );
+    if (candidates.length === 0) continue;
+    const latest = candidates.reduce((a, b) => (a > b ? a : b));
+    rawActivityByUser.set(row.userId, latest);
+  }
   const progressMap = new Map<string, Date>();
   for (const scope of enrollmentScopes) {
     const key = `${scope.userId}:${scope.canonicalProgramSlug}:${scope.curriculumVersion}`;
@@ -138,10 +169,15 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
       ) {
         continue;
       }
-      const lastUpdatedAt = progress._max.lastUpdatedAt;
-      if (!lastUpdatedAt) continue;
-      const prior = progressMap.get(key);
-      if (!prior || lastUpdatedAt > prior) progressMap.set(key, lastUpdatedAt);
+      const candidates = [
+        progress._max.lastUpdatedAt,
+        progress._max.lastActivityAt,
+        progress._max.completedAt,
+      ].filter((d): d is Date => d instanceof Date && !Number.isNaN(d.getTime()));
+      for (const dt of candidates) {
+        const prior = progressMap.get(key);
+        if (!prior || dt > prior) progressMap.set(key, dt);
+      }
     }
   }
 
@@ -165,14 +201,22 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
   const toReStamp = new Set<string>();
   const usersWithStaleIncompleteEnrollment = new Set<string>();
 
-  for (const { userId, programSlug, curriculumVersion } of enrollments) {
+  for (const { userId, programSlug, curriculumVersion, courseraEnrollmentApproved } of enrollments) {
     const spec = getValidatedProgramCompletionSpec(programSlug, curriculumVersion);
     const key = `${userId}:${spec?.canonicalSlug ?? programSlug}:${curriculumVersion}`;
     const programComplete = spec ? completedProgramKeys.has(key) : false;
 
     if (programComplete) continue;
 
-    const last = progressMap.get(key);
+    const lastLocal = progressMap.get(key);
+    const lastRaw = rawActivityByUser.get(userId);
+    const last = lastLocal && lastRaw
+      ? (lastLocal > lastRaw ? lastLocal : lastRaw)
+      : lastLocal ?? lastRaw;
+    // Never flag unapproved or zero-row sync_unverified enrollments as stale training.
+    if (!last && (!courseraEnrollmentApproved || !rawActivityByUser.has(userId))) {
+      continue;
+    }
     const isStale = !last || last < cutoff;
     if (isStale) usersWithStaleIncompleteEnrollment.add(userId);
   }

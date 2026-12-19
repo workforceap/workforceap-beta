@@ -7,11 +7,11 @@ import {
   renderNudge,
 } from './nudgeTemplates';
 
-test('listTemplates returns all three templates', () => {
+test('listTemplates returns all four templates', () => {
   const templates = listTemplates();
-  assert.equal(templates.length, 3);
+  assert.equal(templates.length, 4);
   const ids = templates.map((t) => t.id).sort();
-  assert.deepEqual(ids, ['check_in', 'milestone_celebrate', 'stalled_step']);
+  assert.deepEqual(ids, ['check_in', 'milestone_celebrate', 'momentum_check_in', 'stalled_step']);
 });
 
 test('getTemplate returns null for unknown id', () => {

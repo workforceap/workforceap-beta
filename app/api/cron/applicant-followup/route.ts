@@ -5,6 +5,7 @@ import { captureApiError } from '@/lib/observability/captureApiError';
 import { logCronRun } from '@/lib/admin/logCronRun';
 import { withCronLogging } from '@/lib/cron/withCronLogging';
 import { setCronRecordsProcessed } from '@/lib/cron/cronExecution';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { trackEvent } from '@/lib/events/track';
 import { eventNameReadCandidates } from '@/lib/events/names';
 import {
@@ -58,7 +59,14 @@ async function handle(_request: Request) {
       where: {
         status: 'PENDING',
         submittedAt: chaseWindow(stage, now),
-        user: { deletedAt: null, notificationsReminders: true },
+        user: {
+          deletedAt: null,
+          notificationsReminders: true,
+          enrolledProgram: null,
+          courseraEnrollmentApproved: false,
+          courseEnrollments: { none: {} },
+          ...MEMBER_ONLY_WHERE,
+        },
       },
       take: STAGE_TAKE,
       include: {

@@ -4,7 +4,7 @@ import { CourseProgressStatus } from '@prisma/client';
 
 import { getProgramBySlug } from '@/lib/content/programs';
 import { programSlugReadCandidates } from '@/lib/content/programSlug';
-import type { LearnerProgressByContent } from '@/lib/coursera/learnerProgress';
+import { getLearnerProgressLastActivity, type LearnerProgressByContent } from '@/lib/coursera/learnerProgress';
 import type { CourseProgressReconcileRow } from '@/lib/coursera/progressReconciliation';
 import { loadValidatedProgramCourses } from '@/lib/coursera/programCourseList';
 import { reconcileProgramProgress } from '@/lib/coursera/progressReconciliation';
@@ -143,6 +143,12 @@ export async function loadMemberProgramTrainingView(args: {
   if (rollup?.lastUpdatedAt) {
     if (!lastTrainingActivityAt || rollup.lastUpdatedAt > lastTrainingActivityAt) {
       lastTrainingActivityAt = rollup.lastUpdatedAt;
+    }
+  }
+  const b4bLastActivityAt = args.b4bProgress ? getLearnerProgressLastActivity(args.b4bProgress) : null;
+  if (b4bLastActivityAt) {
+    if (!lastTrainingActivityAt || b4bLastActivityAt > lastTrainingActivityAt) {
+      lastTrainingActivityAt = b4bLastActivityAt;
     }
   }
 

@@ -14,6 +14,7 @@ import {
   type SkillMissionEmptyState,
 } from '@/lib/member/skillMissionEmptyState';
 import { programSlugsEquivalent } from '@/lib/content/programSlug';
+import { normalizeCourseraCourseId } from '@/lib/content/programCurriculumManifest';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('skillMissions');
@@ -54,7 +55,11 @@ export default async function SkillMissionsPage() {
       select: {
         courseProgress: {
           where: { status: 'COMPLETED' },
-          select: { programSlug: true, courseSlug: true },
+          select: { programSlug: true, courseSlug: true, courseId: true },
+        },
+        courseraCourseProgress: {
+          where: { isCompleted: true, isRemovedFromProgram: false },
+          select: { programSlug: true, courseraCourseId: true, courseraCourseSlug: true },
         },
       },
     }),
@@ -66,9 +71,24 @@ export default async function SkillMissionsPage() {
   ) ?? null;
   const curriculumVersion = activeEnrollment?.curriculumVersion ?? 'legacy-v1';
   const completedCourseSlugs = programSlug
-    ? dbUser?.courseProgress
-        .filter((row) => programSlugsEquivalent(row.programSlug, programSlug))
-        .map((row) => row.courseSlug) ?? []
+    ? Array.from(new Set([
+        ...(dbUser?.courseProgress
+          .filter((row) => programSlugsEquivalent(row.programSlug, programSlug))
+          .map((row) => row.courseSlug) ?? []),
+        ...(dbUser?.courseraCourseProgress
+          ?.filter((row) => programSlugsEquivalent(row.programSlug, programSlug) && row.courseraCourseSlug)
+          .map((row) => row.courseraCourseSlug!) ?? []),
+      ]))
+    : [];
+  const completedCourseraCourseIds = programSlug
+    ? Array.from(new Set([
+        ...(dbUser?.courseProgress
+          .filter((row) => programSlugsEquivalent(row.programSlug, programSlug) && row.courseId)
+          .map((row) => normalizeCourseraCourseId(row.courseId)) ?? []),
+        ...(dbUser?.courseraCourseProgress
+          ?.filter((row) => programSlugsEquivalent(row.programSlug, programSlug))
+          .map((row) => normalizeCourseraCourseId(row.courseraCourseId)) ?? []),
+      ].filter(Boolean)))
     : [];
 
   const [summary, t] = await Promise.all([
@@ -77,6 +97,7 @@ export default async function SkillMissionsPage() {
       programSlug,
       curriculumVersion,
       completedCourseSlugs,
+      completedCourseraCourseIds,
     }),
     getTranslations('skillMissions'),
   ]);

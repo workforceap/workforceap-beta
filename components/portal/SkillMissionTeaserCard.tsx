@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 import { Target, Flame, ArrowRight } from 'lucide-react';
 import { ProgressBar } from '@/components/portal/kit';
 
@@ -24,30 +25,31 @@ export default function SkillMissionTeaserCard({
   data: SkillMissionTeaserData | null;
   href?: string;
 }) {
+  const t = useTranslations('skillMissions');
   const hasProgress = !!data && data.passedCount > 0;
   const hasReady = !!data && data.readyCount > 0;
   const hasRetry = !!data && data.retryCount > 0;
 
-  let ctaLabel = 'Open skill missions';
-  let statusLine = 'Pass a mission after each course for a resume bullet.';
+  let ctaLabel = t('teaser.openMissions');
+  let statusLine = t('teaser.defaultStatus');
   if (hasReady && data?.nextMissionName) {
-    ctaLabel = 'Start challenge';
+    ctaLabel = t('teaser.startChallenge');
     statusLine = data.nextMissionCourse
-      ? `Ready for ${data.nextMissionCourse}.`
-      : 'A mission is ready.';
+      ? t('teaser.readyCourse', { course: data.nextMissionCourse })
+      : t('teaser.readyGeneric');
   } else if (hasRetry) {
-    ctaLabel = 'Retry mission';
-    statusLine = 'Review the last attempt, then retry.';
+    ctaLabel = t('teaser.retryMission');
+    statusLine = t('teaser.retryStatus');
   } else if (hasProgress) {
-    ctaLabel = 'Open career proof';
-    statusLine = 'Finish the next course to unlock another mission.';
+    ctaLabel = t('teaser.openCareerProof');
+    statusLine = t('teaser.progressStatus');
   } else if (data) {
-    statusLine = 'Finish a course to unlock the first mission.';
+    statusLine = t('teaser.lockedStatus');
   }
 
   return (
     <section
-      aria-label="Skill missions"
+      aria-label={t('title')}
       className="wa-kit-card"
       style={{
         padding: 'var(--wa-pad-sm)',
@@ -76,7 +78,7 @@ export default function SkillMissionTeaserCard({
             color: 'var(--wa-accent-text)',
           }}
         >
-          <Target size={13} aria-hidden="true" /> Skill missions
+          <Target size={13} aria-hidden="true" /> {t('title')}
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           {data && data.streak > 1 && (
@@ -94,7 +96,7 @@ export default function SkillMissionTeaserCard({
                 whiteSpace: 'nowrap',
               }}
             >
-              <Flame size={12} aria-hidden="true" /> {data.streak} in a row
+              <Flame size={12} aria-hidden="true" /> {t('panel.chipStreak', { count: data.streak })}
             </span>
           )}
           {data && (
@@ -106,7 +108,7 @@ export default function SkillMissionTeaserCard({
                 whiteSpace: 'nowrap',
               }}
             >
-              {data.passedCount}/{data.totalMissions} passed
+              {t('teaser.passedFraction', { passed: data.passedCount, total: data.totalMissions })}
             </span>
           )}
         </div>
@@ -133,7 +135,7 @@ export default function SkillMissionTeaserCard({
         <div style={{ marginBottom: '0.85rem' }}>
           <ProgressBar
             pct={Math.min(100, data.careerReadinessPct)}
-            aria-label={`${data.careerReadinessPct}% of skill missions passed`}
+            aria-label={t('teaser.progressAria', { pct: data.careerReadinessPct })}
           />
         </div>
       )}

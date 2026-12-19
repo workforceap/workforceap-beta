@@ -189,6 +189,12 @@ function ScoreBadge({ score }: { score: number }) {
 
 // ─── Presentational view ────────────────────────────────────────────────────
 
+export type HitlOutreachUiAction =
+  | 'approve_stall_email'
+  | 'send_momentum_email'
+  | 'snooze_outreach'
+  | 'dismiss_outreach';
+
 export interface AtRiskDashboardViewProps {
   /** Full at-risk member list (unfiltered) — all filtering/sorting happens in the view. */
   members: AtRiskMember[];
@@ -204,6 +210,8 @@ export interface AtRiskDashboardViewProps {
   onUpdateStatus: (alertId: string, status: 'acknowledged' | 'resolved' | 'escalated') => Promise<void>;
   /** Persist a bulk-acknowledge over the given (already-open-filtered) alert ids. */
   onBulkAcknowledge: (alertIds: string[]) => Promise<{ failed: number; total: number }>;
+  /** Optional HITL outreach action handler (Approve stall / Send momentum / Snooze / Dismiss). */
+  onHitlAction?: (alertId: string, action: HitlOutreachUiAction) => Promise<{ message: string; outcome: string }>;
 }
 
 export function AtRiskDashboardView({
@@ -213,7 +221,8 @@ export function AtRiskDashboardView({
   onRetry,
   onRefresh,
   onUpdateStatus,
-  onBulkAcknowledge}: AtRiskDashboardViewProps) {
+  onBulkAcknowledge,
+  onHitlAction}: AtRiskDashboardViewProps) {
   const tCommon = useTranslations('common');
   const locale = useLocale();
   const pathname = usePathname();
@@ -265,6 +274,7 @@ export function AtRiskDashboardView({
   const [actingIds, setActingIds] = useState<Set<string>>(new Set());
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const programOptions = useMemo(() => {
     const set = new Set<string>();
@@ -362,6 +372,41 @@ export function AtRiskDashboardView({
       });
     } catch (err) {
       setActionError(requestFailureMessage(err, { connection: tCommon('connectionError'), fallback: 'Failed to update status' }, 'at-risk-status'));
+    } finally {
+      setActingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(alertId);
+        return next;
+      });
+    }
+  }
+
+  async function runHitlAction(alertId: string, action: HitlOutreachUiAction) {
+    if (!onHitlAction) return;
+    setActingIds((prev) => new Set(prev).add(alertId));
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const res = await onHitlAction(alertId, action);
+      setActionNotice(res.message);
+      setLocalMembers((prev) =>
+        prev.map((m) => {
+          if (m.alertId !== alertId) return m;
+          const nextStatus =
+            res.outcome === 'dismissed'
+              ? 'resolved'
+              : res.outcome === 'blocked_sync_unverified'
+                ? m.status
+                : 'acknowledged';
+          return {
+            ...m,
+            status: nextStatus,
+            pendingHitlOutreach: res.outcome === 'blocked_sync_unverified' ? m.pendingHitlOutreach : null,
+          };
+        }),
+      );
+    } catch (err) {
+      setActionError(requestFailureMessage(err, { connection: tCommon('connectionError'), fallback: 'Failed to process outreach action' }, 'at-risk-hitl'));
     } finally {
       setActingIds((prev) => {
         const next = new Set(prev);
@@ -708,6 +753,12 @@ export function AtRiskDashboardView({
           </div>
         )}
 
+        {actionNotice && (
+          <p role="status" style={{ margin: 0, fontSize: 13, fontWeight: 600, color: 'var(--wa-success-dark)' }}>
+            {actionNotice}
+          </p>
+        )}
+
         {actionError && (
           <p role="alert" style={{ margin: 0, fontSize: 13, fontWeight: 600, color: 'var(--wa-accent)' }}>
             {actionError}
@@ -797,6 +848,7 @@ export function AtRiskDashboardView({
                 onOpenDetail={() => setDetailMember(row)}
                 onAcknowledge={() => updateStatus(row.alertId, 'acknowledged')}
                 onResolve={() => updateStatus(row.alertId, 'resolved')}
+                onHitlAction={onHitlAction ? (action) => runHitlAction(row.alertId, action) : undefined}
                 acting={actingIds.has(row.alertId)}
               />
             ))}
@@ -891,6 +943,34 @@ export default function AtRiskDashboard({ initialMembers, initialError = null }:
     [fetchData],
   );
 
+  const handleHitlAction = useCallback(
+    async (alertId: string, action: HitlOutreachUiAction): Promise<{ message: string; outcome: string }> => {
+      let res: Response;
+      try {
+        res = await fetchWithTimeout(
+          '/api/admin/members/at-risk',
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ alertId, hitlAction: action }),
+          },
+          AT_RISK_REQUEST_TIMEOUT_MS,
+        );
+      } catch (err) {
+        throw new Error(describeMemberRequestException(err));
+      }
+      if (!res.ok) {
+        throw new Error(await readMemberRequestFailure(res));
+      }
+      const data = (await res.json()) as { hitl?: { message?: string; outcome?: string } };
+      return {
+        message: data.hitl?.message ?? 'Outreach action saved.',
+        outcome: data.hitl?.outcome ?? 'acknowledged',
+      };
+    },
+    [],
+  );
+
   return (
     <AtRiskDashboardView
       members={members}
@@ -900,6 +980,7 @@ export default function AtRiskDashboard({ initialMembers, initialError = null }:
       onRefresh={fetchData}
       onUpdateStatus={updateStatus}
       onBulkAcknowledge={bulkAcknowledge}
+      onHitlAction={handleHitlAction}
     />
   );
 }
@@ -1074,6 +1155,7 @@ function RiskRow({
   onOpenDetail,
   onAcknowledge,
   onResolve,
+  onHitlAction,
   acting}: {
   locale: string;
   returnTo: string;
@@ -1083,6 +1165,7 @@ function RiskRow({
   onOpenDetail: () => void;
   onAcknowledge: () => void;
   onResolve: () => void;
+  onHitlAction?: (action: HitlOutreachUiAction) => void;
   acting: boolean;
 }) {
   const cfg = RISK_CONFIG[row.riskLevel];
@@ -1161,11 +1244,71 @@ function RiskRow({
             {row.enrolledProgram ? programDisplayTitle(row.enrolledProgram) : 'Not enrolled'} · {row.lastActivityAt ? `last activity ${formatDate(row.lastActivityAt, isAppLocale(locale) ? locale : DEFAULT_LOCALE)}` : 'No activity recorded'}
           </div>
           <FactorChips factors={row.factors} />
+          {row.pendingHitlOutreach ? (
+            <div
+              data-testid="hitl-pending-banner"
+              style={{
+                marginTop: 8,
+                padding: '6px 10px',
+                borderRadius: 'var(--wa-radius-sm)',
+                background: 'var(--wa-gold-soft)',
+                color: 'var(--wa-gold-dark)',
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              Outreach review pending ({row.pendingHitlOutreach.daysSinceAnyActivity}d verified idle) — choose Approve Stall Email, Send Momentum Check-In, Snooze, or Dismiss.
+            </div>
+          ) : null}
         </div>
         <ScoreBadge score={row.score} />
       </div>
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        {onHitlAction && row.pendingHitlOutreach ? (
+          <>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={acting}
+              onClick={() => onHitlAction('approve_stall_email')}
+              style={{ fontSize: 13, padding: '5px 10px' }}
+              title="Re-checks live Coursera and portal activity before sending; automatically downgrades to momentum check-in if learner is active."
+            >
+              Approve stall email
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              disabled={acting}
+              onClick={() => onHitlAction('send_momentum_email')}
+              style={{ fontSize: 13, padding: '5px 10px' }}
+              title="Send a positive momentum check-in email instead of a stall email"
+            >
+              Send momentum check-in
+            </button>
+            <button
+              type="button"
+              className="btn btn-muted btn-sm"
+              disabled={acting}
+              onClick={() => onHitlAction('snooze_outreach')}
+              style={{ fontSize: 13, padding: '5px 10px' }}
+              title="Snooze outreach for 7 days without emailing the learner"
+            >
+              Snooze 7d
+            </button>
+            <button
+              type="button"
+              className="btn btn-muted btn-sm"
+              disabled={acting}
+              onClick={() => onHitlAction('dismiss_outreach')}
+              style={{ fontSize: 13, padding: '5px 10px' }}
+              title="Dismiss outreach review and resolve this alert without emailing"
+            >
+              Dismiss
+            </button>
+          </>
+        ) : null}
         {row.status === 'open' && (
           <button
             type="button"
