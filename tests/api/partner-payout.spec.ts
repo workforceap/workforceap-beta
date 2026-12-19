@@ -368,6 +368,19 @@ describe('POST /api/partner/payout double-pay protection', () => {
       .toMatchObject({ transferId: 'tr_old', reconciledFromStripe: true });
   });
 
+  it('refuses to pay when Stripe already holds this placement for a sibling partner', async () => {
+    vi.mocked(findExistingPayoutTransfer).mockResolvedValue({
+      id: 'tr_partner_a',
+      metadata: { partnerId: 'partner-a', placementId: UUIDS.placement },
+    } as any);
+    const res = await payoutPost(makeRequest());
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'Payout already sent for this placement' });
+    expect(createPayoutTransfer).not.toHaveBeenCalled();
+    expect((vi.mocked(prisma.memberEvent.create).mock.calls[0][0] as any).data.metadata)
+      .toMatchObject({ transferId: 'tr_partner_a', reconciledFromStripe: true });
+  });
+
   it('still returns 409 when the reconciliation backfill fails', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.mocked(findExistingPayoutTransfer).mockResolvedValue({ id: 'tr_old' } as any);
