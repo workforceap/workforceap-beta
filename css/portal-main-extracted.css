@@ -1202,7 +1202,7 @@ html {
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--wa-border);
-    box-shadow: none;
+    box-shadow: 0 1px 0 color-mix(in srgb, var(--wa-text) 3%, transparent);
     position: sticky;
     top: 0;
     z-index: 60;
@@ -9681,6 +9681,7 @@ html[data-portal-role="member"] .portal-voice-session__idle-overlay {
 :is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-link.active {
   background: var(--wa-accent-fill, #ad2c4d) !important;
   color: var(--wa-on-accent-control) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 6px 14px -8px rgba(173, 44, 77, 0.55);
 }
 :is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-link.active .workspace-sidebar-icon,
 :is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-link.active svg {
@@ -9709,9 +9710,11 @@ html[data-portal-role="member"] .portal-voice-session__idle-overlay {
 /* Dense flat items + crimson count-badge pills */
 :is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-link {
   border-radius: 8px;
-  padding: 0.4rem 0.6rem;
+  padding: 0.42rem 0.65rem;
   font-weight: 600;
   font-size: 0.8125rem;
+  transition: background-color var(--wa-dur-fast, 120ms) var(--wa-ease, ease),
+    color var(--wa-dur-fast, 120ms) var(--wa-ease, ease);
 }
 :is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-nav-badge {
   background: var(--wa-accent-fill, #ad2c4d) !important;

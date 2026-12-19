@@ -4,12 +4,14 @@ import { isAIConfigured } from '@/lib/ai/configured';
 import { geminiChat, isGeminiConfigured } from '@/lib/ai/geminiChat';
 import { isRetiredGroqModel } from '@/lib/ai/groqRetiredModels';
 import {
-  DEFAULT_ANTHROPIC_MODEL,
+  extractAnthropicText,
   GROQ_CALL_TIMEOUT_MS,
   GROQ_MAX_ATTEMPTS,
   isGroqCircuitOpen,
   recordGroqFailure,
   recordGroqSuccess,
+  resolveSafeAnthropicModel,
+  supportsAnthropicSamplingParams,
 } from '@/lib/ai/providerHealth';
 
 export { isAIConfigured } from '@/lib/ai/configured';
@@ -190,9 +192,8 @@ function splitSystemUser(
 }
 
 /**
- * Member-tool completion with Groq → Anthropic → Gemini fallback.
- * `/api/ai/*` routes call this; they used to die when only Anthropic/Gemini
- * was configured.
+ * Member-tool completion with Anthropic → Groq → Gemini fallback by default.
+ * Set `AI_PRIMARY_PROVIDER=groq` to opt back into Groq-first routing.
  */
 export async function chatCompletion(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
@@ -201,45 +202,66 @@ export async function chatCompletion(
   if (!isAIConfigured()) return null;
 
   const errors: string[] = [];
-
-  if (groq) {
-    try {
-      const text = await groqChatCompletion(messages, options);
-      if (text) return text;
-      errors.push('groq: empty response');
-    } catch (err) {
-      errors.push(`groq: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-
+  const preferGroqFirst = process.env.AI_PRIMARY_PROVIDER?.trim().toLowerCase() === 'groq';
   const { system, user } = splitSystemUser(messages);
 
-  if (anthropic) {
+  const tryAnthropic = async (isFallback: boolean): Promise<string | null> => {
+    if (!anthropic) return null;
+    const model = resolveSafeAnthropicModel(process.env.ANTHROPIC_MODEL);
     try {
       const msg = await anthropic.messages.create({
-        model: DEFAULT_ANTHROPIC_MODEL,
+        model,
         max_tokens: options?.maxTokens ?? 2000,
-        ...(options?.temperature !== undefined ? { temperature: options.temperature } : {}),
+        ...(options?.temperature !== undefined && supportsAnthropicSamplingParams(model)
+          ? { temperature: options.temperature }
+          : {}),
         system: system || 'You are a helpful assistant.',
         messages: [{ role: 'user', content: user }],
       });
-      const block = msg.content[0];
-      const text = block?.type === 'text' ? block.text : null;
+      const text = extractAnthropicText(msg.content);
       if (text) {
-        console.warn('[ai] served via anthropic fallback (groq unavailable)');
+        if (isFallback) console.warn('[ai] served via anthropic fallback (groq unavailable)');
         return text;
       }
       errors.push('anthropic: empty response');
     } catch (err) {
       errors.push(`anthropic: ${err instanceof Error ? err.message : String(err)}`);
     }
+    return null;
+  };
+
+  const tryGroq = async (isFallback: boolean): Promise<string | null> => {
+    if (!groq) return null;
+    try {
+      const text = await groqChatCompletion(messages, options);
+      if (text) {
+        if (isFallback) console.warn('[ai] served via groq fallback (anthropic unavailable)');
+        return text;
+      }
+      errors.push('groq: empty response');
+    } catch (err) {
+      errors.push(`groq: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return null;
+  };
+
+  if (preferGroqFirst) {
+    const g = await tryGroq(false);
+    if (g) return g;
+    const a = await tryAnthropic(Boolean(groq));
+    if (a) return a;
+  } else {
+    const a = await tryAnthropic(false);
+    if (a) return a;
+    const g = await tryGroq(Boolean(anthropic));
+    if (g) return g;
   }
 
   if (isGeminiConfigured()) {
     try {
       const text = await geminiChat(system || 'You are a helpful assistant.', user, options);
       if (text) {
-        console.warn('[ai] served via gemini fallback (groq + anthropic unavailable)');
+        console.warn('[ai] served via gemini fallback (anthropic + groq unavailable)');
         return text;
       }
       errors.push('gemini: empty response');

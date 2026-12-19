@@ -5,14 +5,53 @@
  * Client-safe: reads process.env only when invoked; contains zero secrets.
  */
 
-export const DEFAULT_ANTHROPIC_MODEL = 'claude-haiku-4-5' as const;
+export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-6' as const;
+export const CLAUDE_SONNET_55_MODEL = 'claude-sonnet-5-5' as const;
 export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash' as const;
 export const GROQ_MAX_ATTEMPTS = 2;
 export const GROQ_CALL_TIMEOUT_MS = 4_000;
 export const GROQ_CIRCUIT_OPEN_MS = 30_000;
 const GROQ_FAILURE_THRESHOLD = 2;
 
+const ANTHROPIC_MODEL_RE = /^claude-[a-zA-Z0-9._-]{1,120}$/;
+const ANTHROPIC_NO_SAMPLING_RE = /^claude-(?:(?:sonnet|opus|haiku)-5(?:[.-]|$)|5(?:[.-]|$)|opus-4-7(?:[.-]|$)|mythos-)/i;
 const GEMINI_MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+export function isValidAnthropicModel(value: string | undefined | null): value is string {
+  return typeof value === 'string' && ANTHROPIC_MODEL_RE.test(value.trim());
+}
+
+export function resolveSafeAnthropicModel(raw: string | undefined): string {
+  const trimmed = raw?.trim();
+  if (trimmed && isValidAnthropicModel(trimmed)) return trimmed;
+  return DEFAULT_ANTHROPIC_MODEL;
+}
+
+/**
+ * Claude Sonnet 5.5, Opus 4.7, Mythos, and Claude 5.x models run adaptive
+ * thinking by default and reject legacy sampling params (`temperature`,
+ * `top_p`, `top_k`) with HTTP 400.
+ */
+export function supportsAnthropicSamplingParams(model: string): boolean {
+  return !ANTHROPIC_NO_SAMPLING_RE.test(model.trim());
+}
+
+/**
+ * Extract assistant text from an Anthropic Messages API content array.
+ * Adaptive thinking models (e.g. `claude-sonnet-5-5`) emit `{ type: 'thinking' }`
+ * blocks before `{ type: 'text' }`, so reading `content[0]` would silently miss the reply.
+ */
+export function extractAnthropicText(
+  content: ReadonlyArray<{ type: string; text?: string }> | null | undefined,
+): string | null {
+  if (!Array.isArray(content) || content.length === 0) return null;
+  const text = content
+    .filter((block): block is { type: 'text'; text: string } => block.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text)
+    .join('\n')
+    .trim();
+  return text || null;
+}
 
 export function isValidGeminiModel(value: string | undefined | null): value is string {
   return typeof value === 'string' && GEMINI_MODEL_RE.test(value.trim());
@@ -125,7 +164,16 @@ export function getAIProviderHealth(
   const geminiConfigured = hasKey(env.GEMINI_API_KEY);
   const elevenConfigured = hasKey(env.ELEVENLABS_API_KEY);
 
+  const anthropicModel = resolveSafeAnthropicModel(env.ANTHROPIC_MODEL);
+
   return [
+    {
+      provider: 'anthropic',
+      configured: anthropicConfigured,
+      status: anthropicConfigured ? 'healthy' : 'unconfigured',
+      circuitState: 'closed',
+      ...(anthropicConfigured ? { detail: anthropicModel } : {}),
+    },
     {
       provider: 'groq',
       configured: groqConfigured,
@@ -134,13 +182,6 @@ export function getAIProviderHealth(
       ...(groqOpen && groqBreaker.lastErrorKind
         ? { detail: `Circuit open (${groqBreaker.lastErrorKind})` }
         : {}),
-    },
-    {
-      provider: 'anthropic',
-      configured: anthropicConfigured,
-      status: anthropicConfigured ? 'healthy' : 'unconfigured',
-      circuitState: 'closed',
-      ...(anthropicConfigured ? { detail: DEFAULT_ANTHROPIC_MODEL } : {}),
     },
     {
       provider: 'gemini',
