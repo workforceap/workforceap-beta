@@ -56,11 +56,12 @@ function downloadCsv(rows: CourseraProvisioningRow[]) {
 }
 
 const controlStyle = {
+  minHeight: '42px',
   padding: '0.5rem 0.75rem',
-  borderRadius: '0.5rem',
-  border: '1px solid var(--outline-variant)',
-  background: 'var(--surface-container-high)',
-  color: 'inherit',
+  borderRadius: 'var(--wa-radius-sm)',
+  border: '1px solid var(--wa-border)',
+  background: 'var(--wa-surface)',
+  color: 'var(--wa-text)',
   fontSize: '0.85rem',
 } as const;
 
@@ -113,8 +114,8 @@ export default function CourseraProvisioningQueueTable({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       <div
-        className="content-card"
-        style={{ padding: '0.75rem 1rem', display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}
+        className="wa-kit-card wa-kit-card--sm"
+        style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}
       >
         <input
           type="text"

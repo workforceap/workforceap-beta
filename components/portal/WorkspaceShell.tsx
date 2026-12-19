@@ -34,6 +34,7 @@ import MobileBottomNav from '@/components/MobileBottomNav';
 import MemberPortalTopNav from './MemberPortalTopNav';
 import MemberBottomTabs from './MemberBottomTabs';
 import GlobalSearch from './GlobalSearch';
+import PortalQuickJump from './PortalQuickJump';
 import type { PortalSwitcherRole } from '@/lib/auth/portalRoleSwitcher';
 import type { TourKey } from '@/lib/tours/registry';
 import type { MemberShellIdentity } from '@/lib/member/memberIdentity';
@@ -688,6 +689,15 @@ export default function WorkspaceShell({
           ) : null}
           {/* Global search for admin now lives in the command rail (see
               workspace-sidebar-search below), matching the admin-full mockup. */}
+          {/* Quick jump (⌘K / Ctrl+K) on Member desktop header (since Member's left rail starts compact at 72px) */}
+          {portalRole === 'member' && !previewMode && !readOnlyAudit ? (
+            <PortalQuickJump
+              portalRole="member"
+              navItems={navItems}
+              translateLabel={translateLabel}
+              variant="header"
+            />
+          ) : null}
           <PortalHeaderActions
             badges={badges}
             hidePublicSite={Boolean(marketingSiteHref)}
@@ -815,11 +825,20 @@ export default function WorkspaceShell({
                 </button>
               )}
             </div>
-            {/* In-rail admin search — matches the mockup's "Search admin…" placement.
-                Hidden when the desktop rail is collapsed. */}
+            {/* In-rail search / quick-jump across Admin, Counselor, Partner, and Employer rails. */}
             {portalRole === 'admin' && !isCollapsedDesktop ? (
               <div className="workspace-sidebar-search">
                 <GlobalSearch />
+              </div>
+            ) : portalRole !== 'admin' && portalRole !== 'member' && !previewMode && !readOnlyAudit ? (
+              <div className="workspace-sidebar-search" style={isCollapsedDesktop ? { display: 'none' } : undefined}>
+                <PortalQuickJump
+                  portalRole={portalRole}
+                  navItems={navItems}
+                  translateLabel={translateLabel}
+                  hideTrigger={isCollapsedDesktop}
+                  variant="rail"
+                />
               </div>
             ) : null}
             <nav id="workspace-sidebar-nav" tabIndex={-1} aria-label={`${translateLabel(workspaceLabel)} navigation`} className="workspace-sidebar-nav">

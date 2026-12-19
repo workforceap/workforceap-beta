@@ -9810,8 +9810,8 @@ html[data-portal-role="member"] .portal-voice-session__idle-overlay {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* In-rail search styled to read like the mockup's "Search admin…" field. */
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar-search {
+/* In-rail search / quick-jump styled across dark command rails. */
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-search {
   padding: 0.1rem 0 0.6rem;
   margin-bottom: 0.35rem;
   border-bottom: 1px solid var(--wa-sidebar-border, rgba(201, 168, 76, 0.16));
@@ -9820,7 +9820,7 @@ html[data-portal-role="member"] .portal-voice-session__idle-overlay {
 :is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-footer {
   border-top: 1px solid var(--wa-sidebar-border, rgba(201, 168, 76, 0.16)) !important;
 }
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar-search .portal-icon-btn {
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-search .portal-icon-btn {
   width: 100%;
   justify-content: flex-start;
   gap: 0.5rem;
@@ -9831,15 +9831,15 @@ html[data-portal-role="member"] .portal-voice-session__idle-overlay {
   padding: 0.4rem 0.6rem;
   font-size: 0.8125rem;
 }
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar-search .portal-icon-btn:hover {
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-search .portal-icon-btn:hover {
   border-color: color-mix(in srgb, var(--wa-sidebar-border, rgba(201, 168, 76, 0.16)) 70%, white 30%) !important;
   background: color-mix(in srgb, var(--wa-sidebar-bg-hover, #2b1820) 82%, white 18%) !important;
 }
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar-search .portal-icon-btn .material-symbols-outlined {
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-search .portal-icon-btn .material-symbols-outlined {
   color: var(--wa-sidebar-label, #b58c98);
 }
 /* Focus ring for the in-rail search trigger on the dark command rail. */
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar-search .portal-icon-btn:focus-visible {
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-search .portal-icon-btn:focus-visible {
   outline: 2px solid transparent;
   outline-offset: 2px;
   box-shadow: var(--wa-focus-ring-on-dark);

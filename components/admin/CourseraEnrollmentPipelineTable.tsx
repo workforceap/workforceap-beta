@@ -231,11 +231,21 @@ export default function CourseraEnrollmentPipelineTable({
     }
   }
 
+  const kitControlStyle = {
+    minHeight: '42px',
+    padding: '0.5rem 0.75rem',
+    borderRadius: 'var(--wa-radius-sm)',
+    border: '1px solid var(--wa-border)',
+    background: 'var(--wa-surface)',
+    color: 'var(--wa-text)',
+    fontSize: '0.85rem',
+  } as const;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       <div
-        className="content-card"
-        style={{ padding: '0.75rem 1rem', display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}
+        className="wa-kit-card wa-kit-card--sm"
+        style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}
       >
         <input
           type="text"
@@ -246,16 +256,8 @@ export default function CourseraEnrollmentPipelineTable({
           }}
           placeholder="Search by name or email…"
           aria-label="Search by name or email"
-          style={{
-            flex: 1,
-            minWidth: '12rem',
-            padding: '0.5rem 0.75rem',
-            borderRadius: '0.5rem',
-            border: '1px solid var(--outline-variant)',
-            background: 'var(--surface-container-high)',
-            color: 'inherit',
-            fontSize: '0.85rem',
-          }}
+          className="wa-kit-focus"
+          style={{ ...kitControlStyle, flex: 1, minWidth: '12rem' }}
         />
         <select
           value={programFilter}
@@ -264,14 +266,8 @@ export default function CourseraEnrollmentPipelineTable({
             setPage(1);
           }}
           aria-label="Filter by program"
-          style={{
-            padding: '0.5rem 0.75rem',
-            borderRadius: '0.5rem',
-            border: '1px solid var(--outline-variant)',
-            background: 'var(--surface-container-high)',
-            color: 'inherit',
-            fontSize: '0.85rem',
-          }}
+          className="wa-kit-focus"
+          style={kitControlStyle}
         >
           <option value="all">All programs</option>
           {programs.map((p) => (
@@ -287,14 +283,8 @@ export default function CourseraEnrollmentPipelineTable({
             setPage(1);
           }}
           aria-label="Filter by enrollment signal"
-          style={{
-            padding: '0.5rem 0.75rem',
-            borderRadius: '0.5rem',
-            border: '1px solid var(--outline-variant)',
-            background: 'var(--surface-container-high)',
-            color: 'inherit',
-            fontSize: '0.85rem',
-          }}
+          className="wa-kit-focus"
+          style={kitControlStyle}
         >
           <option value="all">All signals</option>
           {(Object.keys(SIGNAL_CONFIG) as EnrollmentSignal[]).map((s) => (
@@ -315,8 +305,8 @@ export default function CourseraEnrollmentPipelineTable({
       ) : null}
 
       <div
-        className="content-card"
-        style={{ padding: '0.6rem 0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', flexWrap: 'wrap' }}
+        className="wa-kit-card wa-kit-card--sm"
+        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', flexWrap: 'wrap' }}
       >
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8125rem', fontWeight: 600, cursor: 'pointer' }}>
           <input type="checkbox" checked={allFilteredSelected} onChange={toggleAllFiltered} disabled={filteredIds.length === 0} />
