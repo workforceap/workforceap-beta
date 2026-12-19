@@ -10,6 +10,7 @@ import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import { prisma } from '@/lib/db/prisma';
 import {
   hasValidatedProgramCompletion,
+  validatedProgramCompletionOccurredAt,
   type ValidatedProgramCompletionSpec,
 } from '@/lib/reporting/programCompletion';
 import { crossTenantOK, withTenantScope } from '@/lib/tenant/withTenantScope';
@@ -280,10 +281,57 @@ export function aggregateFunderOutcomes(
   };
 }
 
+function completedCourseTouchInPeriod(
+  start?: Date | null,
+  end?: Date | null,
+): Prisma.CourseProgressWhereInput | undefined {
+  if (!start && !end) return undefined;
+  const range = {
+    ...(start ? { gte: start } : {}),
+    ...(end ? { lte: end } : {}),
+  };
+  return {
+    status: 'COMPLETED',
+    OR: [{ completedAt: range }, { completedAt: null, lastActivityAt: range }],
+  };
+}
+
+function isTimestampInPeriod(
+  value: Date,
+  start?: Date | null,
+  end?: Date | null,
+): boolean {
+  const ms = value.getTime();
+  if (start && ms < start.getTime()) return false;
+  if (end && ms > end.getTime()) return false;
+  return true;
+}
+
+const completerUserSelect = {
+  id: true,
+  enrolledProgram: true,
+  courseEnrollments: {
+    select: { programSlug: true, curriculumVersion: true, isPrimary: true, enrolledAt: true },
+    orderBy: [{ isPrimary: 'desc' as const }, { enrolledAt: 'desc' as const }],
+  },
+  memberProgramProgress: {
+    select: { programSlug: true, coursesCompleted: true },
+  },
+  courseProgress: {
+    where: { status: 'COMPLETED' as const },
+    select: { programSlug: true, completedAt: true, lastActivityAt: true },
+  },
+} satisfies Prisma.UserSelect;
+
 /**
  * Shared Prisma helper returning validated program completers (distinct
  * userIds per canonical program slug) for a period/org without hydrating
  * entire user rosters when callers only need counts.
+ *
+ * Period membership is the Yth learner-touch `CourseProgress.completedAt`
+ * (then `lastActivityAt`). Nightly B4B / `refreshMemberProgramProgressRollup`
+ * rewrites rollup `@updatedAt` even when the learner did nothing, so that
+ * column is not a completion date.
  */
 export async function countValidatedCompletersForPeriod(args: {
   organizationId?: string | null;
@@ -294,57 +342,28 @@ export async function countValidatedCompletersForPeriod(args: {
   byProgram: Map<string, number>;
 }> {
   const userWhere = funderMemberWhere(args.organizationId);
-  const progressFilter: Prisma.MemberProgramProgressWhereInput =
-    args.start || args.end
-      ? {
-          lastUpdatedAt: {
-            ...(args.start ? { gte: args.start } : {}),
-            ...(args.end ? { lte: args.end } : {}),
-          },
-        }
-      : {};
+  const periodTouch = completedCourseTouchInPeriod(args.start, args.end);
+  const where: Prisma.UserWhereInput = {
+    ...userWhere,
+    ...(periodTouch ? { courseProgress: { some: periodTouch } } : {}),
+  };
 
   const runner = async () =>
     prisma.user.findMany({
-      where: {
-        ...userWhere,
-        memberProgramProgress: { some: progressFilter },
-      },
-      select: {
-        id: true,
-        enrolledProgram: true,
-        courseEnrollments: {
-          select: { programSlug: true, curriculumVersion: true, isPrimary: true, enrolledAt: true },
-          orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
-        },
-        memberProgramProgress: {
-          select: { programSlug: true, coursesCompleted: true },
-        },
-      },
+      where,
+      select: completerUserSelect,
     });
 
   const rows = args.organizationId
     ? await withTenantScope(args.organizationId, (db) =>
         db.user.findMany({
-          where: {
-            ...userWhere,
-            memberProgramProgress: { some: progressFilter },
-          },
-          select: {
-            id: true,
-            enrolledProgram: true,
-            courseEnrollments: {
-              select: { programSlug: true, curriculumVersion: true, isPrimary: true, enrolledAt: true },
-              orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
-            },
-            memberProgramProgress: {
-              select: { programSlug: true, coursesCompleted: true },
-            },
-          },
+          where,
+          select: completerUserSelect,
         }),
       )
     : await crossTenantOK(runner);
 
+  const bounded = Boolean(args.start || args.end);
   const completedUserIds = new Set<string>();
   const byProgramSets = new Map<string, Set<string>>();
 
@@ -361,6 +380,16 @@ export async function countValidatedCompletersForPeriod(args: {
       )
     ) {
       continue;
+    }
+    if (bounded) {
+      const occurredAt = validatedProgramCompletionOccurredAt(
+        programSlug,
+        curriculumVersion,
+        user.courseProgress,
+      );
+      if (!occurredAt || !isTimestampInPeriod(occurredAt, args.start, args.end)) {
+        continue;
+      }
     }
     completedUserIds.add(user.id);
     const canonical = canonicalizeProgramSlug(programSlug);
