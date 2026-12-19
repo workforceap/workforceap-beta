@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
 import { getUser } from '@/lib/auth/server';
 import { ensureUserInDb } from '@/lib/auth/ensureUser';
 import { trackEvent } from '@/lib/events/track';
 import { captureApiError } from '@/lib/observability/captureApiError';
-import { getCheckpointById } from '@/lib/content/checkpoints';
-import { prisma } from '@/lib/db/prisma';
+import { getCheckpointById, getPackByProgram } from '@/lib/content/checkpoints';
 import { crossTenantOK } from '@/lib/tenant/withTenantScope';
+import { prisma } from '@/lib/db/prisma';
 import { getProgramBySlug } from '@/lib/content/programs';
 import { programSlugsEquivalent } from '@/lib/content/programSlug';
 import { getProgramCoursesForCurriculumVersion } from '@/lib/member/curriculumAssignment';
-import { resolveSkillMissionAssignment } from '@/lib/member/skillMissionCurriculum';
+import { resolveSkillMissionAssignment, resolveSkillMissionForCurriculum } from '@/lib/member/skillMissionCurriculum';
 import { isSkillMissionCourseUnlocked } from '@/lib/member/skillMissionCompletion';
 import { normalizeCourseName } from '@/lib/member/missionCourseUnlock';
 import { normalizeCourseraCourseId } from '@/lib/content/programCurriculumManifest';
@@ -51,20 +52,26 @@ async function _POST(request: NextRequest) {
       return NextResponse.json({ error: 'Checkpoint does not belong to this program' }, { status: 403 });
     }
 
+    if (courseSlug !== checkpoint.courseSlug) {
+      return NextResponse.json({ error: 'Checkpoint does not belong to this course' }, { status: 403 });
+    }
+
     // Own-user PK lookup scoped to authenticated user.id.
     const dbUser = await crossTenantOK(() => prisma.$transaction((tx) => tx.user.findUnique({
       where: { id: user.id },
       select: {
+        organizationId: true,
         enrolledProgram: true,
         courseEnrollments: {
-          select: { programSlug: true, curriculumVersion: true, isPrimary: true },
+          select: { organizationId: true, programSlug: true, curriculumVersion: true, isPrimary: true },
           orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
         },
       },
     })));
+    const { enrolledProgram, enrollments } = currentOrganizationEnrollments(dbUser);
     const assignment = resolveSkillMissionAssignment({
-      enrolledProgram: dbUser?.enrolledProgram,
-      enrollments: dbUser?.courseEnrollments ?? [],
+      enrolledProgram,
+      enrollments,
       requestedProgramSlug: checkpoint.programSlug,
     });
     if (!assignment) {
@@ -78,28 +85,30 @@ async function _POST(request: NextRequest) {
     const assignedCourses = program
       ? getProgramCoursesForCurriculumVersion(program, assignment.curriculumVersion)
       : [];
-    // Resolve strictly from the trusted checkpoint catalog entry — never widen
-    // completion checks using caller-supplied `courseSlug`.
-    const matchedCourse = assignedCourses.find(
-      (c) =>
-        c.slug === checkpoint.courseSlug
-        || normalizeCourseName(c.name) === normalizeCourseName(checkpoint.courseSlug),
+    const mission = resolveSkillMissionForCurriculum({
+      ...assignment, missionCourseSlug: checkpoint.courseSlug,
+    });
+    const checkpointSet = getPackByProgram(checkpoint.programSlug)?.courses.find(
+      (course) => course.courseSlug === checkpoint.courseSlug,
     );
-    const allowedCourseSlugs = new Set<string>([
-      checkpoint.courseSlug,
-      ...(matchedCourse ? [matchedCourse.slug] : []),
-    ]);
-    if (!allowedCourseSlugs.has(courseSlug)) {
-      return NextResponse.json({ error: 'Checkpoint does not belong to this course' }, { status: 403 });
+    const matches = assignedCourses.filter((course) =>
+      course.slug === checkpoint.courseSlug
+      || (checkpointSet && normalizeCourseName(course.name) === normalizeCourseName(checkpointSet.courseName)),
+    );
+    const matchedCourse = matches.length === 1 ? matches[0] : null;
+    if (!mission && !matchedCourse) {
+      return NextResponse.json({ error: 'Checkpoint is not in the assigned curriculum' }, { status: 403 });
     }
-    const unlockSlugs = Array.from(allowedCourseSlugs);
-    const unlockCourseraCourseIds = matchedCourse?.courseraCourseId
-      ? [normalizeCourseraCourseId(matchedCourse.courseraCourseId)].filter(Boolean)
-      : [];
+    const evidence = mission ?? {
+      unlockSlugs: [matchedCourse!.slug],
+      unlockCourseraCourseIds: matchedCourse?.courseraCourseId
+        ? [normalizeCourseraCourseId(matchedCourse.courseraCourseId)] : [],
+    };
     const unlocked = await isSkillMissionCourseUnlocked({
       userId: user.id,
       programSlug: assignment.programSlug,
-      resolvedMission: { unlockSlugs, unlockCourseraCourseIds },
+      organizationId: dbUser?.organizationId ?? null,
+      resolvedMission: evidence,
       userEmail: user.email ?? null,
       allowB4BFallback: true,
       b4bTimeoutMs: 800,
@@ -120,7 +129,7 @@ async function _POST(request: NextRequest) {
         entityId: checkpointId,
         metadata: {
           programSlug: assignment.programSlug,
-          courseSlug: matchedCourse?.slug ?? checkpoint.courseSlug,
+          courseSlug: mission?.assignedCourseSlug ?? matchedCourse!.slug,
           passed,
           demonstratedSkill: checkpoint.demonstratedSkill,
         },

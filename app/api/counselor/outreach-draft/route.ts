@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
 import { getUser } from '@/lib/auth/server';
 import { isAdmin, isCounselor } from '@/lib/auth/roles';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
@@ -16,7 +17,7 @@ import { resolveSkillMissionAssignment } from '@/lib/member/skillMissionCurricul
 import { getProgramBySlug } from '@/lib/content/programs';
 import { programDisplayTitle } from '@/lib/content/programTitle';
 import { programSlugsEquivalent } from '@/lib/content/programSlug';
-import { normalizeCourseraCourseId } from '@/lib/content/programCurriculumManifest';
+import { missionCompletionEvidence, missionProgressSelect } from '@/lib/member/missionCourseUnlock';
 import { draftCounselorOutreach } from '@/lib/ai/outreachDrafter';
 
 const bodySchema = z.object({
@@ -78,13 +79,14 @@ export const POST = withApiGuc(async (request: NextRequest) => {
           id: true,
           fullName: true,
           email: true,
+          organizationId: true,
           enrolledProgram: true,
           assessmentScorePct: true,
           interviewEligible: true,
           interviewRequestedAt: true,
           interviewCompletedAt: true,
           courseEnrollments: {
-            select: { programSlug: true, curriculumVersion: true, isPrimary: true },
+            select: { organizationId: true, programSlug: true, curriculumVersion: true, isPrimary: true },
             orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
           },
           courseProgress: {
@@ -93,20 +95,19 @@ export const POST = withApiGuc(async (request: NextRequest) => {
             take: 30,
           },
           courseraCourseProgress: {
-            where: { isCompleted: true, isRemovedFromProgram: false },
-            select: { programSlug: true, courseraCourseId: true, courseraCourseSlug: true },
+            ...missionProgressSelect.courseraCourseProgress,
+            where: { organizationId: orgId },
             take: 50,
           },
         },
       }),
     );
-    if (!member) return NextResponse.json({ error: 'Member not found' }, { status: 404 });
+    if (!member || member.organizationId !== orgId) return NextResponse.json({ error: 'Member not found' }, { status: 404 });
 
-    const missionAssignment = resolveSkillMissionAssignment({
-      enrolledProgram: member.enrolledProgram,
-      enrollments: member.courseEnrollments,
-    });
-    const activeProgramSlug = missionAssignment?.programSlug ?? member.enrolledProgram ?? null;
+    const { enrolledProgram, enrollments, foreignOnly } = currentOrganizationEnrollments(member);
+    if (foreignOnly) return NextResponse.json({ error: 'Member not found' }, { status: 404 });
+    const missionAssignment = resolveSkillMissionAssignment({ enrolledProgram, enrollments });
+    const activeProgramSlug = missionAssignment?.programSlug ?? enrolledProgram;
 
     const [classification, trainingView, attribution] = await Promise.all([
       classifyMemberTrueInactivity(memberId),
@@ -121,28 +122,15 @@ export const POST = withApiGuc(async (request: NextRequest) => {
     let skillMissionsPassed = 0;
     let skillMissionsReady = 0;
     if (missionAssignment) {
-      const completedCourseSlugs = Array.from(new Set([
-        ...member.courseProgress
-          .filter((r) => r.status === 'COMPLETED' && programSlugsEquivalent(r.programSlug, missionAssignment.programSlug))
-          .map((r) => r.courseSlug),
-        ...member.courseraCourseProgress
-          .filter((r) => programSlugsEquivalent(r.programSlug, missionAssignment.programSlug) && r.courseraCourseSlug)
-          .map((r) => r.courseraCourseSlug!),
-      ]));
-      const completedCourseraCourseIds = Array.from(new Set([
-        ...member.courseProgress
-          .filter((r) => r.status === 'COMPLETED' && programSlugsEquivalent(r.programSlug, missionAssignment.programSlug) && r.courseId)
-          .map((r) => normalizeCourseraCourseId(r.courseId)),
-        ...member.courseraCourseProgress
-          .filter((r) => programSlugsEquivalent(r.programSlug, missionAssignment.programSlug))
-          .map((r) => normalizeCourseraCourseId(r.courseraCourseId)),
-      ].filter(Boolean)));
       const summary = await loadSkillMissionSummary({
         userId: memberId,
         programSlug: missionAssignment.programSlug,
         curriculumVersion: missionAssignment.curriculumVersion,
-        completedCourseSlugs,
-        completedCourseraCourseIds,
+        ...missionCompletionEvidence(missionAssignment.programSlug, {
+          organizationId: member.organizationId,
+          courseProgress: member.courseProgress.filter((row) => row.status === 'COMPLETED'),
+          courseraCourseProgress: member.courseraCourseProgress,
+        }),
       }).catch(() => null);
       if (summary) {
         skillMissionsPassed = summary.passedCount;
@@ -151,7 +139,10 @@ export const POST = withApiGuc(async (request: NextRequest) => {
     }
 
     const program = activeProgramSlug ? getProgramBySlug(activeProgramSlug) : null;
-    const lastCourseRow = member.courseProgress.find((r) => r.lastActivityAt) ?? member.courseProgress[0] ?? null;
+    const activeCourses = activeProgramSlug
+      ? member.courseProgress.filter((row) => programSlugsEquivalent(row.programSlug, activeProgramSlug))
+      : [];
+    const lastCourseRow = activeCourses.find((r) => r.lastActivityAt) ?? activeCourses[0] ?? null;
     const lastCourseTitle = lastCourseRow
       ? (program?.courses?.find((c) => c.slug === lastCourseRow.courseSlug)?.name ??
         lastCourseRow.courseSlug.replace(/-/g, ' '))

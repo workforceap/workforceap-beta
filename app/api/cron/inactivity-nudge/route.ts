@@ -9,6 +9,7 @@ import { filterNudgeEligibleUserIds, recordNudgeSent } from '@/lib/cron/nudgeThr
 import { createNotification } from '@/lib/notifications/create';
 import { notifyDiscord } from '@/lib/notify/discord';
 import { CRON_NUDGE_CANDIDATE_CAP } from '@/lib/cron/cronCaps';
+import { inactiveNudgeCutoff, verifyInactiveNudge } from '@/lib/cron/verifyInactiveNudge';
 import { noRecentMemberOrTrainingActivityAnd } from '@/lib/cron/memberActivityWhere';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 
@@ -27,9 +28,6 @@ export const maxDuration = 300;
  */
 async function handle(_req: NextRequest) {
   const emailPacer = createBulkEmailCronPacer({ maxDurationSeconds: maxDuration });
-  const fourteenDaysAgo = new Date();
-  fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
-
 
   // Recipient is anyone with at least one row in `course_enrollments`
   // (covers multi-program users whose `enrolledProgram` may be null), OR
@@ -46,10 +44,11 @@ async function handle(_req: NextRequest) {
         { enrolledProgram: { not: null } },
       ],
       notificationsReminders: true,
+      courseraEnrollmentApproved: true,
       ...MEMBER_ONLY_WHERE,
-      AND: noRecentMemberOrTrainingActivityAnd(fourteenDaysAgo),
+      AND: noRecentMemberOrTrainingActivityAnd(inactiveNudgeCutoff()),
     },
-    select: { id: true, email: true, fullName: true, enrolledProgram: true, enrolledAt: true },
+    select: { id: true, organizationId: true, email: true, fullName: true, enrolledProgram: true, enrolledAt: true },
     take: CRON_NUDGE_CANDIDATE_CAP,
     orderBy: { enrolledAt: 'asc' },
   });
@@ -62,9 +61,16 @@ async function handle(_req: NextRequest) {
   let sent = 0;
   let failed = 0;
   let skipped = 0;
+  const verificationSkips = { making_progress: 0, sync_unverified: 0, counselor_outreach: 0, deadline: 0 };
 
   for (const member of members) {
     try {
+      const reason = Date.now() >= emailPacer.deadlineAtMs ? 'deadline' : await verifyInactiveNudge(member);
+      if (reason !== 'eligible') {
+        verificationSkips[reason]++;
+        skipped++;
+        continue;
+      }
       const delivery = await emailPacer.run(() => sendInactiveNudgeEmail({
         to: member.email,
         fullName: member.fullName ?? member.email,
@@ -105,7 +111,7 @@ async function handle(_req: NextRequest) {
     });
   }
 
-  const runResult = { ok: failed === 0, sent, skipped, failed, total: members.length, emailPacing: emailPacer.summary() };
+  const runResult = { ok: failed === 0, sent, skipped, failed, total: members.length, verificationSkips, emailPacing: emailPacer.summary() };
   await setCronRecordsProcessed(sent);
   await logCronRun('cron_inactivity_nudge', runResult, failed > 0 ? 'error' : 'ok');
   return NextResponse.json(runResult, { status: failed > 0 ? 503 : 200 });

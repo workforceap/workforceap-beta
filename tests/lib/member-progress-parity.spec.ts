@@ -151,7 +151,7 @@ function userRow() {
     organizationId: 'org-1',
     organization: { courses: [] },
     courseEnrollments: [
-      { programSlug: PROGRAM_SLUG, curriculumVersion: 'legacy-v1', isPrimary: true, enrolledByAdminId: null },
+      { organizationId: 'org-1', programSlug: PROGRAM_SLUG, curriculumVersion: 'legacy-v1', isPrimary: true, enrolledByAdminId: null },
     ],
     courseProgress: PROGRESS_ROWS,
     memberProgramProgress: ROLLUPS,

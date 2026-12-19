@@ -186,7 +186,7 @@ describe('SkillMissionChallenge', () => {
 
   it('shows a retryable error and never a pass when the evaluation fails', async () => {
     vi.mocked(fetch).mockResolvedValue(new Response(
-      JSON.stringify({ ok: false, error: 'Our coach is unavailable right now. Your response was not graded. Please try again in a few minutes.' }),
+      JSON.stringify({ ok: false, code: 'coach_unavailable', error: 'Our coach is unavailable right now. Your response was not graded. Please try again in a few minutes.' }),
       { status: 503 },
     ));
     const onComplete = vi.fn();
@@ -265,7 +265,7 @@ describe('Skill missions in the member locale', () => {
     expect(screen.queryByText('Start mission')).toBeNull();
   });
 
-  it('shows a known server failure in Spanish and an unknown one as the server sentence', async () => {
+  it('localizes a known error and never displays an unknown 500 response in place of Spanish copy', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(
       JSON.stringify({ ok: false, error: 'Daily attempt limit reached for this mission. Take a break and come back tomorrow.', code: 'attempt_cap' }),
       { status: 429 },
@@ -282,7 +282,9 @@ describe('Skill missions in the member locale', () => {
       { status: 500 },
     ));
     await userEvent.click(screen.getByRole('button', { name: 'Enviar para recibir retroalimentación' }));
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Some new server sentence.'));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(es.skillMissions.challenge.fallbackError));
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Some new server sentence.');
+    expect(screen.getByRole('button', { name: 'Enviar para recibir retroalimentación' })).toBeEnabled();
   });
 
   it('counts one word as one word', async () => {

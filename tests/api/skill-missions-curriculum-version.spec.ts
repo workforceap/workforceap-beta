@@ -1,5 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { missionCompletionEvidence } from '@/lib/member/missionCourseUnlock';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('next/server', () => ({
@@ -28,9 +27,10 @@ vi.mock('@/lib/db/prisma', () => ({
       return typeof arg === 'function' ? arg(prisma) : Promise.all(arg);
     }),
     $executeRaw: vi.fn(async () => 0),
+    $queryRaw: vi.fn(async () => [{ now: new Date() }]),
     user: { findUnique: vi.fn() },
     courseProgress: { findFirst: vi.fn() },
-    memberEvent: { count: vi.fn(), create: vi.fn(), findFirst: vi.fn() },
+    memberEvent: { count: vi.fn(), update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })), create: vi.fn(), findFirst: vi.fn() },
   },
 }));
 
@@ -42,7 +42,6 @@ vi.mock('@/lib/ai/skillMissionEval', () => ({
   MissionEvalUnavailableError: class MissionEvalUnavailableError extends Error {},
   evaluateSkillMission: vi.fn(),
   saveMissionArtifact: vi.fn(async () => 'ai-result-1'),
-  discardMissionArtifact: vi.fn(async () => undefined),
 }));
 
 import { POST as evaluateMission } from '@/app/api/skill-missions/[courseSlug]/evaluate/route';
@@ -52,7 +51,6 @@ import { prisma } from '@/lib/db/prisma';
 import { evaluateSkillMission } from '@/lib/ai/skillMissionEval';
 import {
   programSlugReadCandidates,
-  programSlugsEquivalent,
 } from '@/lib/content/programSlug';
 
 const USER_ID = '550e8400-e29b-41d4-a716-446655440001';
@@ -94,7 +92,7 @@ describe('Skill Mission curriculum-version mutation gates', () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue(assignment() as any);
     vi.mocked(prisma.memberEvent.count).mockResolvedValue(0);
     vi.mocked(prisma.memberEvent.findFirst).mockResolvedValue(null);
-    vi.mocked(prisma.memberEvent.create).mockResolvedValue({} as any);
+    vi.mocked(prisma.memberEvent.create).mockResolvedValue({ id: 'submission-1' } as any);
     vi.mocked(evaluateSkillMission).mockResolvedValue({
       verdict: 'passed',
       coachingNote: 'Clear evidence.',
@@ -112,7 +110,7 @@ describe('Skill Mission curriculum-version mutation gates', () => {
     let storedProgram = programSlug;
     vi.mocked(prisma.courseProgress.findFirst).mockImplementation((async (query: any) => {
       return query.where.userId === USER_ID && query.where.programSlug.in.includes(storedProgram)
-        && query.where.courseSlug.in.includes('technical-support-case-studies') ? { id: 'capstone-completion' } : null;
+        && query.where.courseSlug?.in.includes('technical-support-case-studies') ? { id: 'capstone-completion' } : null;
     }) as any);
     const response = await evaluateMission(missionRequest(missionKey) as any, { params: Promise.resolve({ courseSlug }) });
     expect(response.status).toBe(200);
@@ -243,21 +241,12 @@ describe('Skill Mission curriculum-version mutation gates', () => {
     });
     expect(response.status).toBe(200);
 
-    const storedProgress = [{
-      programSlug: PROGRAM,
-      courseSlug: 'foundations-data',
-    }];
-    expect(
-      storedProgress.filter((row) => programSlugsEquivalent(row.programSlug, PROGRAM_ALIAS)),
-    ).toHaveLength(1);
-
-    const missionsPageSource = readFileSync(resolve(
-      process.cwd(),
-      'app/(portal)/dashboard/missions/page.tsx',
-    ), 'utf8');
-    expect(missionsPageSource).toMatch(
-      /filter\(\(row\) => programSlugsEquivalent\(row\.programSlug, programSlug\)\)/,
-    );
+    const evidence = missionCompletionEvidence(PROGRAM_ALIAS, {
+      organizationId: 'org-a',
+      courseProgress: [{ programSlug: PROGRAM, courseSlug: 'foundations-data', courseId: null }],
+      courseraCourseProgress: [],
+    });
+    expect(evidence.completedCourseSlugs).toEqual(['foundations-data']);
   });
 
   // The legacy home's mission-teaser read went with the retired ?ui=legacy

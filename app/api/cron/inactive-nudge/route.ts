@@ -9,6 +9,7 @@ import { filterNudgeEligibleUserIds, recordNudgeSent } from '@/lib/cron/nudgeThr
 import { createNotification } from '@/lib/notifications/create';
 import { notifyDiscord } from '@/lib/notify/discord';
 import { CRON_NUDGE_CANDIDATE_CAP } from '@/lib/cron/cronCaps';
+import { inactiveNudgeCutoff, verifyInactiveNudge } from '@/lib/cron/verifyInactiveNudge';
 import { noRecentMemberOrTrainingActivityAnd } from '@/lib/cron/memberActivityWhere';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 
@@ -18,7 +19,7 @@ import { persistEvent } from '@/lib/events/track';
 export const maxDuration = 300;
 /**
  * Cron endpoint to send inactive member nudge emails.
- * Weekly nudge to members (role `member` only) inactive for 7+ days.
+ * Weekly nudge to members (role `member` only) inactive for the full 14-day stall window.
  * Runs Monday 10 AM UTC. Deduplicates against memberEvents from the
  * last 7 days so no one receives more than one nudge per week, AND against
  * `MemberNudgeLog` so a member doesn't also get double-nudged by
@@ -38,6 +39,11 @@ async function handle(_request: Request) {
     where: {
       deletedAt: null,
       notificationsReminders: true,
+      // Learners without a program do not need a Coursera seat.
+      OR: [
+        { courseraEnrollmentApproved: true },
+        { enrolledProgram: null, courseEnrollments: { none: {} } },
+      ],
       // Re-engagement copy is written for members. Staff, partner, employer
       // and role-less accounts (106 nudges in the 2026-09 audit) are not
       // inactive learners and must not be asked to "resume learning".
@@ -46,11 +52,11 @@ async function handle(_request: Request) {
       // so it let staff back in and dropped not-yet-backfilled members.
       ...MEMBER_ONLY_WHERE,
       AND: [
-        ...noRecentMemberOrTrainingActivityAnd(sevenDaysAgo),
+        ...noRecentMemberOrTrainingActivityAnd(inactiveNudgeCutoff()),
         { memberEvents: { none: { eventName: 'inactive_nudge_sent', createdAt: { gte: sevenDaysAgo } } } },
       ],
     },
-    select: { id: true, email: true, fullName: true },
+    select: { id: true, organizationId: true, email: true, fullName: true },
     take: CRON_NUDGE_CANDIDATE_CAP,
   });
 
@@ -61,8 +67,15 @@ async function handle(_request: Request) {
 
   let sent = 0;
   let skipped = 0;
+  const verificationSkips = { making_progress: 0, sync_unverified: 0, counselor_outreach: 0, deadline: 0 };
   for (const member of members) {
     try {
+      const reason = Date.now() >= emailPacer.deadlineAtMs ? 'deadline' : await verifyInactiveNudge(member);
+      if (reason !== 'eligible') {
+        verificationSkips[reason]++;
+        skipped++;
+        continue;
+      }
       const result = await emailPacer.run(() => sendInactiveNudgeEmail({
         to: member.email,
         fullName: member.fullName,
@@ -117,7 +130,7 @@ async function handle(_request: Request) {
     eligibleCount: members.length,
     inactiveEmailsSent: sent,
     inactiveEmailsSkipped: skipped,
-    emailPacing: emailPacer.summary(),
+    verificationSkips, emailPacing: emailPacer.summary(),
   };
   await setCronRecordsProcessed(sent);
   await logCronRun('cron_inactive_nudge', runResult);

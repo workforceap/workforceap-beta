@@ -1,3 +1,5 @@
+import { hasAssignedCourseEvidence } from '@/lib/coursera/scopedLearnerProgress';
+import { courseraXapiEventsTablePresent } from '@/lib/coursera/progressQueries';
 import { prisma } from '@/lib/db/prisma';
 import { crossTenantOK } from '@/lib/tenant/withTenantScope';
 import { DISCOVERED_COURSERA_PROGRAMS } from '@/lib/content/courseraDiscoveredCatalog';
@@ -5,6 +7,7 @@ import {
   fetchLearnerProgressFromB4B,
   getLearnerProgressLastActivity,
 } from '@/lib/coursera/learnerProgress';
+import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
 import { resolveTrainingProgressAssignment } from '@/lib/member/trainingProgress';
 import { loadMemberProgramTrainingView } from '@/lib/member/memberProgramTrainingView';
 import { COURSERA_SYNC_STALE_HOURS } from '@/lib/admin/diagnoseMemberCourseraVerdict';
@@ -149,27 +152,28 @@ export function evaluateTrueInactivity(
     };
   }
 
-  // Verify sync before ever calling an enrolled learner inactive.
+  if (!lastActivityAt) {
+    return unverified('No verified learner activity timestamp');
+  }
   if (snapshot.hasProgramEnrollment) {
     const syncReasons: string[] = [];
-    if (snapshot.b4bCoverage === 'unavailable') {
-      syncReasons.push('Coursera B4B progress check was unavailable');
+    if (snapshot.courseraEnrollmentApproved !== true) {
+      syncReasons.push('Coursera seat is awaiting enrollment approval');
+    }
+    if (snapshot.b4bCoverage !== 'complete' || !validDate(snapshot.lastB4BActivityAt)) {
+      syncReasons.push('No complete Coursera B4B activity history available');
     }
     const staleMs = COURSERA_SYNC_STALE_HOURS * 60 * 60 * 1000;
     const orgSyncValid = validDate(snapshot.orgLastB4BSyncAt);
     if (orgSyncValid && now.getTime() - orgSyncValid.getTime() > staleMs) {
       syncReasons.push(`Organization Coursera B4B sync is older than ${COURSERA_SYNC_STALE_HOURS}h`);
-    } else if (!orgSyncValid && snapshot.b4bCoverage !== 'complete') {
+    } else if (!orgSyncValid) {
       syncReasons.push('No verified Coursera B4B sync recorded for organization');
     }
     if (snapshot.hasUnresolvedXapiEvents) {
       syncReasons.push('Unresolved or unmapped Coursera xAPI events exist for this learner');
     }
-    if (
-      !snapshot.hasSyncedCourseraRows &&
-      !snapshot.hasAnyCourseProgress &&
-      snapshot.b4bCoverage !== 'complete'
-    ) {
+    if (!snapshot.hasSyncedCourseraRows) {
       syncReasons.push('No synced Coursera progress rows exist yet for this enrolled learner');
     }
     if (syncReasons.length > 0) {
@@ -194,44 +198,33 @@ export function evaluateTrueInactivity(
     };
   }
 
-  // Never accused before any verified timestamp exists if enrolled without approved seat.
-  if (snapshot.hasProgramEnrollment && snapshot.courseraEnrollmentApproved === false && !snapshot.hasAnyCourseProgress && !snapshot.hasSyncedCourseraRows) {
-    return {
-      verdict: 'sync_unverified',
-      lastActivityAt,
-      daysSinceAnyActivity,
-      activeSources: [],
-      reasons: ['Coursera seat is awaiting enrollment approval'],
-    };
-  }
-
-  const label = Number.isFinite(daysSinceAnyActivity)
-    ? `No verified portal or Coursera activity for ${daysSinceAnyActivity} days`
-    : 'No verified learner activity recorded across portal or Coursera';
-
   return {
     verdict: 'true_inactivity',
     lastActivityAt,
-    daysSinceAnyActivity: Number.isFinite(daysSinceAnyActivity) ? daysSinceAnyActivity : 999,
+    daysSinceAnyActivity,
     activeSources: [],
-    reasons: [label],
+    reasons: [`No verified portal or Coursera activity for ${daysSinceAnyActivity} days`],
   };
 }
 
-let xapiTablePresentCache: boolean | null = null;
-
-async function isXapiEventsTablePresent(): Promise<boolean> {
-  if (xapiTablePresentCache !== null) return xapiTablePresentCache;
-  try {
-    const rows = await prisma.$queryRaw<Array<{ present: boolean }>>`
-      SELECT to_regclass('public.coursera_xapi_events') IS NOT NULL AS present
-    `;
-    xapiTablePresentCache = rows[0]?.present === true;
-  } catch {
-    xapiTablePresentCache = false;
-  }
-  return xapiTablePresentCache;
+function unverified(reason: string): TrueInactivityClassification {
+  return {
+    verdict: 'sync_unverified',
+    lastActivityAt: null,
+    daysSinceAnyActivity: 0,
+    activeSources: [],
+    reasons: [reason],
+  };
 }
+
+type InactivityOptions = {
+  organizationId?: string;
+  now?: Date;
+  activeWindowDays?: number;
+  stallWindowDays?: number;
+  skipB4B?: boolean;
+  skipCache?: boolean;
+};
 
 /**
  * Load all portal, Skill Mission, AI tool, assessment, interview, message,
@@ -243,10 +236,20 @@ async function isXapiEventsTablePresent(): Promise<boolean> {
  */
 export async function classifyMemberTrueInactivity(
   userId: string,
-  opts: { now?: Date; activeWindowDays?: number; stallWindowDays?: number; skipB4B?: boolean } = {},
+  opts: InactivityOptions = {},
 ): Promise<TrueInactivityClassification> {
+  // Missing evidence is not evidence of inactivity. A failed query (including
+  // xAPI) must not silently look like an empty history.
+  try {
+    return await readActivity(userId, opts);
+  } catch {
+    return unverified('Could not read all activity signals');
+  }
+}
+
+async function readActivity(userId: string, opts: InactivityOptions) {
   const user = await crossTenantOK(() => prisma.user.findUnique({
-    where: { id: userId },
+    where: { id: userId, ...(opts.organizationId ? { organizationId: opts.organizationId } : {}) },
     select: {
       id: true,
       email: true,
@@ -259,31 +262,24 @@ export async function classifyMemberTrueInactivity(
       interviewCompletedAt: true,
       courseEnrollments: {
         orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
-        select: { programSlug: true, curriculumVersion: true, isPrimary: true },
+        select: { organizationId: true, programSlug: true, curriculumVersion: true, isPrimary: true },
       },
     },
   }));
 
-  if (!user) {
-    return {
-      verdict: 'sync_unverified',
-      lastActivityAt: null,
-      daysSinceAnyActivity: 999,
-      activeSources: [],
-      reasons: ['Member record not found'],
-    };
-  }
+  if (!user) return unverified('Member record not found');
 
-  const assignment = resolveTrainingProgressAssignment(
-    user.enrolledProgram,
-    user.courseEnrollments,
+  const current = currentOrganizationEnrollments(user);
+  if (current.foreignOnly) return unverified('No enrollment in the current organization');
+  const { programSlug: activeProgramSlug } = resolveTrainingProgressAssignment(
+    current.enrolledProgram,
+    current.enrollments,
   );
-  const activeProgramSlug = assignment.programSlug;
+  if (!activeProgramSlug && current.enrollments.length) return unverified('No current program assignment');
   const normalizedEmail = user.email?.trim().toLowerCase() || null;
 
   const [
-    latestMemberEvent,
-    latestSkillMissionEvent,
+    [activity],
     latestAiTool,
     latestCourseWork,
     latestStudyPlan,
@@ -292,59 +288,53 @@ export async function classifyMemberTrueInactivity(
     identityMappings,
     orgSyncRow,
   ] = await Promise.all([
-    prisma.memberEvent.findFirst({
-      where: {
-        userId,
-        eventName: { notIn: [...SYSTEM_ONLY_MEMBER_EVENT_NAMES] },
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { createdAt: true },
-    }).catch(() => null),
-    prisma.memberEvent.findFirst({
-      where: {
-        userId,
-        entityType: 'skill_checkpoint',
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { createdAt: true },
-    }).catch(() => null),
+    // An admin override can create a skill-checkpoint event. Neither it nor
+    // staff/cron events are evidence of learner activity. Preserve null metadata.
+    prisma.$queryRaw<Array<{ member_at: Date | null; mission_at: Date | null }>>`
+      SELECT MAX(created_at) AS member_at,
+        MAX(created_at) FILTER (WHERE entity_type = 'skill_checkpoint') AS mission_at
+      FROM member_events
+      WHERE user_id = ${userId}
+        AND event_name <> ALL(${[...SYSTEM_ONLY_MEMBER_EVENT_NAMES]}::text[])
+        AND metadata->>'adminOverride' IS DISTINCT FROM 'true'
+    `,
     prisma.aIToolResult.findFirst({
       where: { userId },
       orderBy: { createdAt: 'desc' },
       select: { createdAt: true },
-    }).catch(() => null),
+    }),
     prisma.trainingCourseWork.findFirst({
       where: { userId },
       orderBy: { updatedAt: 'desc' },
       select: { updatedAt: true },
-    }).catch(() => null),
+    }),
     prisma.trainingStudyPlan.findFirst({
       where: { userId },
       orderBy: { updatedAt: 'desc' },
       select: { updatedAt: true },
-    }).catch(() => null),
+    }),
     prisma.jobApplication.findFirst({
       where: { userId },
       orderBy: { createdAt: 'desc' },
       select: { createdAt: true },
-    }).catch(() => null),
+    }),
     prisma.message.findFirst({
       where: { thread: { memberId: userId }, authorId: userId },
       orderBy: { createdAt: 'desc' },
       select: { createdAt: true },
-    }).catch(() => null),
+    }),
     prisma.courseraIdentityMapping.findMany({
       where: { userId },
       select: { courseraEmail: true },
-      take: 20,
-    }).catch(() => [] as Array<{ courseraEmail: string | null }>),
+    }),
     prisma.courseraCourseProgress.findFirst({
       where: { organizationId: user.organizationId, source: 'b4b_sync' },
       orderBy: { lastSyncedAt: 'desc' },
       select: { lastSyncedAt: true },
-    }).catch(() => null),
+    }),
   ]);
 
+  if (!activity) return unverified('Member activity unavailable');
   const emailCandidates = Array.from(
     new Set(
       [
@@ -354,41 +344,34 @@ export async function classifyMemberTrueInactivity(
     ),
   );
 
-  const rawProgressOr = [
-    { userId },
-    ...(emailCandidates.length > 0
-      ? [{ organizationId: user.organizationId, externalEmail: { in: emailCandidates } }]
-      : []),
-  ];
+  const scopedLearner = {
+    organizationId: user.organizationId,
+    OR: [
+      { userId },
+      ...(emailCandidates.length ? [{ userId: null, externalEmail: { in: emailCandidates } }] : []),
+    ],
+  };
 
-  const [courseProgressRows, courseraCourseRow, courseraBadgeRow] = await Promise.all([
-    prisma.courseProgress.findMany({
+  // Independent maxima matter: the most recent completion can be on a row
+  // with no lastActivityTime. Sync/rollup timestamps are never study dates.
+  const [local, courses, badges] = await Promise.all([
+    prisma.courseProgress.aggregate({
       where: { userId },
-      select: { lastActivityAt: true, completedAt: true, lastUpdatedAt: true },
-      take: 200,
-    }).catch(() => []),
-    prisma.courseraCourseProgress.findFirst({
-      where: { OR: rawProgressOr },
-      orderBy: [{ lastActivityTime: { sort: 'desc', nulls: 'last' } }, { completionTime: { sort: 'desc', nulls: 'last' } }],
-      select: { lastActivityTime: true, completionTime: true },
-    }).catch(() => null),
-    prisma.courseraBadgeProgress.findFirst({
-      where: { OR: rawProgressOr },
-      orderBy: [{ lastActivityTime: { sort: 'desc', nulls: 'last' } }, { badgeCompletionTime: { sort: 'desc', nulls: 'last' } }],
-      select: { lastActivityTime: true, badgeCompletionTime: true },
-    }).catch(() => null),
+      _max: { lastActivityAt: true, completedAt: true },
+    }),
+    prisma.courseraCourseProgress.aggregate({
+      where: scopedLearner,
+      _max: { lastActivityTime: true, completionTime: true },
+    }),
+    prisma.courseraBadgeProgress.aggregate({
+      where: scopedLearner,
+      _max: { lastActivityTime: true, badgeCompletionTime: true },
+    }),
   ]);
-
-  let lastCourseProgressAt: Date | null = null;
-  for (const row of courseProgressRows) {
-    const candidate = latestOf([
-      ['lastActivityAt', row.lastActivityAt],
-      ['completedAt', row.completedAt],
-    ]).lastActivityAt;
-    if (candidate && (!lastCourseProgressAt || candidate > lastCourseProgressAt)) {
-      lastCourseProgressAt = candidate;
-    }
-  }
+  const lastCourseProgressAt = latestOf([
+    ['lastActivityAt', local._max.lastActivityAt],
+    ['completedAt', local._max.completedAt],
+  ]).lastActivityAt;
 
   let lastB4BActivityAt: Date | null = null;
   let b4bCoverage: ActivitySignalSnapshot['b4bCoverage'] = 'skipped';
@@ -400,25 +383,18 @@ export async function classifyMemberTrueInactivity(
       try {
         const b4bProgress = await fetchLearnerProgressFromB4B(normalizedEmail, {
           programId: courseraProgramId,
+          programSlug: activeProgramSlug,
+          skipCache: opts.skipCache,
         });
-        b4bCoverage = b4bProgress.coverage ?? 'unavailable';
+        b4bCoverage = hasAssignedCourseEvidence(activeProgramSlug, b4bProgress) ? b4bProgress.coverage ?? 'unavailable' : 'unavailable';
         lastB4BActivityAt = getLearnerProgressLastActivity(b4bProgress);
         const trainingView = await loadMemberProgramTrainingView({
           userId,
           programSlug: activeProgramSlug,
           b4bProgress,
-        }).catch(() => null);
-        if (trainingView) {
-          allCoursesComplete = trainingView.allCoursesComplete;
-          if (
-            trainingView.lastTrainingActivityAt &&
-            (!lastB4BActivityAt || trainingView.lastTrainingActivityAt > lastB4BActivityAt)
-          ) {
-            lastCourseProgressAt = lastCourseProgressAt && lastCourseProgressAt > trainingView.lastTrainingActivityAt
-              ? lastCourseProgressAt
-              : trainingView.lastTrainingActivityAt;
-          }
-        }
+        });
+        if (!trainingView) return unverified('Current training progress could not be verified');
+        allCoursesComplete = trainingView.allCoursesComplete;
       } catch {
         b4bCoverage = 'unavailable';
       }
@@ -427,28 +403,25 @@ export async function classifyMemberTrueInactivity(
     }
   }
 
+  // The xAPI table is created on first ingest. Absence is different
+  // from a failed read; errors propagate to the unverified fallback.
   let lastXapiEventAt: Date | null = null;
   let hasUnresolvedXapiEvents = false;
-  if (await isXapiEventsTablePresent()) {
-    try {
-      const emailList = emailCandidates.length > 0 ? emailCandidates : [''];
-      const xapiRows = await prisma.$queryRaw<
-        Array<{ latest_received: Date | null; unresolved_count: bigint | number }>
-      >`
-        SELECT
-          MAX(received_at) AS latest_received,
-          SUM(CASE WHEN completion_status IN ('unresolved_course', 'ignored') OR error IS NOT NULL THEN 1 ELSE 0 END) AS unresolved_count
-        FROM coursera_xapi_events
-        WHERE organization_id = ${user.organizationId}
-          AND (matched_user_id = ${userId} OR LOWER(actor_email) = ANY(${emailList}::text[]))
-      `;
-      if (xapiRows[0]) {
-        lastXapiEventAt = xapiRows[0].latest_received ?? null;
-        hasUnresolvedXapiEvents = Number(xapiRows[0].unresolved_count ?? 0) > 0;
-      }
-    } catch {
-      // Fail-safe: leave xAPI facts null; do not crash classification.
-    }
+  if (await courseraXapiEventsTablePresent()) {
+    const [xapi] = await prisma.$queryRaw<
+      Array<{ latest_received: Date | null; unresolved_count: bigint | number }>
+    >`
+      SELECT MAX(received_at) AS latest_received,
+        COUNT(*) FILTER (WHERE completion_status IN ('unresolved_course', 'unmatched', 'error', 'received')
+          OR error IS NOT NULL) AS unresolved_count
+      FROM coursera_xapi_events
+      WHERE organization_id = ${user.organizationId}
+        AND (matched_user_id = ${userId}
+          OR (matched_user_id IS NULL AND LOWER(actor_email) = ANY(${emailCandidates}::text[])))
+    `;
+    if (!xapi) return unverified('Coursera xAPI status unavailable');
+    lastXapiEventAt = xapi.latest_received;
+    hasUnresolvedXapiEvents = Number(xapi.unresolved_count) > 0;
   }
 
   const lastInterviewSignalAt = latestOf([
@@ -456,19 +429,19 @@ export async function classifyMemberTrueInactivity(
     ['completed', user.interviewCompletedAt],
   ]).lastActivityAt;
   const lastCourseraCourseProgressAt = latestOf([
-    ['lastActivityTime', courseraCourseRow?.lastActivityTime],
-    ['completionTime', courseraCourseRow?.completionTime],
+    ['lastActivityTime', courses._max.lastActivityTime],
+    ['completionTime', courses._max.completionTime],
   ]).lastActivityAt;
   const lastCourseraBadgeProgressAt = latestOf([
-    ['lastActivityTime', courseraBadgeRow?.lastActivityTime],
-    ['badgeCompletionTime', courseraBadgeRow?.badgeCompletionTime],
+    ['lastActivityTime', badges._max.lastActivityTime],
+    ['badgeCompletionTime', badges._max.badgeCompletionTime],
   ]).lastActivityAt;
 
   return evaluateTrueInactivity(
     {
       lastLoginAt: user.lastLoginAt,
-      lastMemberEventAt: latestMemberEvent?.createdAt ?? null,
-      lastSkillMissionEventAt: latestSkillMissionEvent?.createdAt ?? null,
+      lastMemberEventAt: activity.member_at,
+      lastSkillMissionEventAt: activity.mission_at,
       lastAiToolAt: latestAiTool?.createdAt ?? null,
       lastAssessmentAt: user.assessmentCompletedAt,
       lastInterviewSignalAt,
@@ -485,10 +458,10 @@ export async function classifyMemberTrueInactivity(
       courseraEnrollmentApproved: user.courseraEnrollmentApproved,
       b4bCoverage,
       orgLastB4BSyncAt: orgSyncRow?.lastSyncedAt ?? null,
-      hasSyncedCourseraRows: Boolean(courseraCourseRow || courseraBadgeRow || lastB4BActivityAt),
+      hasSyncedCourseraRows: Boolean(lastCourseraCourseProgressAt || lastCourseraBadgeProgressAt || lastB4BActivityAt),
       hasUnresolvedXapiEvents,
       allCoursesComplete,
-      hasAnyCourseProgress: courseProgressRows.length > 0,
+      hasAnyCourseProgress: lastCourseProgressAt !== null,
     },
     opts,
   );

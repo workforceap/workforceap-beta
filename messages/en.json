@@ -4975,7 +4975,7 @@
         "invalid_request": "We could not read your answer submission. Please try again.",
         "attempt_cap": "Daily attempt limit reached for this mission. Take a break and come back tomorrow.",
         "coach_unavailable": "Our coach is unavailable right now. Your response was not graded. Please try again in a few minutes.",
-        "save_failed": "We could not save your result. Your mission is not marked passed yet. Please try again.",
+        "save_failed": "We couldn't confirm your result. Check your mission status before trying again.",
         "server_error": "Something went wrong on our side. Your response was not graded. Please try again."
       }
     },
