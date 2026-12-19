@@ -8,6 +8,30 @@ import type { MemberEngagementSignals } from '@/lib/member/memberEngagementSigna
 import { loadMemberProgramTrainingView } from '@/lib/member/memberProgramTrainingView';
 import { resolveTrainingProgressAssignment } from '@/lib/member/trainingProgress';
 
+function latestDate(dates: Array<Date | null | undefined>): Date | null {
+  let latest: Date | null = null;
+  for (const value of dates) {
+    if (!(value instanceof Date) || Number.isNaN(value.getTime())) continue;
+    if (!latest || value.getTime() > latest.getTime()) latest = value;
+  }
+  return latest;
+}
+
+function latestMappedActivity(
+  progress: { values(): Iterable<{ lastActivityAt: Date | null }> },
+): Date | null {
+  return latestDate([...progress.values()].map((entry) => entry.lastActivityAt));
+}
+
+/** Enterprise Coursera rows. The inactive-nudge cron already treats these as study. */
+async function latestStoredCourseraActivity(userId: string): Promise<Date | null> {
+  const aggregated = await prisma.courseraCourseProgress.aggregate({
+    where: { userId, isRemovedFromProgram: false },
+    _max: { lastActivityTime: true, completionTime: true },
+  });
+  return latestDate([aggregated._max.lastActivityTime, aggregated._max.completionTime]);
+}
+
 // ─── Scoring Configuration ────────────────────────────────────────────────────
 
 export interface AtRiskFactor {
@@ -113,6 +137,8 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
   );
   const activeProgramSlug = trainingAssignment.programSlug;
   let trainingView: Awaited<ReturnType<typeof loadMemberProgramTrainingView>> | null = null;
+  let b4bActivityAt: Date | null = null;
+  const storedCourseraActivityAt = await latestStoredCourseraActivity(userId);
   if (activeProgramSlug) {
     const courseraProgramId =
       DISCOVERED_COURSERA_PROGRAMS[activeProgramSlug]?.courseraProgramId;
@@ -122,6 +148,7 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
             programId: courseraProgramId,
           }).catch(() => new Map())
         : new Map();
+    b4bActivityAt = latestMappedActivity(b4bProgress);
 
     trainingView = await loadMemberProgramTrainingView({
       userId,
@@ -132,7 +159,13 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
 
   // Login / platform recency — active Coursera training counts even when the
   // learner went straight to Coursera.org without opening the portal.
-  const trainingLastActivityAt = trainingView?.lastTrainingActivityAt ?? null;
+  // CourseProgress alone misses enterprise rows and a live B4B report, which
+  // is how an active learner was told their training had stalled.
+  const trainingLastActivityAt = latestDate([
+    trainingView?.lastTrainingActivityAt ?? null,
+    b4bActivityAt,
+    storedCourseraActivityAt,
+  ]);
   const effectiveLastActiveAt =
     engagement.lastLoginAt && trainingLastActivityAt
       ? engagement.lastLoginAt.getTime() >= trainingLastActivityAt.getTime()
@@ -160,11 +193,11 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
         score += FACTORS.INCOMPLETE_FIRST_COURSE.weight;
         factors.push({ ...FACTORS.INCOMPLETE_FIRST_COURSE, name: 'INCOMPLETE_FIRST_COURSE' });
       }
-    } else if (!trainingView.allCoursesComplete && trainingView.lastTrainingActivityAt) {
+    } else if (!trainingView.allCoursesComplete && trainingLastActivityAt) {
       // Started but has gone quiet — graduated by actual days since last
-      // CourseProgress touch instead of a flat "flagged stale" weight.
+      // observed study (portal progress, enterprise rows, or live B4B).
       const daysSinceActivity = Math.floor(
-        (Date.now() - trainingView.lastTrainingActivityAt.getTime()) / (1000 * 60 * 60 * 24)
+        (Date.now() - trainingLastActivityAt.getTime()) / (1000 * 60 * 60 * 24)
       );
       const tier = COURSE_ACTIVITY_GAP_TIERS.find((t) => daysSinceActivity >= t.minDays);
       if (tier) {
@@ -290,6 +323,8 @@ export type ClassifyMemberResult = {
   tier: AtRiskTier;
   reasons: string[];
   daysSinceLogin: number;
+  /** Whole days since the latest known training activity, or null when none is recorded. */
+  daysSinceTraining: number | null;
 };
 
 const DAY_MS = 86_400_000;
@@ -333,7 +368,7 @@ export function classifyMember(input: ClassifyMemberInput): ClassifyMemberResult
     }
   }
 
-  if (input.staleTrainingDetectedAt && daysStale >= 14) {
+  if (!activeInTraining7d && input.staleTrainingDetectedAt && daysStale >= 14) {
     bump('red', `Training stalled for ${daysStale} days`);
   }
 
@@ -379,6 +414,7 @@ export function classifyMember(input: ClassifyMemberInput): ClassifyMemberResult
 
   if (
     state.tier !== 'red' &&
+    !activeInTraining7d &&
     input.staleTrainingDetectedAt &&
     daysStale >= 1 &&
     daysStale < 14
@@ -399,6 +435,7 @@ export function classifyMember(input: ClassifyMemberInput): ClassifyMemberResult
     tier: state.tier,
     reasons,
     daysSinceLogin: Number.isFinite(daysSinceLogin) ? daysSinceLogin : 999,
+    daysSinceTraining: Number.isFinite(daysSinceTraining) ? daysSinceTraining : null,
   };
 }
 
@@ -441,8 +478,10 @@ export async function buildMemberClassificationInput(
     throw new Error(`Member not found: ${userId}`);
   }
 
-  let lastTrainingActivityAt: Date | null = null;
+  let portalTrainingActivityAt: Date | null = null;
   let allCoursesComplete = false;
+  let b4bActivityAt: Date | null = null;
+  const storedCourseraActivityAt = await latestStoredCourseraActivity(userId);
 
   const trainingAssignment = resolveTrainingProgressAssignment(
     user.enrolledProgram,
@@ -457,16 +496,23 @@ export async function buildMemberClassificationInput(
           programId: courseraProgramId,
         }).catch(() => new Map())
       : new Map();
+    b4bActivityAt = latestMappedActivity(b4bProgress);
     const trainingView = await loadMemberProgramTrainingView({
       userId,
       programSlug: activeProgramSlug,
       b4bProgress,
     });
     if (trainingView) {
-      lastTrainingActivityAt = trainingView.lastTrainingActivityAt ?? null;
+      portalTrainingActivityAt = trainingView.lastTrainingActivityAt ?? null;
       allCoursesComplete = trainingView.allCoursesComplete;
     }
   }
+
+  const lastTrainingActivityAt = latestDate([
+    portalTrainingActivityAt,
+    b4bActivityAt,
+    storedCourseraActivityAt,
+  ]);
 
   return {
     userId,
