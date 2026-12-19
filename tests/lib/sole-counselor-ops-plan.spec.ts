@@ -442,10 +442,15 @@ describe('applySoleCounselorOps / applyMikeThreadHandoff', () => {
       mikeOwnedThreadCount: 0,
     };
 
+    const assignmentUpdateMany = vi.fn(async () => ({ count: 0 }));
     const result = await applySoleCounselorOps(
       {
         counselor: { update: counselorUpdate },
-        $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+        $transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+          fn({
+            counselorAssignment: { updateMany: assignmentUpdateMany },
+            counselor: { update: counselorUpdate },
+          }),
       } as never,
       plan,
       { deactivateOthers: true, reassignUnassigned: true },

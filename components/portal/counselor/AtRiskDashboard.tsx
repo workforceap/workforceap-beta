@@ -24,6 +24,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShieldHalf,
+  Sparkles,
   TriangleAlert} from 'lucide-react';
 import { PortalInlineSpinner } from '@/components/portal/PortalInlineSpinner';
 import type { LucideIcon } from 'lucide-react';
@@ -1171,6 +1172,114 @@ function RiskRow({
   const cfg = RISK_CONFIG[row.riskLevel];
   const c = colorVar(cfg.color);
   const Icon = cfg.icon;
+  const [draftOpen, setDraftOpen] = useState(false);
+  const [draftLoading, setDraftLoading] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const [draftSubject, setDraftSubject] = useState('');
+  const [draftBody, setDraftBody] = useState('');
+  const [draftMode, setDraftMode] = useState<'momentum' | 'stuck_check_in' | 'interview_ready' | 'sync_check' | null>(null);
+  const [draftEvidence, setDraftEvidence] = useState<string[]>([]);
+  const [draftNote, setDraftNote] = useState<string | null>(null);
+  const [draftSource, setDraftSource] = useState<'ai' | 'template' | null>(null);
+  const [draftCopied, setDraftCopied] = useState(false);
+  const [draftSending, setDraftSending] = useState(false);
+  const [draftSentMessage, setDraftSentMessage] = useState<string | null>(null);
+
+  async function handleDraftWithAi() {
+    setDraftOpen(true);
+    setDraftLoading(true);
+    setDraftError(null);
+    setDraftSentMessage(null);
+    try {
+      const res = await fetchWithTimeout(
+        '/api/counselor/outreach-draft',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ memberId: row.userId, mode: 'auto', channel: 'message' }),
+        },
+        AT_RISK_REQUEST_TIMEOUT_MS,
+      );
+      if (!res.ok) {
+        setDraftError(await readMemberRequestFailure(res));
+        return;
+      }
+      const data = (await res.json()) as {
+        draft?: {
+          subject?: string;
+          body?: string;
+          recommendedMode?: 'momentum' | 'stuck_check_in' | 'interview_ready' | 'sync_check';
+          evidenceUsed?: string[];
+          counselorOnlyNote?: string;
+        };
+        generatedBy?: 'ai' | 'template';
+      };
+      if (!data.draft?.body) {
+        setDraftError('Could not generate a draft right now.');
+        return;
+      }
+      setDraftSubject(data.draft.subject ?? '');
+      setDraftBody(data.draft.body);
+      setDraftMode(data.draft.recommendedMode ?? null);
+      setDraftEvidence(Array.isArray(data.draft.evidenceUsed) ? data.draft.evidenceUsed : []);
+      setDraftNote(data.draft.counselorOnlyNote ?? null);
+      setDraftSource(data.generatedBy ?? 'template');
+    } catch (err) {
+      setDraftError(describeMemberRequestException(err));
+    } finally {
+      setDraftLoading(false);
+    }
+  }
+
+  async function handleCopyDraft() {
+    const text = draftSubject ? `${draftSubject}\n\n${draftBody}` : draftBody;
+    try {
+      await navigator.clipboard.writeText(text);
+      setDraftCopied(true);
+      setTimeout(() => setDraftCopied(false), 1800);
+    } catch {
+      setDraftError('Copy failed — select and copy the draft text manually.');
+    }
+  }
+
+  async function handleSendDraftMessage() {
+    const trimmed = draftBody.trim();
+    if (!trimmed) {
+      setDraftError('Draft body cannot be empty.');
+      return;
+    }
+    setDraftSending(true);
+    setDraftError(null);
+    setDraftSentMessage(null);
+    const templateId =
+      draftMode === 'momentum' || draftMode === 'interview_ready'
+        ? 'momentum_check_in'
+        : 'check_in';
+    try {
+      const res = await fetchWithTimeout(
+        '/api/counselor/nudge',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            memberId: row.userId,
+            templateId,
+            overrideBody: trimmed,
+          }),
+        },
+        AT_RISK_REQUEST_TIMEOUT_MS,
+      );
+      if (!res.ok) {
+        setDraftError(await readMemberRequestFailure(res));
+        return;
+      }
+      setDraftSentMessage('Sent to the member counselor message thread.');
+    } catch (err) {
+      setDraftError(describeMemberRequestException(err));
+    } finally {
+      setDraftSending(false);
+    }
+  }
 
   return (
     <div
@@ -1343,6 +1452,17 @@ function RiskRow({
           <MessageSquare size={12} style={{ marginRight: 6, verticalAlign: 'middle' }} />
           Message
         </PortalRecordLink>
+        <button
+          type="button"
+          className="btn btn-outline btn-sm"
+          disabled={draftLoading}
+          onClick={handleDraftWithAi}
+          style={{ fontSize: 13, padding: '5px 10px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          title="Generate an editable outreach draft from verified activity, Coursera progress, Skill Missions, and readiness"
+        >
+          {draftLoading ? <PortalInlineSpinner size={12} /> : <Sparkles size={13} aria-hidden />}
+          Draft with AI
+        </button>
         <PortalRecordLink
           returnTo={returnTo}
           href={`/counselor/students/${row.userId}`}
@@ -1353,6 +1473,160 @@ function RiskRow({
           View
         </PortalRecordLink>
       </div>
+
+      {draftOpen ? (
+        <div
+          data-testid="ai-outreach-draft-panel"
+          style={{
+            marginTop: 4,
+            padding: 12,
+            borderRadius: 'var(--wa-radius-sm)',
+            border: '1px solid var(--wa-border)',
+            background: 'var(--wa-bg)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--wa-text)' }}>
+                Outreach Draft Preview (never auto-sent)
+              </span>
+              {draftSource ? (
+                <StatusTag tone={draftSource === 'ai' ? 'info' : 'muted'}>
+                  {draftSource === 'ai' ? 'AI Draft' : 'Template'}
+                </StatusTag>
+              ) : null}
+              {draftMode ? (
+                <StatusTag tone="warn">{draftMode.replace(/_/g, ' ')}</StatusTag>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className="btn btn-muted btn-sm"
+              style={{ fontSize: 13, padding: '4px 10px' }}
+              onClick={() => setDraftOpen(false)}
+            >
+              Close
+            </button>
+          </div>
+
+          {draftLoading ? (
+            <div style={{ fontSize: 13, color: 'var(--wa-muted)', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <PortalInlineSpinner size={12} />
+              Drafting from verified signals…
+            </div>
+          ) : null}
+
+          {draftError ? (
+            <div role="alert" style={{ fontSize: 13, color: 'var(--wa-danger-text)', fontWeight: 600 }}>
+              {draftError}
+            </div>
+          ) : null}
+
+          {draftSentMessage ? (
+            <div role="status" style={{ fontSize: 13, color: 'var(--wa-success-dark)', fontWeight: 600 }}>
+              {draftSentMessage}
+            </div>
+          ) : null}
+
+          {!draftLoading && draftBody ? (
+            <>
+              {draftEvidence.length > 0 ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {draftEvidence.map((item) => (
+                    <span
+                      key={item}
+                      style={{
+                        fontSize: 13,
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                        background: 'var(--wa-surface)',
+                        border: '1px solid var(--wa-border)',
+                        color: 'var(--wa-muted-strong)',
+                      }}
+                    >
+                      {item}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+
+              {draftNote ? (
+                <div
+                  style={{
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    borderRadius: 'var(--wa-radius-sm)',
+                    background: 'var(--wa-gold-soft)',
+                    color: 'var(--wa-gold-dark)',
+                  }}
+                >
+                  <strong>Counselor-only note:</strong> {draftNote}
+                </div>
+              ) : null}
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600, color: 'var(--wa-text)' }}>
+                Subject
+                <input
+                  type="text"
+                  value={draftSubject}
+                  onChange={(e) => setDraftSubject(e.target.value)}
+                  className="wa-kit-focus"
+                  style={{
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    borderRadius: 'var(--wa-radius-sm)',
+                    border: '1px solid var(--wa-border)',
+                    background: 'var(--wa-surface)',
+                    color: 'var(--wa-text)',
+                  }}
+                />
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600, color: 'var(--wa-text)' }}>
+                Message body
+                <textarea
+                  rows={5}
+                  value={draftBody}
+                  onChange={(e) => setDraftBody(e.target.value)}
+                  className="wa-kit-focus"
+                  style={{
+                    fontSize: 13,
+                    padding: '8px 10px',
+                    borderRadius: 'var(--wa-radius-sm)',
+                    border: '1px solid var(--wa-border)',
+                    background: 'var(--wa-surface)',
+                    color: 'var(--wa-text)',
+                    resize: 'vertical',
+                  }}
+                />
+              </label>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  style={{ fontSize: 13, padding: '5px 10px' }}
+                  onClick={handleCopyDraft}
+                >
+                  {draftCopied ? 'Copied' : 'Copy'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={draftSending}
+                  style={{ fontSize: 13, padding: '5px 10px' }}
+                  onClick={handleSendDraftMessage}
+                >
+                  {draftSending ? <PortalInlineSpinner size={12} /> : 'Send via Counselor Message'}
+                </button>
+              </div>
+            </>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

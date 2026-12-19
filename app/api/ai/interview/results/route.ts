@@ -4,8 +4,11 @@ import { checkAIToolRateLimit } from '@/lib/rate-limit';
 import { chatCompletion } from '@/lib/ai/groq';
 import { ifAiUnconfigured } from '@/lib/ai/aiUnavailableResponse';
 import { loadCoachContextBlock } from '@/lib/ai/coachContextBlock';
-import { interviewSessions } from '../_sessionStore';
-import { interviewResultsResponseSchema } from '@/lib/validation/aiInterview';
+import { getInterviewSession } from '../_sessionStore';
+import {
+  interviewResultsResponseSchema,
+  interviewSessionIdSchema,
+} from '@/lib/validation/aiInterview';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 
 const CATEGORIES = ['communication', 'leadership', 'problem_solving', 'teamwork', 'adaptability'] as const;
@@ -24,17 +27,19 @@ async function _GET(request: Request) {
     if (!withinLimit) {
       return NextResponse.json(
         { error: 'Rate limit exceeded. Please try again in a few minutes.' },
-        { status: 429 }
+        { status: 429 },
       );
     }
 
     const { searchParams } = new URL(request.url);
-    const sessionId = searchParams.get('sessionId');
-    if (!sessionId) {
-      return NextResponse.json({ error: 'sessionId is required' }, { status: 400 });
+    const rawSessionId = searchParams.get('sessionId');
+    const sessionIdParsed = interviewSessionIdSchema.safeParse(rawSessionId);
+    if (!sessionIdParsed.success) {
+      return NextResponse.json({ error: 'Valid sessionId is required' }, { status: 400 });
     }
+    const sessionId = sessionIdParsed.data;
 
-    const session = interviewSessions.get(sessionId);
+    const session = await getInterviewSession(sessionId);
     if (!session || session.userId !== user.id) {
       return NextResponse.json({ error: 'Interview session not found' }, { status: 404 });
     }
@@ -59,8 +64,15 @@ Return ONLY a JSON object with these exact keys:
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      { maxTokens: 2000, temperature: 0.6 }
+      { maxTokens: 2000, temperature: 0.6 },
     );
+
+    if (!raw) {
+      return NextResponse.json(
+        { error: 'Interview feedback is temporarily unavailable. Please retry in a moment.', code: 'coach_unavailable' },
+        { status: 503 },
+      );
+    }
 
     let parsed: {
       overallScore: number;
@@ -70,51 +82,22 @@ Return ONLY a JSON object with these exact keys:
       summary: string;
     };
 
-    if (!raw) {
-      parsed = {
-        overallScore: 70,
-        categories: CATEGORIES.map((name) => ({
-          name,
-          score: 70,
-          feedback: `Keep practicing ${name.replace('_', ' ')} questions to build confidence.`,
-        })),
-        strengths: ['You completed the full interview.'],
-        improvements: ['Use the STAR method for behavioral questions.', 'Provide specific examples.', 'Keep answers concise and focused.'],
-        summary: 'You completed the mock interview. Keep practicing to improve your responses.',
-      };
-    } else {
-      try {
-        const jsonStr = raw.match(/\{[\s\S]*\}/)?.[0] || raw;
-        const rawParsed = JSON.parse(jsonStr);
-        const validated = interviewResultsResponseSchema.safeParse(rawParsed);
-        if (validated.success) {
-          parsed = validated.data;
-        } else {
-          parsed = {
-            overallScore: 70,
-            categories: CATEGORIES.map((name) => ({
-              name,
-              score: 70,
-              feedback: `Keep practicing ${name.replace('_', ' ')} questions to build confidence.`,
-            })),
-            strengths: ['You completed the full interview.'],
-            improvements: ['Use the STAR method for behavioral questions.', 'Provide specific examples.', 'Keep answers concise and focused.'],
-            summary: 'You completed the mock interview. Keep practicing to improve your responses.',
-          };
-        }
-      } catch {
-        parsed = {
-          overallScore: 70,
-          categories: CATEGORIES.map((name) => ({
-            name,
-            score: 70,
-            feedback: `Keep practicing ${name.replace('_', ' ')} questions to build confidence.`,
-          })),
-          strengths: ['You completed the full interview.'],
-          improvements: ['Use the STAR method for behavioral questions.', 'Provide specific examples.', 'Keep answers concise and focused.'],
-          summary: 'You completed the mock interview. Keep practicing to improve your responses.',
-        };
+    try {
+      const jsonStr = raw.match(/\{[\s\S]*\}/)?.[0] || raw;
+      const rawParsed = JSON.parse(jsonStr);
+      const validated = interviewResultsResponseSchema.safeParse(rawParsed);
+      if (!validated.success) {
+        return NextResponse.json(
+          { error: 'Interview feedback could not be parsed. Please retry in a moment.', code: 'coach_unavailable' },
+          { status: 503 },
+        );
       }
+      parsed = validated.data;
+    } catch {
+      return NextResponse.json(
+        { error: 'Interview feedback could not be parsed. Please retry in a moment.', code: 'coach_unavailable' },
+        { status: 503 },
+      );
     }
 
     return NextResponse.json({
@@ -125,7 +108,7 @@ Return ONLY a JSON object with these exact keys:
       strengths: parsed.strengths,
       improvements: parsed.improvements,
       questionsAnswered: session.responses.length,
-      completedAt: session.completedAt?.toISOString() ?? new Date().toISOString(),
+      completedAt: session.completedAt ?? new Date().toISOString(),
     });
   } catch (error) {
     console.error('/ai/interview/results:', error);

@@ -565,6 +565,15 @@ function PhaseScenario({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [coachHint, setCoachHint] = useState<{
+    hint: string;
+    focusSkills: string[];
+    checklist: string[];
+    remainingHintsToday: number;
+    generatedBy: 'ai' | 'template';
+  } | null>(null);
+  const [hintLoading, setHintLoading] = useState(false);
+  const [hintError, setHintError] = useState<string | null>(null);
   const submitting = useRef(false);
   const errorRef = useRef<HTMLDivElement>(null);
   const t = useTranslations('skillMissions');
@@ -577,6 +586,52 @@ function PhaseScenario({
   const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
   const correctCount = quizAnswers.filter((a) => a.correct).length;
   const canSubmit = charCount >= MIN_RESPONSE_CHARS;
+
+  async function handleRequestHint() {
+    if (hintLoading) return;
+    setHintLoading(true);
+    setHintError(null);
+    try {
+      const res = await fetch(`/api/skill-missions/${encodeURIComponent(mission.courseSlug)}/hint`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          missionKey: mission.key,
+          scenarioDraft: response.slice(0, 4_000),
+        }),
+      });
+      const payload = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        hint?: string;
+        focusSkills?: string[];
+        checklist?: string[];
+        remainingHintsToday?: number;
+        generatedBy?: 'ai' | 'template';
+        error?: string;
+      } | null;
+      if (!res.ok || !payload?.ok || !payload.hint) {
+        setHintError(payload?.error ?? 'Could not load a coaching hint right now.');
+        return;
+      }
+      setCoachHint({
+        hint: payload.hint,
+        focusSkills: Array.isArray(payload.focusSkills) ? payload.focusSkills : [],
+        checklist: Array.isArray(payload.checklist) ? payload.checklist : [],
+        remainingHintsToday: typeof payload.remainingHintsToday === 'number' ? payload.remainingHintsToday : 0,
+        generatedBy: payload.generatedBy === 'ai' ? 'ai' : 'template',
+      });
+    } catch (err) {
+      setHintError(
+        requestFailureMessage(
+          err,
+          { connection: tCommon('connectionError'), fallback: 'Could not load a coaching hint right now.' },
+          'skill-mission-hint',
+        ),
+      );
+    } finally {
+      setHintLoading(false);
+    }
+  }
 
   async function handleSubmit() {
     // A ref, not state: a second click in the same tick must not send a second request.
@@ -661,6 +716,71 @@ function PhaseScenario({
       {/* Evidence hint */}
       <div className={styles.tip}>
         <strong>{t('challenge.tip')}</strong> {mission.evidenceHint}
+      </div>
+
+      {/* Optional adaptive pre-submission coaching hint */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={ghostCtaClass}
+            onClick={handleRequestHint}
+            disabled={hintLoading || loading}
+            aria-busy={hintLoading}
+            style={{ fontSize: 13 }}
+          >
+            <Lightbulb size={14} aria-hidden="true" style={{ marginRight: 6 }} />
+            {hintLoading ? 'Getting coaching hint…' : 'Need a coaching hint?'}
+          </button>
+          {coachHint ? (
+            <span style={{ fontSize: 13, color: 'var(--wa-muted)' }}>
+              {coachHint.remainingHintsToday} hint{coachHint.remainingHintsToday === 1 ? '' : 's'} left today
+            </span>
+          ) : null}
+        </div>
+
+        {hintError ? (
+          <div role="alert" style={{ fontSize: 13, color: 'var(--wa-danger-text)' }}>
+            {hintError}
+          </div>
+        ) : null}
+
+        {coachHint ? (
+          <div
+            data-testid="skill-mission-coaching-hint"
+            style={{
+              padding: 12,
+              borderRadius: 'var(--wa-radius-sm)',
+              border: '1px solid var(--wa-border)',
+              background: 'var(--wa-bg)',
+              fontSize: 13,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <div style={{ fontWeight: 700, color: 'var(--wa-text)' }}>
+              Coaching hint {coachHint.generatedBy === 'template' ? '(starter guide)' : ''}
+            </div>
+            <p style={{ margin: 0, color: 'var(--wa-text)', fontSize: 13 }}>{coachHint.hint}</p>
+            {coachHint.focusSkills.length > 0 ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {coachHint.focusSkills.map((skill) => (
+                  <span key={skill} className="wa-kit-chip wa-kit-chip--neutral" style={{ fontSize: 13 }}>
+                    {skill}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {coachHint.checklist.length > 0 ? (
+              <ul style={{ margin: '2px 0 0', paddingLeft: 18, color: 'var(--wa-muted-strong)', fontSize: 13 }}>
+                {coachHint.checklist.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {error && (

@@ -6,11 +6,13 @@ import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemb
 import { prisma } from '@/lib/db/prisma';
 import { loadCronEnabledStates } from '@/lib/cron/isCronEnabled';
 import { CRON_REGISTRY, CRON_CATEGORY_COLOR } from '@/lib/admin/cronRegistry';
+import { getAIProviderHealth } from '@/lib/ai/providerHealth';
 import PageHeader from '@/components/portal/PageHeader';
 import EmailCronsClient from '@/components/admin/EmailCronsClient';
 import { DesignSurface } from '@/components/portal/kit';
 import {
   EmailCronsKit,
+  type AIProviderHealthRow,
   type EmailCronRow,
   type EmailCronDisplayStatus,
 } from '@/components/portal/kit/pages/admin-subviews/EmailCronsKit';
@@ -50,14 +52,34 @@ export default async function AdminEmailCronsPage({
 
   const { ui } = await searchParams;
 
-  // Load last run for each cron from WorkflowDiagnostic
+  // Load recent runs per workflow key (bounded per key via ROW_NUMBER so hourly
+  // jobs can never starve weekly/monthly jobs out of the diagnostic window).
   const cronKeys = CRON_REGISTRY.map(c => c.workflowKey);
-  const recentDiags = await prisma.workflowDiagnostic.findMany({
-    where: { workflow: { in: cronKeys } },
-    orderBy: { createdAt: 'desc' },
-    take: 200,
-    select: { id: true, workflow: true, status: true, summary: true, createdAt: true, metadata: true },
-  });
+  type DiagRow = {
+    id: string;
+    workflow: string;
+    status: string;
+    summary: string | null;
+    createdAt: Date;
+    metadata: unknown;
+  };
+  const recentDiags = await prisma.$queryRaw<DiagRow[]>`
+    SELECT id, workflow, status, summary, created_at AS "createdAt", metadata
+    FROM (
+      SELECT
+        id,
+        workflow,
+        status,
+        summary,
+        created_at,
+        metadata,
+        ROW_NUMBER() OVER (PARTITION BY workflow ORDER BY created_at DESC) AS rn
+      FROM workflow_diagnostics
+      WHERE workflow = ANY(${cronKeys}::text[])
+    ) ranked
+    WHERE rn <= 8
+    ORDER BY created_at DESC
+  `;
 
   const enabledStates = await loadCronEnabledStates(cronKeys);
 
@@ -109,14 +131,19 @@ export default async function AdminEmailCronsPage({
     const STATUS_MAP: Record<string, EmailCronDisplayStatus> = {
       ok: 'Success',
       success: 'Success',
+      warn: 'Warning',
+      warning: 'Warning',
       error: 'Failed',
       errored: 'Failed',
     };
 
     const rows: EmailCronRow[] = cronData.map((c) => {
+      const latestMeta = c.recentRuns[0]?.meta;
+      const isNoSkillsets = latestMeta?.skipped === 'no_skillsets_configured';
       let status: EmailCronDisplayStatus;
       if (!c.enabled) status = 'Disabled';
       else if (!c.lastRunStatus) status = 'Pending';
+      else if (isNoSkillsets) status = 'Warning';
       else status = STATUS_MAP[c.lastRunStatus] ?? 'Pending';
       return {
         id: c.id,
@@ -125,6 +152,10 @@ export default async function AdminEmailCronsPage({
         lastRun: timeAgo(c.lastRunAt),
         status,
         enabled: c.enabled,
+        lastSummary: isNoSkillsets
+          ? 'Skipped: no skillsets configured'
+          : c.lastRunSummary ?? undefined,
+        category: c.category,
       };
     });
 
@@ -135,6 +166,13 @@ export default async function AdminEmailCronsPage({
       .sort()
       .at(-1) ?? null;
 
+    const aiProviders: AIProviderHealthRow[] = getAIProviderHealth().map((item) => ({
+      provider: item.provider,
+      configured: item.configured,
+      circuitState: item.configured ? item.circuitState : 'unavailable',
+      lastErrorSummary: item.detail ?? null,
+    }));
+
     return (
       <DesignSurface surface="dense">
         <EmailCronsKit
@@ -144,6 +182,7 @@ export default async function AdminEmailCronsPage({
           failing={failing}
           lastRun={timeAgo(lastRunIso)}
           manageable
+          aiProviders={aiProviders}
           headerAction={<EmailCronActivateAll total={cronData.length} enabled={enabledCount} />}
           notice={
             cronSecretMissing ? (

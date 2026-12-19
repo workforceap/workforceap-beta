@@ -28,6 +28,7 @@ export default async function CounselorMessagesHubPage({ searchParams }: Props) 
 
   const counselor = await prisma.counselor.findFirst({
     where: { userId: user.id, active: true },
+    select: { id: true, affiliation: true, user: { select: { organizationId: true } } },
   });
   if (!counselor && !(await isAdmin(user.id))) redirect('/dashboard');
   const readOnlyAudit = isReadOnlyPortalAuditHeader(await headers());
@@ -41,7 +42,36 @@ export default async function CounselorMessagesHubPage({ searchParams }: Props) 
       })
     : [];
 
-  const memberIds = assignments.map((a) => a.member.id);
+  const unassignedThreads =
+    counselor && counselor.affiliation === 'wap_staff' && counselor.user.organizationId
+      ? await prisma.messageThread.findMany({
+          take: 50,
+          where: {
+            kind: 'member',
+            memberId: { not: null },
+            messages: { some: {} },
+            member: {
+              organizationId: counselor.user.organizationId,
+              deletedAt: null,
+              counselorAssignments: {
+                none: {
+                  active: true,
+                  counselor: { active: true, user: { deletedAt: null } },
+                },
+              },
+            },
+          },
+          orderBy: { updatedAt: 'desc' },
+          select: { memberId: true },
+        })
+      : [];
+
+  const memberIds = Array.from(
+    new Set([
+      ...assignments.map((a) => a.member.id),
+      ...unassignedThreads.map((t) => t.memberId).filter((id): id is string => Boolean(id)),
+    ]),
+  );
   const rows = await buildCounselorInboxRows(memberIds, { readOnlyAudit });
   // Resolve catalog labels on the server; the inbox never needs the curriculum catalog.
   const displayRows = rows.map((row) => {

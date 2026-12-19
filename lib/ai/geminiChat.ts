@@ -1,10 +1,12 @@
+import { resolveSafeGeminiModel } from './providerHealth';
+
 /**
  * Thin Gemini fallback. No SDK dependency — uses the REST API directly.
  * Set GEMINI_API_KEY to enable. Optional GEMINI_MODEL (default: gemini-2.5-flash).
  */
 /** Trimmed: the key is sent as a header/query value (see lib/ai/groq.ts). */
 const apiKey = (process.env.GEMINI_API_KEY ?? '').replace(/[\r\n\0]/g, '').trim() || undefined;
-const model = process.env.GEMINI_MODEL ?? 'gemini-2.5-flash';
+const model = resolveSafeGeminiModel(process.env.GEMINI_MODEL);
 
 export function isGeminiConfigured(): boolean {
   return !!apiKey;

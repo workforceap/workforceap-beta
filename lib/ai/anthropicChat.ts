@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { groqChatCompletion } from './groq';
+import { groqChatCompletion, isGroqConfigured } from './groq';
 import { geminiChat, isGeminiConfigured } from './geminiChat';
+import { DEFAULT_ANTHROPIC_MODEL } from './providerHealth';
 
 /** Trimmed: the key becomes an Authorization header (see lib/ai/groq.ts). */
 const anthropicKey = (process.env.ANTHROPIC_API_KEY ?? '').replace(/[\r\n\0]/g, '').trim();
@@ -32,8 +33,9 @@ export async function claudeChat(
   if (client) {
     try {
       const msg = await client.messages.create({
-        model: 'claude-haiku-4-5',
+        model: DEFAULT_ANTHROPIC_MODEL,
         max_tokens: opts?.maxTokens ?? 2000,
+        ...(opts?.temperature !== undefined ? { temperature: opts.temperature } : {}),
         system: systemPrompt,
         messages: [{ role: 'user', content: userContent }],
       });
@@ -46,8 +48,8 @@ export async function claudeChat(
     }
   }
 
-  // Groq fallback — uses its own multi-model fallback chain internally.
-  if (process.env.GROQ_API_KEY) {
+  // Groq fallback — uses its own bounded circuit-breaker chain internally.
+  if (isGroqConfigured()) {
     try {
       const text = await groqChatCompletion(
         [

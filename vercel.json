@@ -71,6 +71,10 @@
       "schedule": "45 7 * * *"
     },
     {
+      "path": "/api/cron/message-sla-escalation",
+      "schedule": "12 */4 * * *"
+    },
+    {
       "path": "/api/cron/retention-decisions",
       "schedule": "30 13 * * 4"
     },

@@ -14,14 +14,36 @@ export const GET = withApiGuc(async () => {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  // Load last 50 workflow diagnostics that match any cron key
+  // Load the 5 most recent workflow diagnostics PER cron key so high-frequency
+  // hourly jobs never starve weekly/monthly jobs out of the dashboard.
   const cronKeys = CRON_REGISTRY.map(c => c.workflowKey);
-  const recentDiags = await prisma.$transaction((tx) => tx.workflowDiagnostic.findMany({
-    where: { workflow: { in: cronKeys } },
-    orderBy: { createdAt: 'desc' },
-    take: 100,
-    select: { id: true, workflow: true, status: true, summary: true, createdAt: true, metadata: true },
-  }));
+  type DiagRow = {
+    id: string;
+    workflow: string;
+    status: string;
+    summary: string | null;
+    createdAt: Date;
+    metadata: unknown;
+  };
+  const recentDiags = await prisma.$transaction((tx) =>
+    tx.$queryRaw<DiagRow[]>`
+      SELECT id, workflow, status, summary, created_at AS "createdAt", metadata
+      FROM (
+        SELECT
+          id,
+          workflow,
+          status,
+          summary,
+          created_at,
+          metadata,
+          ROW_NUMBER() OVER (PARTITION BY workflow ORDER BY created_at DESC) AS rn
+        FROM workflow_diagnostics
+        WHERE workflow = ANY(${cronKeys}::text[])
+      ) ranked
+      WHERE rn <= 5
+      ORDER BY created_at DESC
+    `,
+  );
 
   const enabledStates = await loadCronEnabledStates(cronKeys);
 

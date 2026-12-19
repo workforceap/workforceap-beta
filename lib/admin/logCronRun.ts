@@ -7,7 +7,7 @@ import { captureApiError } from '@/lib/observability/captureApiError';
 export async function logCronRun(
   workflowKey: string,
   result: Record<string, unknown>,
-  status: 'ok' | 'error' = 'ok',
+  status: 'ok' | 'warn' | 'error' = 'ok',
 ): Promise<void> {
   const metadata = JSON.parse(JSON.stringify(result)) as Prisma.InputJsonValue;
   await prisma.workflowDiagnostic.create({

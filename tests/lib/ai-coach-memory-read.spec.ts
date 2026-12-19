@@ -9,6 +9,9 @@ vi.mock('@/lib/db/prisma', () => ({
     jobPostingApplication: { count: vi.fn(async () => 0), findMany: vi.fn(async () => []) },
     aIJobMatch: { findMany: vi.fn(async () => []) },
     atRiskAlert: { findFirst: vi.fn(async () => null) },
+    memberProgramProgress: { findFirst: vi.fn(async () => null) },
+    courseProgress: { findFirst: vi.fn(async () => null) },
+    memberEvent: { findMany: vi.fn(async () => []) },
   },
 }));
 vi.mock('@/lib/member/getMemberState', () => ({

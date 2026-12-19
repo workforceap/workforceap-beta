@@ -19,6 +19,7 @@ import { auditLog } from '@/lib/audit';
 import { auditRequestMeta, logAuditEvent } from '@/lib/audit/log';
 import { activeCurriculumVersion } from '@/lib/member/curriculumAssignment';
 import { upsertEquivalentCourseEnrollment } from '@/lib/member/courseEnrollmentAssignment';
+import { ensureSelfServeCounselorAssigned } from '@/lib/counselor/autoAssign';
 import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
@@ -331,6 +332,13 @@ const ETHNICITY_OPTIONS = [
         request: auditRequestMeta(request),
         orgId: organizationId,
       }).catch((err) => console.error('[audit] create_member:', err))
+    );
+
+    after(() =>
+      ensureSelfServeCounselorAssigned({
+        memberId: authUser.id,
+        organizationId,
+      }).catch((err) => console.error('[admin/members/create] auto-assign failed:', err)),
     );
 
     after(() =>

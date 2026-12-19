@@ -11,7 +11,17 @@ import { claudeChat } from './anthropicChat';
 
 const ELEVENLABS_API_URL = 'https://api.elevenlabs.io/v1';
 const ELEVENLABS_SIGNED_URL_TIMEOUT_MS = 8_000;
+const ELEVENLABS_TTS_TIMEOUT_MS = 10_000;
 const ELEVENLABS_PROVIDER_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const DEFAULT_TTS_MODEL_ID = 'eleven_flash_v2_5';
+
+export function requireElevenLabsVoiceId(value: string): string {
+  const voiceId = value.trim();
+  if (!voiceId || !ELEVENLABS_PROVIDER_IDENTIFIER.test(voiceId)) {
+    throw new Error('Invalid ElevenLabs voice ID');
+  }
+  return voiceId;
+}
 
 export const ELEVENLABS_LILLEY_BRANCH_ENV = 'ELEVENLABS_LILLEY_BRANCH_ID' as const;
 
@@ -86,13 +96,14 @@ export async function generateSpeech(
 
   const {
     voiceId = DEFAULT_VOICE_ID,
-    modelId = 'eleven_monolingual_v1',
+    modelId = DEFAULT_TTS_MODEL_ID,
     stability = 0.5,
     similarityBoost = 0.75,
   } = options;
+  const safeVoiceId = requireElevenLabsVoiceId(voiceId);
 
   const response = await fetch(
-    `${ELEVENLABS_API_URL}/text-to-speech/${voiceId}`,
+    `${ELEVENLABS_API_URL}/text-to-speech/${safeVoiceId}`,
     {
       method: 'POST',
       headers: {
@@ -107,12 +118,13 @@ export async function generateSpeech(
           similarity_boost: similarityBoost,
         },
       }),
+      signal: AbortSignal.timeout(ELEVENLABS_TTS_TIMEOUT_MS),
     }
   );
 
   if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`ElevenLabs API error (${response.status}): ${errorText}`);
+    // Provider response bodies are intentionally not surfaced or logged.
+    throw new ElevenLabsApiError(response.status);
   }
 
   return response.arrayBuffer();

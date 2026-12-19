@@ -58,7 +58,11 @@ vi.mock('@/lib/ai/coachContextBlock', () => ({
 import { POST as startInterview } from '@/app/api/ai/interview/start/route';
 import { POST as interviewResponse } from '@/app/api/ai/interview/response/route';
 import { GET as interviewResults } from '@/app/api/ai/interview/results/route';
-import { interviewSessions } from '@/app/api/ai/interview/_sessionStore';
+import {
+  _setInterviewSessionRedisForTesting,
+  getInterviewSession,
+  saveInterviewSession,
+} from '@/app/api/ai/interview/_sessionStore';
 import { getUser } from '@/lib/auth/server';
 import { prisma } from '@/lib/db/prisma';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
@@ -85,7 +89,7 @@ function makeGetRequest(url: string) {
 describe('AI Interview Engine', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    interviewSessions.clear();
+    _setInterviewSessionRedisForTesting(null);
     vi.mocked(checkAIToolRateLimit).mockResolvedValue({ success: true } as any);
     vi.mocked(isAIConfigured).mockReturnValue(true);
   });
@@ -151,11 +155,11 @@ describe('AI Interview Engine', () => {
       expect(body.category).toBe('problem_solving');
 
       // Session should be stored
-      expect(interviewSessions.has(body.sessionId)).toBe(true);
-      const session = interviewSessions.get(body.sessionId)!;
-      expect(session.userId).toBe(UUIDS.user);
-      expect(session.questions).toHaveLength(1);
-      expect(session.responses).toHaveLength(0);
+      const session = await getInterviewSession(body.sessionId);
+      expect(session).not.toBeNull();
+      expect(session!.userId).toBe(UUIDS.user);
+      expect(session!.questions).toHaveLength(1);
+      expect(session!.responses).toHaveLength(0);
     });
 
     it('handles malformed AI response gracefully', async () => {
@@ -194,13 +198,13 @@ describe('AI Interview Engine', () => {
   // POST /api/ai/interview/response
   // ═══════════════════════════════════════════
   describe('POST /api/ai/interview/response', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
       // Seed a session for response tests
-      interviewSessions.set(UUIDS.session, {
+      await saveInterviewSession(UUIDS.session, {
         userId: UUIDS.user,
         questions: [{ question: 'Tell me about yourself.', type: 'behavioral' }],
         responses: [],
-        startedAt: new Date(),
+        startedAt: new Date().toISOString(),
       });
     });
 
@@ -242,17 +246,17 @@ describe('AI Interview Engine', () => {
       expect(body.category).toBe('teamwork');
       expect(body.questionsAnswered).toBe(1);
 
-      const session = interviewSessions.get(UUIDS.session)!;
-      expect(session.responses).toHaveLength(1);
-      expect(session.responses[0].answer).toContain('five years');
-      expect(session.questions).toHaveLength(2);
+      const session = await getInterviewSession(UUIDS.session);
+      expect(session!.responses).toHaveLength(1);
+      expect(session!.responses[0].answer).toContain('five years');
+      expect(session!.questions).toHaveLength(2);
     });
 
     it('handles end-of-interview after max questions', async () => {
       vi.mocked(getUser).mockResolvedValue({ id: UUIDS.user } as any);
 
       // Fill session to near completion (5 questions max)
-      const session = interviewSessions.get(UUIDS.session)!;
+      const session = (await getInterviewSession(UUIDS.session))!;
       session.questions = [
         { question: 'Q1', type: 'behavioral' },
         { question: 'Q2', type: 'behavioral' },
@@ -281,19 +285,27 @@ describe('AI Interview Engine', () => {
       expect(body.message).toContain('completed');
       expect(body.questionsAnswered).toBe(5);
 
-      expect(session.completedAt).toBeDefined();
+      const updated = await getInterviewSession(UUIDS.session);
+      expect(updated?.completedAt).toBeDefined();
     });
 
-    it('returns 404 for unknown session', async () => {
+    it('returns 400 for malformed sessionId and 404 for unknown UUID', async () => {
       vi.mocked(getUser).mockResolvedValue({ id: UUIDS.user } as any);
 
-      const res = await interviewResponse(
+      const badRes = await interviewResponse(
         makePostRequest('http://localhost/api/ai/interview/response', {
           sessionId: 'unknown-session',
           answer: 'test',
         })
       );
+      expect(badRes.status).toBe(400);
 
+      const res = await interviewResponse(
+        makePostRequest('http://localhost/api/ai/interview/response', {
+          sessionId: '550e8400-e29b-41d4-a716-446655449999',
+          answer: 'test',
+        })
+      );
       expect(res.status).toBe(404);
     });
 
@@ -316,8 +328,8 @@ describe('AI Interview Engine', () => {
   // GET /api/ai/interview/results
   // ═══════════════════════════════════════════
   describe('GET /api/ai/interview/results', () => {
-    beforeEach(() => {
-      interviewSessions.set(UUIDS.session, {
+    beforeEach(async () => {
+      await saveInterviewSession(UUIDS.session, {
         userId: UUIDS.user,
         questions: [
           { question: 'Tell me about yourself.', type: 'behavioral' },
@@ -327,8 +339,8 @@ describe('AI Interview Engine', () => {
           { question: 'Tell me about yourself.', answer: 'I am experienced.' },
           { question: 'Describe a challenge.', answer: 'I solved a hard bug.' },
         ],
-        startedAt: new Date(),
-        completedAt: new Date(),
+        startedAt: new Date().toISOString(),
+        completedAt: new Date().toISOString(),
       });
     });
 
@@ -417,7 +429,7 @@ describe('AI Interview Engine', () => {
       expect(body.improvements[1]).toContain('numbers');
     });
 
-    it('returns fallback results when AI is unavailable', async () => {
+    it('returns 503 with coach_unavailable when AI is unavailable', async () => {
       vi.mocked(getUser).mockResolvedValue({ id: UUIDS.user } as any);
       vi.mocked(chatCompletion).mockResolvedValue(null);
 
@@ -425,22 +437,25 @@ describe('AI Interview Engine', () => {
         makeGetRequest(`http://localhost/api/ai/interview/results?sessionId=${UUIDS.session}`)
       );
 
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(503);
       const body = await res.json();
 
-      expect(body.overallScore).toBe(70);
-      expect(body.categories).toHaveLength(5);
-      expect(body.improvements).toContain('Use the STAR method for behavioral questions.');
+      expect(body.code).toBe('coach_unavailable');
+      expect(body.overallScore).toBeUndefined();
     });
 
-    it('returns 404 for unknown session', async () => {
+    it('returns 400 for malformed sessionId and 404 for unknown UUID', async () => {
       vi.mocked(getUser).mockResolvedValue({ id: UUIDS.user } as any);
 
-      const res = await interviewResults(
+      const badRes = await interviewResults(
         makeGetRequest('http://localhost/api/ai/interview/results?sessionId=unknown')
       );
+      expect(badRes.status).toBe(400);
 
-      expect(res.status).toBe(404);
+      const missingRes = await interviewResults(
+        makeGetRequest('http://localhost/api/ai/interview/results?sessionId=550e8400-e29b-41d4-a716-446655449999')
+      );
+      expect(missingRes.status).toBe(404);
     });
 
     it('returns 400 when sessionId is missing', async () => {

@@ -238,7 +238,15 @@ export async function planSoleCounselorOps(
             { profile: { role: 'member' } },
             { userRoles: { some: { role: { name: 'member' } } } },
           ],
-          counselorAssignments: { none: { active: true } },
+          counselorAssignments: {
+            none: {
+              active: true,
+              counselor: {
+                active: true,
+                user: { deletedAt: null },
+              },
+            },
+          },
         },
         select: {
           id: true,
@@ -358,9 +366,17 @@ export async function applySoleCounselorOps(
   if (options.deactivateOthers) {
     for (const row of plan.otherActiveWapStaff) {
       try {
-        await prisma.counselor.update({
-          where: { id: row.counselorId },
-          data: { active: false },
+        await prisma.$transaction(async (tx) => {
+          // Deactivate any zombie assignments pointing at the outgoing counselor
+          // so downstream queries never treat them as actively owned.
+          await tx.counselorAssignment.updateMany({
+            where: { counselorId: row.counselorId, active: true },
+            data: { active: false },
+          });
+          await tx.counselor.update({
+            where: { id: row.counselorId },
+            data: { active: false },
+          });
         });
         deactivatedCounselorIds.push(row.counselorId);
       } catch (error) {
