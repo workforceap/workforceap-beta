@@ -135,6 +135,7 @@ test('production-facing reports consume the shared completion policy, not percen
       'utf8',
     ),
     funder: readFileSync(path.join(process.cwd(), 'lib/admin/funderProgramMetrics.ts'), 'utf8'),
+    funderOutcomes: readFileSync(path.join(process.cwd(), 'lib/reporting/funderOutcomes.ts'), 'utf8'),
     analytics: readFileSync(path.join(process.cwd(), 'lib/admin/analytics.ts'), 'utf8'),
     googleIt: readFileSync(
       path.join(process.cwd(), 'lib/marketing/googleItSupportLanding.ts'),
@@ -160,7 +161,8 @@ test('production-facing reports consume the shared completion policy, not percen
 
   assert.match(sources.board, /validatedProgramCompletionValuesSql/);
   assert.match(sources.publicImpact, /validatedProgramCompletionValuesSql/);
-  assert.match(sources.funder, /hasValidatedProgramCompletion/);
+  assert.match(sources.funder, /aggregateFunderOutcomes/);
+  assert.match(sources.funderOutcomes, /hasValidatedProgramCompletion/);
   assert.match(sources.analytics, /validatedProgramCompletionValuesSql/);
   assert.match(sources.googleIt, /validatedProgramCompletionValuesSql/);
   assert.match(sources.staleTraining, /curriculumVersion/);

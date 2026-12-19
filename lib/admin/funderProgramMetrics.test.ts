@@ -108,7 +108,7 @@ describe('funder current assignment grouping', () => {
       { ...mockUser({ id: 'alias', hasPlacement: false }), enrolledProgram: 'comptia-a-plus', courseEnrollments: [ce(comptia, false)] },
       { ...mockUser({ id: 'legacy', hasPlacement: false }), enrolledProgram: comptia },
       { ...mockUser({ id: 'history', hasPlacement: false }), enrolledProgram: null, courseEnrollments: [ce(ux, false)], memberProgramProgress: [{ programSlug: ux, coursesCompleted: 8 }] },
-    ].map((row) => ({ ...row, deletedAt: null, email: `${row.id}@learners.invalid`, profile: { role: 'member' }, userRoles: [{ role: { name: 'member' } }] }));
+    ].map((row) => ({ ...row, organizationId: 'org-1', deletedAt: null, email: `${row.id}@learners.invalid`, profile: { role: 'member' }, userRoles: [{ role: { name: 'member' } }] }));
     mockUserFindMany.mockImplementation(async ({ where }: { where: unknown }) => population.filter((row) => matchesWhere(row, where)));
     mockQueryRaw.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = Prisma.sql(strings, ...values).sql;

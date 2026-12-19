@@ -50,7 +50,7 @@ async function fixture(run: (tx: Prisma.TransactionClient) => Promise<void>) {
     await tx.$executeRaw`CREATE TEMP TABLE profiles (user_id text, role text) ON COMMIT DROP`;
     await tx.$executeRaw`CREATE TEMP TABLE roles (id text, name text) ON COMMIT DROP`;
     await tx.$executeRaw`CREATE TEMP TABLE user_roles (user_id text, role_id text) ON COMMIT DROP`;
-    await tx.$executeRaw`CREATE TEMP TABLE placement_records (id text, user_id text, placed_at timestamp, program_slug text, salary_offered integer) ON COMMIT DROP`;
+    await tx.$executeRaw`CREATE TEMP TABLE placement_records (id text, user_id text, placed_at timestamp, program_slug text, salary_offered integer, start_date_verified boolean NOT NULL DEFAULT false) ON COMMIT DROP`;
     await tx.$executeRaw`CREATE TEMP TABLE member_program_progress (user_id text, program_slug text, courses_completed integer, average_percent integer) ON COMMIT DROP`;
     await tx.$executeRaw`CREATE TEMP TABLE member_events (user_id text, created_at timestamp, event_name text) ON COMMIT DROP`;
     await tx.$executeRaw`CREATE TEMP TABLE user_certifications (user_id text, status text) ON COMMIT DROP`;

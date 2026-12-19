@@ -31,6 +31,7 @@ import { loadMemberProgramTrainingView } from '@/lib/member/memberProgramTrainin
 import CounselorNotesPanel from './CounselorNotesPanel';
 import styles from './studentDetail.module.css';
 import CounselorTrainingHandoff from '@/components/portal/counselor/CounselorTrainingHandoff';
+import CounselorAiDraftButton from '@/components/portal/counselor/CounselorAiDraftButton';
 import { StatusTag, TabPanel, Tabs, type KitTone } from '@/components/portal/kit';
 import {
   STUDENT_DETAIL_TABS,
@@ -605,6 +606,7 @@ export default async function CounselorStudentDetailPage({ params, searchParams 
               </span>
               {t('priorityQueueActionMessage')}
             </Link>
+            <CounselorAiDraftButton memberId={member.id} memberName={member.fullName ?? 'this member'} />
             <Link href={sessionHref} className="btn btn-primary btn-sm">
               <span className={`material-symbols-outlined ${styles.actionIcon}`} aria-hidden="true">
                 event
