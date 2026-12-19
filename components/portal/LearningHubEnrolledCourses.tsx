@@ -6,11 +6,14 @@ import { useTranslations } from 'next-intl';
 import { KitEmptyState } from '@/components/portal/kit/KitEmptyState';
 import type { LanguageSupport, ProgramCourse } from '@/lib/content/programs';
 import { describeCourseDenominator } from '@/lib/coursera/progressTileSummary';
+import { ProgressBar } from '@/components/portal/kit/ProgressBar';
+import type { LearningHubProviderPath } from '@/lib/member/learningHubCourseProgress';
 
 type LearningHubEnrolledCoursesProps = {
   programSlug: string | null;
   programTitle: string | null;
   courses: ProgramCourse[];
+  providerPath?: LearningHubProviderPath;
   completedSlugs: string[];
   progressBySlug?: Record<string, CourseProgressUi>;
   enrolledCourseraCourseIds?: string[];
@@ -48,7 +51,8 @@ const ENROLLED_COURSES_WRAP_CLASS =
 export default function LearningHubEnrolledCourses({
   programSlug,
   programTitle,
-  courses,
+  courses: syllabus,
+  providerPath,
   completedSlugs,
   progressBySlug,
   enrolledCourseraCourseIds,
@@ -57,6 +61,8 @@ export default function LearningHubEnrolledCourses({
   languagesSupported,
 }: LearningHubEnrolledCoursesProps) {
   const te = useTranslations('empty');
+  const tw = useTranslations('memberWorkspace.training');
+  const courses = providerPath?.courses ?? syllabus;
   const icon = <span className="material-symbols-outlined" style={{ fontSize: '2.5rem', fontVariationSettings: "'FILL' 1" }}>school</span>;
   // `empty.*` (KIT_GUIDE §6): no program → `first` (choose one in My Program);
   // an enrolled program whose curriculum has no published courses (or a slug
@@ -90,27 +96,17 @@ export default function LearningHubEnrolledCourses({
     );
   }
 
-  const completedInProgram = completedSlugs.filter((s) => courses.some((c) => c.slug === s)).length;
   const completedSet = new Set(completedSlugs);
-  const pct = Math.round(courses.reduce((sum, course) => {
+  const completedInProgram = courses.filter(c => completedSet.has(c.slug)).length;
+  const pct = providerPath ? providerPath.percent : Math.round(courses.reduce((sum, course) => {
     const progress = progressBySlug?.[course.slug];
     return sum + (completedSet.has(course.slug) || progress?.status === 'COMPLETED'
       ? 100 : progress?.percentComplete ?? 0);
   }, 0) / courses.length);
 
-  const progressLabel =
-    pct === 0
-      ? 'Not started'
-      : pct === 100
-        ? 'Complete'
-        : `${pct}% complete`;
-
-  const progressColor =
-    pct === 0
-      ? 'var(--color-on-surface-variant)'
-      : pct === 100
-        ? 'var(--color-green, rgb(22, 163, 74))'
-        : 'var(--color-accent)';
+  const progressLabel = providerPath
+    ? tw('providerEstimate', { count: syllabus.length })
+    : pct === 0 ? 'Not started' : pct === 100 ? 'Complete' : `${pct}% complete`;
 
   const languageSupportLine = buildLanguageSupportLine(languagesSupported);
 
@@ -151,7 +147,9 @@ export default function LearningHubEnrolledCourses({
               {programTitle}
             </h3>
             <p style={{ fontSize: '0.875rem', color: 'var(--color-on-surface-variant)', marginTop: '0.35rem' }}>
-              {completedInProgram} of {courses.length} courses marked complete
+              {providerPath
+                ? tw('providerCourses', { count: completedInProgram, total: courses.length })
+                : `${completedInProgram} of ${courses.length} courses marked complete`}
             </p>
             {describeCourseDenominator(courses) ? (
               <p data-testid="program-courses-note" style={{ fontSize: '0.8125rem', color: 'var(--color-on-surface-variant)', marginTop: '0.3rem' }}>
@@ -172,52 +170,12 @@ export default function LearningHubEnrolledCourses({
           </Link>
         </div>
 
-        {/* ── Visual progress bar + percentage ── */}
-        <div style={{ marginBottom: '1rem' }}>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: '0.4rem',
-              gap: '0.75rem',
-              flexWrap: 'wrap',
-            }}
-          >
-            <span
-              style={{
-                fontSize: '0.8125rem',
-                fontWeight: 700,
-                color: progressColor,
-              }}
-            >
-              {progressLabel}
-            </span>
-            <span
-              style={{
-                fontSize: '0.8125rem',
-                fontWeight: 700,
-                color: 'var(--color-on-surface)',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              {pct}%
-            </span>
-          </div>
-          <div className="portal-progress-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Training progress">
-            <div
-              className="portal-progress-bar__fill"
-              style={{
-                width: `${pct}%`,
-                background:
-                  pct === 100
-                    ? 'var(--color-green, rgb(22, 163, 74))'
-                    : pct === 0
-                      ? 'transparent'
-                      : undefined,
-              }}
-            />
-          </div>
+        <div className="wa-mb-4">
+          <p className="wa-kit-meta wa-flex wa-flex-wrap wa-justify-between wa-gap-2 wa-mb-2">
+            <span>{progressLabel}</span>
+            <strong>{pct === null ? tw('progressMissing') : `${pct}%`}</strong>
+          </p>
+          {pct !== null && <ProgressBar pct={pct} tone={pct === 100 ? 'ok' : undefined} aria-label={providerPath ? progressLabel : 'Training progress'} />}
         </div>
 
         {!assessmentCompleted ? (
@@ -232,6 +190,11 @@ export default function LearningHubEnrolledCourses({
         <TrainingCourseList
           programSlug={programSlug}
           courses={courses}
+          enrollmentProgramSlug={providerPath ? programSlug : undefined}
+          providerView={providerPath && {
+            ...providerPath,
+            readOnly: tw('providerOnly'), missing: tw('progressMissing'), pending: tw('providerPending', { percent: 100 }),
+          }}
           completedSlugs={completedSlugs}
           progressBySlug={progressBySlug}
           enrolledCourseraCourseIds={enrolledCourseraCourseIds}

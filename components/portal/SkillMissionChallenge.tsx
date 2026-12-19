@@ -38,6 +38,20 @@ type QuizQuestion = {
   options: [string, string, string, string];
 };
 
+class MissionAccessError extends Error {}
+
+// Only consume denial bodies here. Other responses must keep their original
+// JSON parse errors so requestFailureMessage can log and translate them.
+async function accessErrorCode(res: Response) {
+  if (res.status === 401) return 'unauthorized';
+  if (res.status !== 403 && res.status !== 404) return null;
+  const body = await res.json().catch(() => null);
+  const code: unknown = body?.code;
+  if (res.status === 403 && (code === 'course_incomplete' || code === 'not_enrolled')) return code;
+  if (res.status === 404 && code === 'mission_not_found') return code;
+  return 'access_unavailable';
+}
+
 type QuizCheckResponse = {
   correct: boolean;
   correctIndex: number;
@@ -257,6 +271,8 @@ function PhaseQuiz({
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
 
+  const [blocked, setBlocked] = useState(false);
+  const alertRef = useRef<HTMLParagraphElement>(null);
   const question = questions[currentQ];
   const questionMounted = useRef(false);
   const questionRef = useRef<HTMLHeadingElement>(null);
@@ -306,7 +322,13 @@ function PhaseQuiz({
           }),
         },
       );
-      if (!res.ok) throw new Error('check failed');
+      if (!res.ok) {
+        const code = await accessErrorCode(res);
+        setSelectedThisQ(null);
+        setBlocked(Boolean(code));
+        setCheckError(code ? t(`challenge.errors.${code}`) : t('challenge.checkError'));
+        return;
+      }
       const data = (await res.json()) as QuizCheckResponse;
       setFeedback(data);
       setAnswers((prev) => [
@@ -338,8 +360,9 @@ function PhaseQuiz({
     if (feedback) feedbackRef.current?.focus();
   }, [feedback]);
   useEffect(() => {
-    if (checkError) optionsRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-  }, [checkError]);
+    if (blocked) alertRef.current?.focus();
+    else if (checkError) optionsRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  }, [blocked, checkError]);
 
   return (
     <div className={styles.dialog}>
@@ -380,7 +403,7 @@ function PhaseQuiz({
               key={idx}
               type="button"
               onClick={() => void handleSelect(idx)}
-              disabled={isAnswered || checking}
+              disabled={isAnswered || checking || blocked}
               data-state={state}
               className={cx('wa-kit-focus', styles.option)}
             >
@@ -406,7 +429,7 @@ function PhaseQuiz({
       {/* Checking / error states */}
       {checking && <p className={styles.status}>{t('challenge.checking')}</p>}
       {checkError && (
-        <p role="alert" className={cx(styles.error)}>
+        <p ref={alertRef} tabIndex={-1} role="alert" className={cx('wa-kit-focus', styles.error)}>
           {checkError}
         </p>
       )}
@@ -472,7 +495,8 @@ function PhaseScenario({
   const charCount = trimmed.length;
   const wordCount = trimmed ? trimmed.split(/\s+/).length : 0;
   const correctCount = quizAnswers.filter((a) => a.correct).length;
-  const canSubmit = charCount >= MIN_RESPONSE_CHARS;
+  const [blocked, setBlocked] = useState(false);
+  const canSubmit = !blocked && charCount >= MIN_RESPONSE_CHARS;
 
   async function handleSubmit() {
     // A ref, not state: a second click in the same tick must not send a second request.
@@ -483,6 +507,7 @@ function PhaseScenario({
     try {
       await onSubmit(response);
     } catch (err) {
+      setBlocked(err instanceof MissionAccessError);
       setError(
         requestFailureMessage(
           err,
@@ -805,9 +830,17 @@ function ChallengeDialog({
           },
         );
 
-        const data: MissionEvalResponse = await res.json();
+        const denial = await accessErrorCode(res);
+        if (denial) throw new MissionAccessError(t(`challenge.errors.${denial}`));
+        const data: MissionEvalResponse | null = await res.json();
+        if (!data || (!res.ok && data.ok)) throw new Error(t('challenge.fallbackError'));
 
         if (!data.ok) {
+          // An access code on another status is not a denial.
+          if (data.code === 'unauthorized' || data.code === 'not_enrolled'
+            || data.code === 'course_incomplete' || data.code === 'mission_not_found') {
+            throw new Error(t('challenge.fallbackError'));
+          }
           // A known reason code reads in the member's language; anything else
           // falls back to the server's own sentence.
           const key = data.code ? `challenge.errors.${data.code}` : null;

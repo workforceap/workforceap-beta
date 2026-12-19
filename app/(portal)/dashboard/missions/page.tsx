@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { buildPageMetadataAsync } from '@/app/seo';
 import { getUser } from '@/lib/auth/server';
-import { prisma } from '@/lib/db/prisma';
+import { loadAssignedMissionProgress } from '@/lib/member/skillMissionAccess';
 import { DesignSurface, KitEmptyState, PageOpener } from '@/components/portal/kit';
 import SkillMissionPanel from '@/components/portal/SkillMissionPanel';
 import { getActiveProgramForDashboard } from '@/lib/member/getActiveProgramForDashboard';
@@ -13,7 +13,6 @@ import {
   skillMissionHeaderSentence,
   type SkillMissionEmptyState,
 } from '@/lib/member/skillMissionEmptyState';
-import { programSlugsEquivalent } from '@/lib/content/programSlug';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('skillMissions');
@@ -47,37 +46,12 @@ export default async function SkillMissionsPage() {
   const user = await getUser();
   if (!user) redirect('/login?redirectTo=/dashboard/missions');
 
-  const [activeProgram, dbUser] = await Promise.all([
-    getActiveProgramForDashboard({ userId: user.id }),
-    prisma.user.findUnique({
-      where: { id: user.id },
-      select: {
-        courseProgress: {
-          where: { status: 'COMPLETED' },
-          select: { programSlug: true, courseSlug: true },
-        },
-      },
-    }),
-  ]);
-
-  const programSlug = activeProgram.activeProgramSlug;
-  const activeEnrollment = activeProgram.allEnrollments.find((enrollment) =>
-    programSlug ? programSlugsEquivalent(enrollment.programSlug, programSlug) : false,
-  ) ?? null;
-  const curriculumVersion = activeEnrollment?.curriculumVersion ?? 'legacy-v1';
-  const completedCourseSlugs = programSlug
-    ? dbUser?.courseProgress
-        .filter((row) => programSlugsEquivalent(row.programSlug, programSlug))
-        .map((row) => row.courseSlug) ?? []
-    : [];
-
+  const activeProgram = await getActiveProgramForDashboard({ userId: user.id });
+  const assigned = activeProgram.activeProgramSlug
+    ? await loadAssignedMissionProgress(user.id, activeProgram.activeProgramSlug) : null;
+  const programSlug = assigned?.programSlug ?? null;
   const [summary, t] = await Promise.all([
-    loadSkillMissionSummary({
-      userId: user.id,
-      programSlug,
-      curriculumVersion,
-      completedCourseSlugs,
-    }),
+    assigned ? loadSkillMissionSummary({ userId: user.id, ...assigned }) : null,
     getTranslations('skillMissions'),
   ]);
   return (
@@ -97,4 +71,3 @@ export default async function SkillMissionsPage() {
     </DesignSurface>
   );
 }
-

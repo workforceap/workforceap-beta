@@ -6,7 +6,7 @@ import { getUser } from '@/lib/auth/server';
 import { prisma } from '@/lib/db/prisma';
 import { getPathwayForProgram } from '@/lib/content/learningPathways';
 import { getProgramBySlug } from '@/lib/content/programs';
-import { programSlugsEquivalent } from '@/lib/content/programSlug';
+import { resolveSkillMissionAssignment } from '@/lib/member/skillMissionCurriculum';
 import { buildPathwayMilestones } from '@/lib/content/pathwayStepDisplay';
 import { MemberTrainingNav } from '@/components/portal/MemberCareerSteps';
 import workspaceStyles from '@/components/portal/MemberWorkspace.module.css';
@@ -23,10 +23,9 @@ import VoiceCoachLauncherCard from '@/components/portal/VoiceCoachLauncherCard';
 import { loadSkillMissionSummary } from '@/lib/member/skillMissions';
 import { loadMemberSkillsetProgress } from '@/lib/coursera/memberSkillsetProgress';
 import { readinessVoiceSurface } from '@/lib/portal/voice';
-import { getProgramCoursesForCurriculumVersion } from '@/lib/member/curriculumAssignment';
+import { loadAssignedProgress } from '@/lib/member/skillMissionAccess';
 import { resolveActiveDashboardProgram } from '@/lib/member/resolveActiveDashboardProgram';
 import { digitalLiteracyFirstModuleHref } from '@/lib/content/courseDelivery';
-import { buildLearningHubCourseProgress } from '@/lib/member/learningHubCourseProgress';
 
 export async function generateMetadata(): Promise<Metadata> {
   return buildPageMetadataAsync({
@@ -73,28 +72,7 @@ export default async function LearningPage({ searchParams }: { searchParams?: Pr
           },
           orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
         },
-        courseProgress: {
-          select: {
-            programSlug: true,
-            courseSlug: true,
-            courseId: true,
-            status: true,
-            percentComplete: true,
-            scoreScaled: true,
-          },
-        },
-        courseraCourseProgress: {
-          where: { isRemovedFromProgram: false },
-          orderBy: { lastSyncedAt: 'desc' },
-          select: {
-            programSlug: true,
-            courseraCourseId: true,
-            overallProgress: true,
-            isCompleted: true,
-            isRemovedFromProgram: true,
-            courseGrade: true,
-          },
-        },
+        organizationId: true,
       },
     }),
   ]);
@@ -104,35 +82,18 @@ export default async function LearningPage({ searchParams }: { searchParams?: Pr
     legacyEnrolledProgram: dbUser?.enrolledProgram ?? null,
     requestedProgramSlug,
   });
-  const activeEnrollment = courseEnrollments.find((enrollment) =>
-    enrolledProgram
-      ? programSlugsEquivalent(enrollment.programSlug, enrolledProgram)
-      : false,
-  ) ?? null;
-  const curriculumVersion = activeEnrollment?.curriculumVersion ?? 'legacy-v1';
-  // Resolve the member's pathway from their enrolled program. Returns null
-  // when the member has no enrolled program — we render an enroll-prompt
-  // empty state instead of a default IT Support / Digital Literacy pathway.
-  const ACTIVE_PATHWAY = getPathwayForProgram(enrolledProgram, curriculumVersion);
-  const programMeta = enrolledProgram ? getProgramBySlug(enrolledProgram) : null;
-  // CourseEnrollment.curriculumVersion is immutable for the member. Only
-  // members without a CourseEnrollment retain the legacy public-catalog view.
-  const coursesForMember = programMeta
-    ? getProgramCoursesForCurriculumVersion(programMeta, curriculumVersion)
-    : [];
-  const { progressBySlug, completedSlugs: coursesCompletedSlugs, enrolledCourseraCourseIds } = buildLearningHubCourseProgress({
-    programSlug: enrolledProgram,
-    courses: coursesForMember,
-    courseProgress: dbUser?.courseProgress ?? [],
-    courseraProgress: dbUser?.courseraCourseProgress ?? [],
-  });
+  const assignment = enrolledProgram && dbUser ? resolveSkillMissionAssignment({
+    enrolledProgram: dbUser.enrolledProgram, enrollments: courseEnrollments, requestedProgramSlug: enrolledProgram,
+  }) : null;
+  const ACTIVE_PATHWAY = assignment ? getPathwayForProgram(assignment.programSlug, assignment.curriculumVersion) : null;
+  const programMeta = assignment ? getProgramBySlug(assignment.programSlug) : null;
+  const progress = assignment && dbUser
+    ? await prisma.$transaction(tx => loadAssignedProgress(tx, user.id, dbUser.organizationId, assignment))
+    : null;
   const [skillMissionSummary, memberSkillsetProgress] = await Promise.all([
-    loadSkillMissionSummary({
-      userId: user.id,
-      programSlug: enrolledProgram,
-      curriculumVersion,
-      completedCourseSlugs: coursesCompletedSlugs,
-    }),
+    assignment && progress ? loadSkillMissionSummary({
+      userId: user.id, ...assignment, completedCourseSlugs: progress.missionCompletedSlugs ?? [],
+    }) : null,
     loadMemberSkillsetProgress(user.id),
   ]);
   const pathwayMilestones = ACTIVE_PATHWAY
@@ -266,10 +227,11 @@ export default async function LearningPage({ searchParams }: { searchParams?: Pr
     <LearningHubEnrolledCourses
       programSlug={enrolledProgram}
       programTitle={programMeta?.title ?? null}
-      courses={coursesForMember}
-      completedSlugs={coursesCompletedSlugs}
-      progressBySlug={progressBySlug}
-      enrolledCourseraCourseIds={enrolledCourseraCourseIds}
+      courses={progress?.courses ?? []}
+      providerPath={progress?.providerPath}
+      completedSlugs={progress?.completedSlugs ?? []}
+      progressBySlug={progress?.progressBySlug}
+      enrolledCourseraCourseIds={progress?.enrolledCourseraCourseIds}
       assessmentCompleted={dbUser?.assessmentCompleted ?? false}
       eligibilityApproved={dbUser?.courseraEnrollmentApproved ?? false}
       languagesSupported={programMeta?.languagesSupported}

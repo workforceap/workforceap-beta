@@ -13,6 +13,7 @@ import {
   normalizeCurriculumVersion,
 } from '@/lib/member/curriculumAssignment';
 import { normalizeCourseName } from '@/lib/member/missionCourseUnlock';
+import { learningHubCollection } from '@/lib/member/learningHubCourses';
 
 type MissionCurriculumCourse = ProgramCourse & {
   legacyCourseSlugs?: readonly string[];
@@ -90,9 +91,11 @@ export function resolveSkillMissionsForCurriculum(args: {
     return [];
   }
 
+  const collection = learningHubCollection(programSlug, curriculumVersion, courses);
   const resolved: ResolvedSkillMission[] = [];
   for (const definition of getSkillMissionDefinitionsForProgram(programSlug)) {
-    const assignedCourse = findAssignedCourse(definition, courses, curriculumVersion);
+    const assignedCourse = findAssignedCourse(definition, courses, curriculumVersion)
+      ?? (collection && findAssignedCourse(definition, collection.courses, curriculumVersion));
     if (!assignedCourse) {
       if (curriculumVersion !== LEGACY_CURRICULUM_VERSION) continue;
       resolved.push({

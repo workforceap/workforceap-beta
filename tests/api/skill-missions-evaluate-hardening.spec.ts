@@ -27,7 +27,7 @@ vi.mock('@/lib/db/prisma', () => ({
     }),
     $executeRaw: vi.fn(async () => 0),
     user: { findUnique: vi.fn() },
-    courseProgress: { findFirst: vi.fn() },
+    courseProgress: { findMany: vi.fn() },
     memberEvent: { count: vi.fn(), create: vi.fn(), findFirst: vi.fn() },
   },
 }));
@@ -114,7 +114,7 @@ describe('POST /api/skill-missions/[courseSlug]/evaluate hardening', () => {
     vi.mocked(getUser).mockResolvedValue({ id: USER_ID, email: 'member@example.test' } as any);
     vi.mocked(checkAIToolRateLimit).mockResolvedValue({ success: true });
     vi.mocked(prisma.user.findUnique).mockResolvedValue(enrolled() as any);
-    vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue({ id: 'progress-1' } as any);
+    vi.mocked(prisma.courseProgress.findMany).mockResolvedValue([{ programSlug: PROGRAM, courseSlug: 'foundations-data', courseId: null, status: 'COMPLETED', percentComplete: 100 }] as never);
     vi.mocked(prisma.memberEvent.count).mockResolvedValue(0);
     vi.mocked(prisma.memberEvent.findFirst).mockResolvedValue(null);
     vi.mocked(prisma.memberEvent.create).mockResolvedValue({} as any);
@@ -210,7 +210,7 @@ describe('POST /api/skill-missions/[courseSlug]/evaluate hardening', () => {
     });
 
     it('refuses an attempt before the course is complete', async () => {
-      vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue(null);
+      vi.mocked(prisma.courseProgress.findMany).mockResolvedValue([]);
       const res = await evaluate(evaluateRequest());
       expect(res.status).toBe(403);
       expect((await res.json()).code).toBe('course_incomplete');
@@ -406,7 +406,7 @@ describe('POST /api/skill-missions/[courseSlug]/quiz-check gates', () => {
     vi.clearAllMocks();
     vi.mocked(getUser).mockResolvedValue({ id: USER_ID } as any);
     vi.mocked(prisma.user.findUnique).mockResolvedValue(enrolled() as any);
-    vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue({ id: 'progress-1' } as any);
+    vi.mocked(prisma.courseProgress.findMany).mockResolvedValue([{ programSlug: PROGRAM, courseSlug: 'foundations-data', courseId: null, status: 'COMPLETED', percentComplete: 100 }] as never);
   });
 
   it('rejects an anonymous caller', async () => {
@@ -421,7 +421,7 @@ describe('POST /api/skill-missions/[courseSlug]/quiz-check gates', () => {
     ['a non-integer answer', { selectedIndex: 1.5 }],
   ])('rejects %s', async (_label, overrides) => {
     expect((await check(quizRequest(overrides))).status).toBe(400);
-    expect(prisma.courseProgress.findFirst).not.toHaveBeenCalled();
+    expect(prisma.courseProgress.findMany).not.toHaveBeenCalled();
   });
 
   it('reveals no answer to a member who is not enrolled in the program', async () => {
@@ -432,7 +432,7 @@ describe('POST /api/skill-missions/[courseSlug]/quiz-check gates', () => {
   });
 
   it('reveals no answer before the course is complete', async () => {
-    vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.courseProgress.findMany).mockResolvedValue([]);
     const res = await check(quizRequest());
     expect(res.status).toBe(403);
     expect(JSON.stringify(await res.json())).not.toContain('correctIndex');

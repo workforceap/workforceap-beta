@@ -12,7 +12,10 @@ const mocks = vi.hoisted(() => ({
   auditLog: vi.fn(),
   logAuditEvent: vi.fn(),
   findLearningUser: vi.fn(),
-  getCourses: vi.fn(),
+  progress: {
+    courseProgress: { findMany: vi.fn(async () => []) },
+    courseraCourseProgress: { findMany: vi.fn(async () => []) },
+  },
 }));
 
 vi.mock('@/lib/db/withRequestGuc', () => ({
@@ -24,6 +27,7 @@ vi.mock('@/lib/db/prisma', () => ({
     courseEnrollment: { findUnique: mocks.findEnrollment },
     user: { findUnique: mocks.findLearningUser },
     pathwayStepProgress: { findMany: async () => [] },
+    $transaction: (run: (tx: typeof mocks.progress) => unknown) => run(mocks.progress),
   },
 }));
 vi.mock('@/lib/member/courseCompletion', () => ({
@@ -37,10 +41,10 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }));
 vi.mock('@/lib/content/learningPathways', () => ({ getPathwayForProgram: () => null }));
-vi.mock('@/lib/member/curriculumAssignment', () => ({ getProgramCoursesForCurriculumVersion: mocks.getCourses }));
 vi.mock('@/lib/member/skillMissions', () => ({ loadSkillMissionSummary: async () => null }));
 vi.mock('@/lib/coursera/memberSkillsetProgress', () => ({ loadMemberSkillsetProgress: async () => [] }));
 
+import { getProgramBySlug } from '@/lib/content/programs';
 import { DIGITAL_LITERACY_PROGRAM_SLUG } from '@/shared/digitalLiteracyPathway';
 import { POST } from '@/app/api/member/courses/complete/route';
 import LearningPage from '@/app/(portal)/dashboard/learning/page';
@@ -163,10 +167,6 @@ describe('POST /api/member/courses/complete', () => {
 });
 
 describe('Learning Hub completion identity contract', () => {
-  const learningPage = readFileSync(
-    join(process.cwd(), 'app/(portal)/dashboard/learning/page.tsx'),
-    'utf8',
-  );
   const enrolledCourses = readFileSync(
     join(process.cwd(), 'components/portal/LearningHubEnrolledCourses.tsx'),
     'utf8',
@@ -176,30 +176,17 @@ describe('Learning Hub completion identity contract', () => {
     'utf8',
   );
 
-  it('renders the active enrollment curriculum and retains legacy fallback', () => {
-    expect(learningPage).toContain('resolveActiveDashboardProgram({');
-    expect(learningPage).toContain('curriculumVersion: true');
-    expect(learningPage).toContain('activeEnrollment?.curriculumVersion');
-    expect(learningPage).toContain('getProgramCoursesForCurriculumVersion(');
-    expect(learningPage).toContain("activeEnrollment?.curriculumVersion ?? 'legacy-v1'");
-  });
-
-  it('mounts the enrolled course list once so real #course- anchors stay unique', async () => {
-    const programSlug = 'it-support-professional-certificate-ibm';
-    const courses = [
-      { slug: 'fixture-first-course', name: 'First course', estimatedHours: 2 },
-      { slug: 'fixture-second-course', name: 'Second course', estimatedHours: 3 },
-    ];
+  async function enrolledList(programSlug: string, curriculumVersion: string | null) {
     mocks.getUser.mockResolvedValue({ id: 'user-1' });
     mocks.findLearningUser.mockResolvedValue({
       enrolledProgram: programSlug,
+      organizationId: 'org-1',
       assessmentCompleted: true,
       courseraEnrollmentApproved: true,
-      courseEnrollments: [{ id: 'enrollment-1', programSlug, isPrimary: true, curriculumVersion: 'fixture-v1', enrolledAt: new Date('2026-01-01') }],
-      courseProgress: [],
-      courseraCourseProgress: [],
+      courseEnrollments: curriculumVersion ? [
+        { id: 'enrollment-1', programSlug, isPrimary: true, curriculumVersion, enrolledAt: new Date('2026-01-01') },
+      ] : [],
     });
-    mocks.getCourses.mockReturnValue(courses);
     const page = await LearningPage({});
     const lists: ReactElement<ComponentProps<typeof LearningHubEnrolledCourses>>[] = [];
     const collectCourseLists = (node: ReactNode) => {
@@ -213,12 +200,36 @@ describe('Learning Hub completion identity contract', () => {
     };
     collectCourseLists(page);
     expect(lists).toHaveLength(1);
-    expect(lists[0].props).toEqual(expect.objectContaining({ programSlug, courses }));
-    const { container } = render(withPortalIntl(lists[0]));
-    expect([...container.querySelectorAll('[id^="course-"]')].map((course) => course.id)).toEqual([
-      'course-fixture-first-course',
-      'course-fixture-second-course',
-    ]);
+    expect(lists[0].props.programSlug).toBe(programSlug);
+    return lists[0];
+  }
+
+  it('renders the active enrollment curriculum and retains legacy fallback', async () => {
+    const programSlug = 'data-analytics-professional-certificate-google';
+    const pinned = await enrolledList(programSlug, '2026-approved-v2');
+    expect(mocks.findLearningUser).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'user-1' },
+      select: expect.objectContaining({
+        organizationId: true, enrolledProgram: true,
+        courseEnrollments: expect.objectContaining({ select: expect.objectContaining({ programSlug: true, curriculumVersion: true }) }),
+      }),
+    }));
+    expect(pinned.props.courses).toHaveLength(11);
+    expect(pinned.props.courses[0].slug).toBe('introduction-to-management-consulting');
+    const legacy = await enrolledList(programSlug, null);
+    expect(legacy.props.courses).toHaveLength(13);
+    expect(legacy.props.courses[0].slug).toBe('data-analytics-professional-certificate-google-course-1');
+  });
+
+  it('mounts the enrolled course list once so real #course- anchors stay unique', async () => {
+    const programSlug = 'it-support-professional-certificate-ibm';
+    const list = await enrolledList(programSlug, 'legacy-v1');
+    const courses = getProgramBySlug(programSlug)!.courses;
+    expect(list.props).toEqual(expect.objectContaining({ programSlug, courses }));
+    const { container } = render(withPortalIntl(list));
+    const ids = [...container.querySelectorAll('[id^="course-"]')].map(course => course.id);
+    expect(ids).toEqual(courses.map(course => `course-${course.slug}`));
+    expect(new Set(ids).size).toBe(10);
   });
 
   it('threads the exact program slug through the Hub list into completion POST', () => {
