@@ -13,6 +13,7 @@ import {
   getValidatedProgramCompletionSpec,
   hasValidatedProgramCompletion,
   isValidatedProgramComplete,
+  validatedProgramCompletionOccurredAt,
 } from './programCompletion';
 
 const sampleProgram = PROGRAMS.find((program) => program.courses.length >= 4);
@@ -127,6 +128,65 @@ test('an unrelated or partial progress row cannot certify the enrolled program',
   );
 });
 
+test('program completion date is the Yth learner-touch, never a missing date', () => {
+  const total = sampleProgram.courses.length;
+  const early = new Date('2026-03-01T00:00:00.000Z');
+  const mid = new Date('2026-03-10T00:00:00.000Z');
+  const crossed = new Date('2026-03-20T00:00:00.000Z');
+  const later = new Date('2026-04-01T00:00:00.000Z');
+  const rows = Array.from({ length: total }, (_, i) => ({
+    programSlug: sampleProgram.slug,
+    completedAt: i === total - 1 ? crossed : i === 0 ? early : mid,
+    lastActivityAt: later,
+  }));
+
+  assert.deepEqual(
+    validatedProgramCompletionOccurredAt(
+      sampleProgram.slug,
+      LEGACY_CURRICULUM_VERSION,
+      rows,
+    ),
+    crossed,
+  );
+
+  assert.equal(
+    validatedProgramCompletionOccurredAt(
+      sampleProgram.slug,
+      LEGACY_CURRICULUM_VERSION,
+      rows.slice(0, total - 1),
+    ),
+    null,
+  );
+
+  const activityOnly = Array.from({ length: total }, () => ({
+    programSlug: sampleProgram.slug,
+    completedAt: null,
+    lastActivityAt: crossed,
+  }));
+  assert.deepEqual(
+    validatedProgramCompletionOccurredAt(
+      sampleProgram.slug,
+      LEGACY_CURRICULUM_VERSION,
+      activityOnly,
+    ),
+    crossed,
+  );
+
+  const undated = Array.from({ length: total }, () => ({
+    programSlug: sampleProgram.slug,
+    completedAt: null,
+    lastActivityAt: null,
+  }));
+  assert.equal(
+    validatedProgramCompletionOccurredAt(
+      sampleProgram.slug,
+      LEGACY_CURRICULUM_VERSION,
+      undated,
+    ),
+    null,
+  );
+});
+
 test('production-facing reports consume the shared completion policy, not percent shortcuts', () => {
   const sources = {
     board: readFileSync(path.join(process.cwd(), 'lib/admin/boardOutcomes.ts'), 'utf8'),
@@ -163,6 +223,8 @@ test('production-facing reports consume the shared completion policy, not percen
   assert.match(sources.publicImpact, /validatedProgramCompletionValuesSql/);
   assert.match(sources.funder, /aggregateFunderOutcomes/);
   assert.match(sources.funderOutcomes, /hasValidatedProgramCompletion/);
+  assert.match(sources.funderOutcomes, /validatedProgramCompletionOccurredAt/);
+  assert.doesNotMatch(sources.funderOutcomes, /lastUpdatedAt/);
   assert.match(sources.analytics, /validatedProgramCompletionValuesSql/);
   assert.match(sources.googleIt, /validatedProgramCompletionValuesSql/);
   assert.match(sources.staleTraining, /curriculumVersion/);

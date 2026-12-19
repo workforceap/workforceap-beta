@@ -130,6 +130,52 @@ export function hasValidatedProgramCompletion(
   });
 }
 
+export type CompletedCourseTouchRow = {
+  programSlug: string;
+  completedAt: Date | null;
+  lastActivityAt: Date | null;
+};
+
+function learnerTouchAt(row: CompletedCourseTouchRow): Date | null {
+  if (row.completedAt instanceof Date && Number.isFinite(row.completedAt.getTime())) {
+    return row.completedAt;
+  }
+  if (row.lastActivityAt instanceof Date && Number.isFinite(row.lastActivityAt.getTime())) {
+    return row.lastActivityAt;
+  }
+  return null;
+}
+
+/**
+ * When the learner crossed the validated program-completion threshold.
+ *
+ * Uses the Yth earliest learner-touch timestamp among COMPLETED
+ * `CourseProgress` rows for that program (`completedAt`, then
+ * `lastActivityAt`). Sync-rewritten rollup timestamps are not a completion
+ * date and must not be passed in.
+ *
+ * Returns null when fewer than Y dated rows exist — period reports then
+ * omit the member rather than inventing a month.
+ */
+export function validatedProgramCompletionOccurredAt(
+  enrolledProgram: string | null | undefined,
+  curriculumVersion: string | null | undefined,
+  completedRows: ReadonlyArray<CompletedCourseTouchRow>,
+): Date | null {
+  const spec = getValidatedProgramCompletionSpec(enrolledProgram, curriculumVersion);
+  if (!spec) return null;
+  const dates = completedRows
+    .filter((row) => {
+      const rowSpec = getValidatedProgramCompletionSpec(row.programSlug, curriculumVersion);
+      return rowSpec?.canonicalSlug === spec.canonicalSlug;
+    })
+    .map(learnerTouchAt)
+    .filter((date): date is Date => date !== null)
+    .sort((a, b) => a.getTime() - b.getTime());
+  if (dates.length < spec.totalCourses) return null;
+  return dates[spec.totalCourses - 1] ?? null;
+}
+
 /**
  * Parameterized VALUES rows for aggregate SQL consumers:
  *   (canonical_slug, storage_value, curriculum_version, total_courses)

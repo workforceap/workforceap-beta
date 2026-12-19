@@ -98,6 +98,21 @@ describe('generateWioaReport', () => {
     expect(enrollmentWhere.where).toMatchObject({ organizationId: 'org-a', enrolledAt: { gte: period.start, lte: period.end } });
   });
 
+  it('does not treat rollup lastUpdatedAt as the completer period', async () => {
+    await generateWioaReport(period);
+    const findManyWhere = (
+      vi.mocked(prisma.user.findMany).mock.calls[0][0] as { where: Record<string, unknown> }
+    ).where;
+    expect(JSON.stringify(findManyWhere)).not.toContain('lastUpdatedAt');
+    expect(findManyWhere).toMatchObject({
+      courseProgress: {
+        some: {
+          status: 'COMPLETED',
+        },
+      },
+    });
+  });
+
   it('treats a null organization as platform scope', async () => {
     await generateWioaReport(period, { organizationId: null });
     for (const [name, where] of allQueryWheres().slice(2)) {

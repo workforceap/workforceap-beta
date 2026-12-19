@@ -155,6 +155,8 @@ A failed build can already have changed the database before compilation fails. A
 | [/api/cron/wioa-report](../../app/api/cron/wioa-report/route.ts#L1) | `31 14 1 * *` |
 | [/api/admin/webhooks/process-retries](../../app/api/admin/webhooks/process-retries/route.ts#L1) | `*/10 * * * *` |
 
+[WIOA monthly completers](../../lib/reporting/funderOutcomes.ts) use the Yth learner-touch `CourseProgress.completedAt` (then `lastActivityAt`). Nightly B4B / `refreshMemberProgramProgressRollup` rewrites `member_program_progress.last_updated_at` even when the learner did nothing, so that rollup `@updatedAt` is not a completion month.
+
 [Milestone celebration](../../app/api/cron/milestone-celebration/route.ts) pages every in-window `CourseProgress` completion. A single `take: 100` left overflow out of the one-day window forever, so a Coursera first-sync that stamps many `completedAt` values as now could skip the full-program +25 and email. `awardPoints` stays idempotent per `(user, certification_earned, canonicalProgramSlug)`.
 
 [Placement surveys](../../lib/cron/placement-surveys.ts) page every in-window and unsent-retry `PlacementRecord`. A single `take: 200` left overflow out of the ±12h due window forever, so a busy placement day or a cap filled with unsent retries could skip 30/60/90/180-day surveys with no row to retry. Creates still run before provider send so a paced-out overflow stays retryable.
