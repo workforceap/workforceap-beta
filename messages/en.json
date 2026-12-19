@@ -4920,7 +4920,7 @@
       "correctAnswerSr": "(correct answer)",
       "wrongAnswerSr": "(your answer, not correct)",
       "checking": "Checking…",
-      "checkError": "Could not check your answer. Choose an option to try again.",
+      "checkError": "Could not check your answer right now. Your selection is saved. Please try again.",
       "correct": "Correct.",
       "explainWhy": "Here's why:",
       "seeResult": "See how you did →",
@@ -4962,17 +4962,36 @@
       "copied": "Copied!",
       "closeNotice": "Your practice is still being reviewed. Please wait for the result before closing.",
       "leaveConfirm": "Leave this practice? Your unsaved answers and response will be lost.",
+      "retryCheck": "Try again",
+      "reloadMission": "Reload mission",
+      "signInAgain": "Sign in again",
       "errors": {
         "unauthorized": "Your session ended. Sign in again to continue.",
         "rate_limited": "Rate limit exceeded. Please try again in a few minutes.",
         "mission_not_found": "Mission not found",
         "not_enrolled": "You must be enrolled in a program to attempt skill missions.",
         "course_incomplete": "You must complete this course before attempting its skill mission.",
+        "curriculum_version_mismatch": "Your program curriculum was updated. Reload this page to continue with the latest mission.",
+        "invalid_request": "We could not read your answer submission. Please try again.",
         "attempt_cap": "Daily attempt limit reached for this mission. Take a break and come back tomorrow.",
         "coach_unavailable": "Our coach is unavailable right now. Your response was not graded. Please try again in a few minutes.",
         "save_failed": "We could not save your result. Your mission is not marked passed yet. Please try again.",
         "server_error": "Something went wrong on our side. Your response was not graded. Please try again."
       }
+    },
+    "teaser": {
+      "openMissions": "Open skill missions",
+      "startChallenge": "Start challenge",
+      "retryMission": "Retry mission",
+      "openCareerProof": "Open career proof",
+      "defaultStatus": "Pass a mission after each course for a resume bullet.",
+      "readyCourse": "Ready for {course}.",
+      "readyGeneric": "A mission is ready.",
+      "retryStatus": "Review the last attempt, then retry.",
+      "progressStatus": "Finish the next course to unlock another mission.",
+      "lockedStatus": "Finish a course to unlock the first mission.",
+      "passedFraction": "{passed}/{total} passed",
+      "progressAria": "{pct}% of skill missions passed"
     }
   }
 }

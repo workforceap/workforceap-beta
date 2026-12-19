@@ -7,6 +7,8 @@ import {
 } from '@/lib/content/programCurriculumManifest';
 import {
   buildSkillMissionEventKey,
+  courseraCourseIdReadCandidates,
+  isCurriculumVersionMismatch,
   parseSkillMissionEventKey,
   resolveSkillMissionAssignment,
   resolveSkillMissionForCurriculum,
@@ -176,4 +178,52 @@ test('assignment resolution honors a requested secondary program only when assig
     enrollments,
     requestedProgramSlug: DBA_PROGRAM,
   }), null);
+});
+
+test('legacy missions resolve discovered Coursera slugs and normalized courseIds generically', () => {
+  const mission = resolveSkillMissionForCurriculum({
+    programSlug: 'cybersecurity-professional-certificate-google',
+    curriculumVersion: LEGACY_CURRICULUM_VERSION,
+    missionCourseSlug: 'cybersecurity-course-6',
+  });
+  assert.ok(mission);
+  assert.ok(mission.unlockSlugs.includes('detection-and-response'));
+  assert.ok(mission.unlockCourseraCourseIds.includes('3obxa2UJEe2NnA4jep2fLw'));
+  assert.deepEqual(
+    courseraCourseIdReadCandidates(['Course~3obxa2UJEe2NnA4jep2fLw']),
+    ['3obxa2UJEe2NnA4jep2fLw', 'Course~3obxa2UJEe2NnA4jep2fLw'],
+  );
+});
+
+test('detects curriculum version mismatch for the same program and mission course', () => {
+  assert.equal(
+    isCurriculumVersionMismatch({
+      requested: {
+        programSlug: MANAGEMENT_PROGRAM,
+        curriculumVersion: LEGACY_CURRICULUM_VERSION,
+        missionCourseSlug: 'data-analytics-course-1',
+      },
+      assignment: {
+        programSlug: MANAGEMENT_PROGRAM,
+        curriculumVersion: APPROVED_CURRICULUM_VERSION,
+      },
+      routeCourseSlug: 'data-analytics-course-1',
+    }),
+    true,
+  );
+  assert.equal(
+    isCurriculumVersionMismatch({
+      requested: {
+        programSlug: MANAGEMENT_PROGRAM,
+        curriculumVersion: APPROVED_CURRICULUM_VERSION,
+        missionCourseSlug: 'data-analytics-course-1',
+      },
+      assignment: {
+        programSlug: MANAGEMENT_PROGRAM,
+        curriculumVersion: APPROVED_CURRICULUM_VERSION,
+      },
+      routeCourseSlug: 'data-analytics-course-1',
+    }),
+    false,
+  );
 });

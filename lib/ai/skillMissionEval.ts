@@ -57,6 +57,8 @@ export type MissionEvalErrorCode =
   | 'mission_not_found'
   | 'not_enrolled'
   | 'course_incomplete'
+  | 'curriculum_version_mismatch'
+  | 'invalid_request'
   | 'attempt_cap'
   | 'coach_unavailable'
   | 'save_failed'

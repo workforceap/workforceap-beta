@@ -278,14 +278,12 @@ function MissionCard({
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
           <StatusBadge status={mission.status} />
-          {(isPassed || isRetry) && (
-            <OverrideDropdown
-              missionKey={mission.key}
-              programSlug={programSlug}
-              memberId={memberId}
-              onDone={onRefresh}
-            />
-          )}
+          <OverrideDropdown
+            missionKey={mission.key}
+            programSlug={programSlug}
+            memberId={memberId}
+            onDone={onRefresh}
+          />
         </div>
       </div>
 

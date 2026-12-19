@@ -27,11 +27,11 @@ describe('course practice assignment projection', () => {
   it('loads own-user, version-specific results and attaches only exact assigned courses', async () => {
     const result = await loadTrainingCoursePractice({ userId: 'own-member', workspace, completedCourseSlugs: [workspace.courses[0].slug] });
     expect(loadSkillMissionSummary).toHaveBeenCalledExactlyOnceWith({ userId: 'own-member', programSlug: program.slug, curriculumVersion: 'legacy-v1', completedCourseSlugs: [workspace.courses[0].slug] });
-    expect(result).toHaveLength(7);
+    expect(result).toHaveLength(10);
     expect(result[0].assignedCourseSlug).toBe('introduction-to-technical-support');
     expect(result.some((row) => row.assignedCourseSlug === 'it-support-course-7')).toBe(false);
     expect(result.find((row) => row.assignedCourseSlug === 'technical-support-case-studies')?.mission.courseSlug).toBe('it-support-course-7');
-    expect(result.some((row) => row.assignedCourseSlug === 'it-support-professional-certificate-ibm-course-10')).toBe(false);
+    expect(result.some((row) => row.assignedCourseSlug === 'it-support-professional-certificate-ibm-course-10')).toBe(true);
     for (const row of result) for (const question of row.mission.quizQuestions) {
       expect(question).not.toHaveProperty('correctIndex');
       expect(question).not.toHaveProperty('explanation');

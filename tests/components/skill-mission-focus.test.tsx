@@ -70,7 +70,55 @@ describe('challenge dialog focus between steps', () => {
     renderChallenge(<SkillMissionChallenge mission={mission} initialPhase={1} onClose={vi.fn()} onComplete={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /Ask questions/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not check your answer');
+    expect(screen.getByRole('button', { name: /Ask questions/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: /Ask questions/ })).toHaveFocus());
+  });
+
+  it('shows the real 403 reason, keeps the selected option, and hides retry on deterministic failure', async () => {
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response(
+      JSON.stringify({ ok: false, error: 'You must complete this course before checking its mission quiz.', code: 'course_incomplete' }),
+      { status: 403 },
+    ));
+    renderChallenge(<SkillMissionChallenge mission={mission} initialPhase={1} onClose={vi.fn()} onComplete={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /Guess/ }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('You must complete this course before attempting its skill mission.');
+    expect(alert).not.toHaveTextContent('Could not check your answer');
+    expect(screen.getByRole('button', { name: /Guess/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('offers reload recovery when quiz-check returns 409 curriculum_version_mismatch', async () => {
+    const onRefresh = vi.fn();
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response(
+      JSON.stringify({ ok: false, error: 'Updated curriculum', code: 'curriculum_version_mismatch' }),
+      { status: 409 },
+    ));
+    renderChallenge(<SkillMissionChallenge mission={mission} initialPhase={1} onClose={vi.fn()} onComplete={vi.fn()} onRefresh={onRefresh} />);
+    await userEvent.click(screen.getByRole('button', { name: /Ask questions/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Your program curriculum was updated');
+    await userEvent.click(screen.getByRole('button', { name: 'Reload mission' }));
+    expect(onRefresh).toHaveBeenCalledOnce();
+  });
+
+  it('retries the preserved selection from the inline Try again button on transient failure', async () => {
+    vi.mocked(fetch)
+      .mockImplementationOnce(async () => new Response(JSON.stringify({ ok: false, error: 'Temporary error', code: 'server_error' }), { status: 500 }))
+      .mockImplementationOnce(async () => new Response(JSON.stringify({ correct: true, correctIndex: 0, explanation: 'Recovered cleanly.' }), { status: 200 }));
+    renderChallenge(<SkillMissionChallenge mission={mission} initialPhase={1} onClose={vi.fn()} onComplete={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /Ask questions/ }));
+    await screen.findByRole('alert');
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Recovered cleanly.', { exact: false })).toBeInTheDocument();
+  });
+
+  it('shows the translated connection error when quiz-check loses its connection', async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    renderChallenge(<SkillMissionChallenge mission={mission} initialPhase={1} onClose={vi.fn()} onComplete={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /Ask questions/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(messages.common.connectionError);
+    expect(screen.getByRole('button', { name: /Ask questions/ })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('lands on the message when a submission fails, so Submit is one Tab away', async () => {

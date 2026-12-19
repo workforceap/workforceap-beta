@@ -62,6 +62,8 @@ import AwardPointsButton from '@/components/portal/AwardPointsButton';
 import { getMemberPoints } from '@/lib/member/points';
 import SkillsetProgressList from '@/components/portal/SkillsetProgressList';
 import { loadMemberSkillsetProgress } from '@/lib/coursera/memberSkillsetProgress';
+import { loadSkillMissionSummary } from '@/lib/member/skillMissions';
+import { normalizeCourseraCourseId } from '@/lib/content/programCurriculumManifest';
 import MemberProgressTimeline from '@/components/portal/counselor/MemberProgressTimeline';
 import type { TimelineEvent } from '@/components/portal/counselor/MemberProgressTimeline';
 import { buildPlacementStage } from '@/lib/counselor/placementTimelineStage';
@@ -469,6 +471,21 @@ export default async function CounselorStudentDetailPage({ params, searchParams 
   );
   const progressPct = trainingView?.progressPercentDisplay ?? 0;
   const skillsetProgress = await loadMemberSkillsetProgress(member.id);
+  const completedMissionCourseIds = Array.from(new Set(
+    (trainingView?.courseRows ?? [])
+      .filter((row) => row.displayCompleted && row.courseraCourseId)
+      .map((row) => normalizeCourseraCourseId(row.courseraCourseId))
+      .filter(Boolean),
+  ));
+  const skillMissionSummary = activeProgramSlug && curriculumVersion
+    ? await loadSkillMissionSummary({
+        userId: member.id,
+        programSlug: activeProgramSlug,
+        curriculumVersion,
+        completedCourseSlugs: [...completedSlugs],
+        completedCourseraCourseIds: completedMissionCourseIds,
+      })
+    : null;
 
   // Multi-program-aware: any course_enrollments rows whose programSlug isn't
   // the primary one we already render above. Single-program members produce
@@ -842,6 +859,56 @@ export default async function CounselorStudentDetailPage({ params, searchParams 
                 </>
               )}
             </section>
+
+            {/* Skill Missions — read-only checkpoint summary scoped to this member */}
+            {skillMissionSummary && skillMissionSummary.totalMissions > 0 ? (
+              <section className="wa-kit-card" aria-labelledby="counselor-member-skill-missions-title">
+                <div className={styles.progressHead}>
+                  <h2 id="counselor-member-skill-missions-title" className={`${styles.sectionTitle} ${styles.sectionTitleTight}`}>
+                    Skill Missions
+                  </h2>
+                  <span className={styles.accentValue}>
+                    {skillMissionSummary.passedCount}/{skillMissionSummary.totalMissions} passed
+                  </span>
+                </div>
+                <p className={styles.lede}>
+                  {skillMissionSummary.readyCount > 0 ? `${skillMissionSummary.readyCount} ready` : '0 ready'}
+                  {skillMissionSummary.retryCount > 0 ? ` · ${skillMissionSummary.retryCount} needs retry` : ''}
+                </p>
+                <ul className={styles.list}>
+                  {skillMissionSummary.missions.map((mission) => (
+                    <li key={mission.key} className={`${styles.row} ${styles.rowStart}`}>
+                      <div className={styles.rowCopy}>
+                        <p className={styles.rowTitle}>{mission.missionName}</p>
+                        <p className={styles.rowMeta}>{mission.courseTitle}</p>
+                        {mission.status === 'needs_retry' && mission.latestResult?.coachingNote ? (
+                          <p className={styles.rowMeta}>{mission.latestResult.coachingNote}</p>
+                        ) : null}
+                      </div>
+                      <StatusTag
+                        tone={
+                          mission.status === 'passed'
+                            ? 'ok'
+                            : mission.status === 'needs_retry'
+                              ? 'warn'
+                              : mission.status === 'ready'
+                                ? 'info'
+                                : 'muted'
+                        }
+                      >
+                        {mission.status === 'passed'
+                          ? 'Passed'
+                          : mission.status === 'needs_retry'
+                            ? 'Needs retry'
+                            : mission.status === 'ready'
+                              ? 'Ready'
+                              : 'Locked'}
+                      </StatusTag>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
 
             {/* Other programs this student is in — multi-program-aware. Hidden
                 when only the primary enrollment exists, preserving the

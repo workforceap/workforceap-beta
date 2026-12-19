@@ -8,6 +8,7 @@ import {
   type SkillMissionDefinition,
 } from '@/lib/content/skillMissionCatalog';
 import { isMissionCourseComplete } from '@/lib/member/missionCourseUnlock';
+import { normalizeCourseraCourseId } from '@/lib/content/programCurriculumManifest';
 import {
   buildSkillMissionEventKey,
   getMissionDefinitionForEventKey,
@@ -100,6 +101,8 @@ export async function loadSkillMissionSummary(args: {
   programSlug: string | null;
   curriculumVersion: string;
   completedCourseSlugs: string[];
+  /** Optional normalized Coursera course IDs completed in CourseProgress/CourseraCourseProgress. */
+  completedCourseraCourseIds?: string[];
 }): Promise<SkillMissionSummary | null> {
   if (!args.programSlug) return null;
   const resolvedMissions = resolveSkillMissionsForCurriculum({
@@ -147,6 +150,12 @@ export async function loadSkillMissionSummary(args: {
     }
   }
 
+  const completedCourseIdSet = new Set(
+    (args.completedCourseraCourseIds ?? [])
+      .map((id) => normalizeCourseraCourseId(id))
+      .filter(Boolean),
+  );
+
   const missions: SkillMissionSummaryItem[] = resolvedMissions.map((resolved) => {
     const def = resolved.definition;
     const eventKey = buildSkillMissionEventKey({
@@ -156,8 +165,13 @@ export async function loadSkillMissionSummary(args: {
     });
     const latestEvent = latestEventMap.get(eventKey) ?? null;
 
+    const unlockedBySlug = isMissionCourseComplete(resolved.unlockSlugs, args.completedCourseSlugs);
+    const unlockedByCourseId = resolved.unlockCourseraCourseIds.some((id) =>
+      completedCourseIdSet.has(normalizeCourseraCourseId(id)),
+    );
+
     let status: MissionStatus;
-    if (!isMissionCourseComplete(resolved.unlockSlugs, args.completedCourseSlugs)) {
+    if (!unlockedBySlug && !unlockedByCourseId) {
       status = 'locked';
     } else if (latestEvent?.eventName === MISSION_EVENT_PASSED) {
       status = 'passed';
