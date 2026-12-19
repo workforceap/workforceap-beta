@@ -171,6 +171,88 @@ describe('loadMemberProgramTrainingView canonical reads', () => {
     });
   });
 
+  it('ignores Prisma @updatedAt on progress and rollup rows when scoring last training activity', async () => {
+    const learnerTouch = new Date('2026-09-01T12:00:00.000Z');
+    mocks.findMany.mockResolvedValue([
+      {
+        programSlug: 'comptia-a-plus',
+        courseSlug: 'course-1',
+        courseId: 'id-1',
+        status: 'IN_PROGRESS',
+        percentComplete: 40,
+        scoreScaled: null,
+        lastActivityAt: learnerTouch,
+        lastUpdatedAt: new Date('2026-12-05T10:00:00.000Z'),
+      },
+    ]);
+    mocks.findFirst.mockResolvedValue({ lastUpdatedAt: new Date('2026-12-05T11:00:00.000Z') });
+
+    const result = await loadMemberProgramTrainingView({
+      userId: 'member-idle',
+      programSlug: 'comptia-a-professional-certificate',
+      readOnlyAudit: true,
+    });
+
+    expect(result?.lastTrainingActivityAt).toEqual(learnerTouch);
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('does not treat a sync-only progress row as learner activity', async () => {
+    mocks.findMany.mockResolvedValue([
+      {
+        programSlug: 'comptia-a-plus',
+        courseSlug: 'course-1',
+        courseId: 'id-1',
+        status: 'NOT_STARTED',
+        percentComplete: 0,
+        scoreScaled: null,
+        lastActivityAt: null,
+        lastUpdatedAt: new Date('2026-12-05T10:00:00.000Z'),
+      },
+    ]);
+    mocks.findFirst.mockResolvedValue({ lastUpdatedAt: new Date('2026-12-05T11:00:00.000Z') });
+
+    const result = await loadMemberProgramTrainingView({
+      userId: 'member-never-touched',
+      programSlug: 'comptia-a-professional-certificate',
+      readOnlyAudit: true,
+    });
+
+    expect(result?.lastTrainingActivityAt).toBeNull();
+  });
+
+  it('credits live B4B lastActivityAt over an older CourseProgress lastActivityAt', async () => {
+    const storedTouch = new Date('2026-09-01T12:00:00.000Z');
+    const liveCourseraTouch = new Date('2026-12-04T18:00:00.000Z');
+    mocks.findMany.mockResolvedValue([
+      {
+        programSlug: 'comptia-a-plus',
+        courseSlug: 'course-1',
+        courseId: 'id-1',
+        status: 'IN_PROGRESS',
+        percentComplete: 40,
+        scoreScaled: null,
+        lastActivityAt: storedTouch,
+        lastUpdatedAt: new Date('2026-12-05T10:00:00.000Z'),
+      },
+    ]);
+    const b4bProgress: LearnerProgressByContent = new Map([
+      ['id-1', {
+        contentId: 'id-1', contentType: 'Course', programId: 'P1',
+        isCompleted: false, overallProgress: 40, lastActivityAt: liveCourseraTouch,
+      }],
+    ]);
+
+    const result = await loadMemberProgramTrainingView({
+      userId: 'member-coursera-today',
+      programSlug: 'comptia-a-professional-certificate',
+      b4bProgress,
+      readOnlyAudit: true,
+    });
+
+    expect(result?.lastTrainingActivityAt).toEqual(liveCourseraTouch);
+  });
+
   it('does not infer legacy when unrelated non-primary enrollment rows exist', async () => {
     mocks.userFindUnique.mockResolvedValue({
       organizationId: 'org-1',
