@@ -2458,7 +2458,7 @@ html.dark .super-admin-view-switcher__badge {
         padding: 1.5rem 1.25rem;
     }
     .workspace-shell-context {
-        max-width: 220px;
+        max-width: min(360px, 36vw);
     }
 }
 
