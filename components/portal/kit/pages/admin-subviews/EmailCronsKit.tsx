@@ -104,6 +104,25 @@ const CIRCUIT_TOKEN_COLOR: Record<AIProviderHealthRow['circuitState'], TokenColo
   unavailable: 'gray',
 };
 
+/** Humanize internal diagnostic summaries while preserving machine codes in badges. */
+function renderCronSummary(raw: string): ReactNode {
+  if (raw === 'no_skillsets_configured') {
+    return (
+      <>
+        Coursera skillsets not linked yet{' '}
+        <code className={styles.summaryCode}>{raw}</code>
+      </>
+    );
+  }
+  if (raw === 'Skipped: no skillsets configured') {
+    return 'Coursera skillsets not linked yet — connect skillsets in Coursera settings.';
+  }
+  if (raw.includes(' ') && /[a-z]_[a-z]/i.test(raw)) {
+    return raw.replace(/([a-z])_([a-z])/gi, '$1 $2');
+  }
+  return raw;
+}
+
 /** Safe Next Action deep links derived strictly from known job ids/categories. */
 export function resolveCronNextAction(row: EmailCronRow): { href: string; label: string } | null {
   const key = `${row.id} ${row.category ?? ''}`.toLowerCase();
@@ -184,7 +203,7 @@ export function EmailCronsKit({
         <div style={{ minWidth: 0 }}>
           <span className={styles.jobName}>{row.job}</span>
           {row.category ? <span className={styles.jobCategory}>{row.category}</span> : null}
-          {row.lastSummary ? <div className={styles.jobSummary}>{row.lastSummary}</div> : null}
+          {row.lastSummary ? <div className={styles.jobSummary}>{renderCronSummary(row.lastSummary)}</div> : null}
         </div>
       ),
     },
@@ -313,7 +332,7 @@ export function EmailCronsKit({
                 <div style={{ fontSize: 13, color: 'var(--wa-muted)' }}>{row.schedule}</div>
                 {row.lastSummary ? (
                   <div style={{ fontSize: 13, color: 'var(--wa-muted)', marginTop: 4 }}>
-                    {row.lastSummary}
+                    {renderCronSummary(row.lastSummary)}
                   </div>
                 ) : null}
               </div>

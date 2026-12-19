@@ -699,6 +699,13 @@ export function AtRiskDashboardView({
   return (
     <DesignSurface surface="dense">
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div className={styles.subviewContextBar}>
+          <span className={styles.subviewEyebrow}>Today Workspace · At-Risk &amp; AI Co-Pilot Triage</span>
+          <a href="/counselor/today" className={styles.subviewBackLink}>
+            &larr; Today overview
+          </a>
+        </div>
+
         {/* Flat hairline 4-KPI strip (dense staff, tabular-nums, zero nested card soup) */}
         <section className={styles.kpiStrip} aria-label="Caseload command KPIs">
           <div className={styles.kpiCell}>
@@ -817,7 +824,7 @@ export function AtRiskDashboardView({
                 type="checkbox"
                 checked={unacknowledgedOnly}
                 onChange={(e) => setUnacknowledgedOnly(e.target.checked)}
-                style={{ cursor: 'pointer', width: 15, height: 15 }}
+                className={styles.inlineCheckbox}
               />
               Only unacknowledged
             </label>
@@ -959,7 +966,7 @@ export function AtRiskDashboardView({
                     aria-label="Select all visible"
                     checked={allSelectedOnPage}
                     onChange={toggleSelectAll}
-                    style={{ cursor: 'pointer', width: 15, height: 15, accentColor: 'var(--wa-accent)' }}
+                    className={styles.inlineCheckbox}
                   />
                   Select all visible
                 </label>

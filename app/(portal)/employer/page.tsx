@@ -168,20 +168,6 @@ export default async function EmployerDashboardPage({
 
     return (
       <>
-        {/* ── Voice Assistant (collapsed by default so KPIs stay above the fold; UI-29) ── */}
-        <EmployerVoiceCollapse title={kitT('employerVoiceAssistant')}>
-          <VoiceAgentSurface {...employerVoiceSurface}>
-            <PortalVoiceSessionLazy
-              sessionEndpoint="/api/employer/voice-session"
-              title={kitT('employerVoiceAssistant')}
-              description={kitT('askAboutPostingRoles')}
-              {...employerVoiceSessionAccent}
-              speakingLabel={kitT('assistantIsSpeaking')}
-              listeningLabel={kitT('listeningAskYourQuestion')}
-            />
-          </VoiceAgentSurface>
-        </EmployerVoiceCollapse>
-
         <EmployerHomeKit
           firstName={employerFirstName}
           companyName={ctx.employer.companyName}
@@ -194,6 +180,22 @@ export default async function EmployerDashboardPage({
           whereItGoesLabel={commonT('whereItGoes')}
           openRolesList={kitOpenRolesRows}
         />
+
+        {/* ── Voice Assistant (placed below hero KPIs & candidates so Employer overview leads cleanly) ── */}
+        <div className="wa-px-6 wa-pb-4">
+          <EmployerVoiceCollapse title={kitT('employerVoiceAssistant')}>
+            <VoiceAgentSurface {...employerVoiceSurface}>
+              <PortalVoiceSessionLazy
+                sessionEndpoint="/api/employer/voice-session"
+                title={kitT('employerVoiceAssistant')}
+                description={kitT('askAboutPostingRoles')}
+                {...employerVoiceSessionAccent}
+                speakingLabel={kitT('assistantIsSpeaking')}
+                listeningLabel={kitT('listeningAskYourQuestion')}
+              />
+            </VoiceAgentSurface>
+          </EmployerVoiceCollapse>
+        </div>
 
         {kitHiringIntents ? (
           <section className="wa-px-6 wa-pb-6" aria-label="Sponsor a cohort">

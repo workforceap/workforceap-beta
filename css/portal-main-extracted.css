@@ -1201,6 +1201,7 @@ html {
     background: var(--wa-shell-header-bg);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+    border-top: 2px solid var(--wa-accent-fill);
     border-bottom: 1px solid var(--wa-border);
     box-shadow: 0 1px 0 color-mix(in srgb, var(--wa-text) 3%, transparent);
     position: sticky;
@@ -1507,8 +1508,20 @@ html.dark .workspace-shell-header,
     gap: 0.5rem 0.75rem;
 }
 
+.workspace-header-brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--wa-accent-fill);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
 /* Member portal (mobile): bottom nav is primary; minimize top chrome. */
 @media (max-width: 768px) {
+  html[data-portal-role="member"] .workspace-shell-header__brand .workspace-header-brand-mark,
   html[data-portal-role="member"] .workspace-shell-header__brand .workspace-shell-brand-block {
     display: none;
   }
@@ -1520,10 +1533,15 @@ html.dark .workspace-shell-header,
 .workspace-shell-context {
     font-size: 0.8125rem;
     color: var(--color-on-surface-variant);
-    max-width: min(200px, 32vw);
+    max-width: min(220px, 32vw);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+@media (min-width: 1024px) {
+    .workspace-shell-context {
+        max-width: min(360px, 36vw);
+    }
 }
 /* ── Workspace Tab Bar ── */
 .workspace-tab-bar {
@@ -9743,20 +9761,20 @@ html[data-portal-role="member"] .portal-voice-session__idle-overlay {
   background: rgba(255, 255, 255, 0.06) !important;
 }
 
-/* ── Admin command rail: branded header + in-rail search (admin-full mockup) ── */
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar-toolbar {
+/* ── Command rail: branded WorkforceAP shield + product header across all portal roles ── */
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-toolbar {
   border-bottom: 1px solid var(--wa-sidebar-border, rgba(201, 168, 76, 0.16));
   padding-bottom: 0.6rem;
   margin-bottom: 0.1rem;
 }
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar-brand {
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-brand {
   display: flex;
   align-items: center;
   gap: 0.6rem;
   min-width: 0;
   flex: 1 1 auto;
 }
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar-brand-mark {
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-brand-mark {
   width: 32px;
   height: 32px;
   border-radius: 8px;
@@ -9767,19 +9785,19 @@ html[data-portal-role="member"] .portal-voice-session__idle-overlay {
   justify-content: center;
   flex-shrink: 0;
 }
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar-brand-text {
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-brand-text {
   display: flex;
   flex-direction: column;
   min-width: 0;
   line-height: 1.1;
 }
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar-brand-name {
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-brand-name {
   font-weight: 800;
   font-size: 0.875rem;
   color: var(--wa-sidebar-text, #fff7f8);
   letter-spacing: -0.01em;
 }
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar-brand-sub {
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar-brand-sub {
   font-size: 0.8125rem;
   color: var(--wa-sidebar-label, #b58c98);
   margin-top: 1px;
@@ -9823,12 +9841,12 @@ html[data-portal-role="member"] .portal-voice-session__idle-overlay {
 }
 /* Collapsed desktop rail: the brand mark and the expand control stack, each
    centred on its own row, so the 72px rail never clips the mark. */
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar--collapsed .workspace-sidebar-toolbar {
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar--collapsed .workspace-sidebar-toolbar {
   flex-direction: column;
   align-items: center;
   gap: 0.5rem;
 }
-:is(html[data-portal-role='admin'], .workspace-shell-root[data-workspace-role='admin']) .workspace-sidebar--collapsed .workspace-sidebar-brand {
+:is(html[data-portal-role], .workspace-shell-root[data-workspace-role]) .workspace-sidebar--collapsed .workspace-sidebar-brand {
   flex: 0 0 auto;
   justify-content: center;
 }
@@ -9972,7 +9990,7 @@ html[data-portal-role="member"] .portal-voice-session__idle-overlay {
 .workspace-shell-root[data-workspace-role] .workspace-sidebar-appearance__label,
 .workspace-shell-root[data-workspace-role] .workspace-sidebar-group-label,
 .workspace-shell-root[data-workspace-role] .workspace-sidebar-label,
-html[data-portal-role='admin'] .workspace-sidebar-brand-sub {
+html[data-portal-role] .workspace-sidebar-brand-sub {
     font-size: var(--wa-type-meta);
     line-height: 1.4;
     letter-spacing: 0;

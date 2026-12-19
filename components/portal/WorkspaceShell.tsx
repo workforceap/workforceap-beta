@@ -620,6 +620,9 @@ export default function WorkspaceShell({
           >
             <Menu size={22} strokeWidth={2} aria-hidden />
           </button>
+          <span className="workspace-header-brand-mark" aria-hidden>
+            <ShieldHalf size={15} />
+          </span>
           <div className="workspace-shell-brand-block">
             <Link href={firstHref} prefetch={false} className="workspace-shell-brand">
               WorkforceAP
@@ -776,24 +779,21 @@ export default function WorkspaceShell({
         >
           <div className="workspace-sidebar-inner">
             <div className="workspace-sidebar-toolbar">
-              {portalRole === 'admin' ? (
-                /* Branded admin command-rail header (matches admin-full mockup:
-                   shield tile + product + "Admin · {org}"). Collapses to just
-                   the mark when the rail is collapsed. */
-                <div className="workspace-sidebar-brand" title={`Admin · ${contextLabel}`}>
-                  <span className="workspace-sidebar-brand-mark" aria-hidden>
-                    <ShieldHalf size={16} />
-                  </span>
-                  {!isCollapsedDesktop ? (
-                    <span className="workspace-sidebar-brand-text">
-                      <span className="workspace-sidebar-brand-name">WorkforceAP</span>
-                      <span className="workspace-sidebar-brand-sub">{translateLabel(workspaceLabel)}</span>
+              <div className="workspace-sidebar-brand" title={`WorkforceAP · ${contextLabel}`}>
+                <span className="workspace-sidebar-brand-mark" aria-hidden>
+                  <ShieldHalf size={16} />
+                </span>
+                {!isCollapsedDesktop ? (
+                  <span className="workspace-sidebar-brand-text">
+                    <span className="workspace-sidebar-brand-name">WorkforceAP</span>
+                    <span className="workspace-sidebar-brand-sub">
+                      {mounted && !wide && hasTabs && activeTab
+                        ? translateLabel(NAV_TAB_META[activeTab].label)
+                        : translateLabel(workspaceLabel)}
                     </span>
-                  ) : null}
-                </div>
-              ) : (
-                <div className="workspace-sidebar-label">{mounted && !wide && hasTabs && activeTab ? translateLabel(NAV_TAB_META[activeTab].label) : translateLabel(workspaceLabel)}</div>
-              )}
+                  </span>
+                ) : null}
+              </div>
               {wide || !mounted ? (
                 <button
                   type="button"

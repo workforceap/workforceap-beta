@@ -295,7 +295,9 @@ export default function SkillMissionPanel({
                 {t('panel.progressTitle')}
               </SectionHeading>
               <p className="wa-kit-card-sub">
-                {t('panel.progressSummary', { passed: summary.passedCount, total: summary.totalMissions })}
+                {hideTitle && summary.programTitle
+                  ? summary.programTitle
+                  : t('panel.progressSummary', { passed: summary.passedCount, total: summary.totalMissions })}
               </p>
             </div>
             <span className="wa-kit-card-count">

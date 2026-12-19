@@ -41,13 +41,45 @@
   justify-content: center;
 }
 
-.checkboxTarget input[type='checkbox'] {
-  width: 1rem;
-  height: 1rem;
-  min-width: 0;
-  min-height: 0;
-  margin: 0;
+.checkboxTarget input[type='checkbox'],
+.inlineCheckbox {
+  width: 16px !important;
+  height: 16px !important;
+  min-width: 16px !important;
+  min-height: 16px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  accent-color: var(--wa-accent);
   cursor: pointer;
+  flex-shrink: 0;
+}
+
+.subviewContextBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.subviewEyebrow {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--wa-accent-text);
+}
+
+.subviewBackLink {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--wa-muted);
+  text-decoration: none;
+}
+
+.subviewBackLink:hover {
+  color: var(--wa-accent-text);
+  text-decoration: underline;
 }
 
 /* ── Flat hairline 4-KPI strip (dense staff, zero nested card soup) ───────── */
@@ -56,6 +88,7 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   background: var(--wa-surface);
   border: 1px solid var(--wa-border);
+  border-top: 3px solid var(--wa-accent-fill);
   border-radius: var(--wa-radius-sm);
   overflow: hidden;
 }
@@ -312,7 +345,11 @@
   gap: 0.375rem;
   padding: 0.875rem 1rem;
   border-bottom: 1px solid var(--wa-border);
-  background: var(--wa-surface);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--wa-accent-soft) 55%, var(--wa-surface)) 0%,
+    var(--wa-surface) 100%
+  );
 }
 
 .drawerHeaderTop {
