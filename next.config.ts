@@ -41,6 +41,9 @@ const previewContentSecurityPolicy = contentSecurityPolicy.replace(
   "frame-ancestors 'self'",
 );
 
+/** True only inside Vercel's build container; GitHub CI and local builds keep both gates. */
+const skipDuplicateBuildChecks = process.env.VERCEL === '1';
+
 const nextConfig: NextConfig = {
   experimental: {
     optimizePackageImports: ['lucide-react', 'recharts', 'react-markdown', 'remark-gfm', '@elevenlabs/client'],
@@ -103,7 +106,14 @@ const nextConfig: NextConfig = {
   // missing alt) have been fixed or moved under the documented legacy
   // ignores in eslint.config.mjs. Vercel builds will fail on new ESLint
   // errors going forward.
-  eslint: { ignoreDuringBuilds: false },
+  //
+  // Vercel only: skip the duplicate lint + type pass. The Vercel build machine
+  // runs out of memory (OOM SIGKILL) in "Linting and checking validity of
+  // types" after a successful compile. The same ESLint + `tsc --noEmit` run in
+  // GitHub CI (static-gates, and the Next build job, which does not set VERCEL)
+  // and the required "Typecheck & Build" check blocks merges to master.
+  eslint: { ignoreDuringBuilds: skipDuplicateBuildChecks },
+  typescript: { ignoreBuildErrors: skipDuplicateBuildChecks },
   async headers() {
     return [
       {
