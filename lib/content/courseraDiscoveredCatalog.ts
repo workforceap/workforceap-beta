@@ -132,9 +132,6 @@ const DISCOVERED_COURSERA_PROGRAMS_INNER = {
     title: "Data Science Professional Certificate (IBM)",
     courses: [
       { courseId: "r0GnHOZaEees-Q6jQMxlrg", slug: "what-is-datascience", name: "What is Data Science?", partner: "IBM" },
-      // Synced from curated collection pWA8u (legacy-v1) so all curated IDs resolve in catalog;
-      // curriculumMigrationPending remains true pending 2026-approved-v2 Coursera collection.
-      { courseId: "zQV3KCOCEeui6AoQjSZBrQ", slug: "introduction-to-data-engineering", name: "Introduction to Data Engineering", partner: "IBM" },
       { courseId: "oCBU5_VYEeeBQA7SG0nILA", slug: "open-source-tools-for-data-science", name: "Tools for Data Science", partner: "IBM" },
       { courseId: "OFt7o_8IEee1YxLCJ0cSDA", slug: "data-science-methodology", name: "Data Science Methodology", partner: "IBM" },
       { courseId: "ejOz7RDUEei99hK0xs-tsg", slug: "python-for-applied-data-science-ai", name: "Python for Data Science, AI & Development", partner: "IBM" },
@@ -143,8 +140,6 @@ const DISCOVERED_COURSERA_PROGRAMS_INNER = {
       { courseId: "fYuElDEgEeiCvhLLCIZW_A", slug: "data-analysis-with-python", name: "Data Analysis with Python", partner: "IBM" },
       { courseId: "ORAIlTLtEeizIBKbQHnlqg", slug: "python-for-data-visualization", name: "Data Visualization with Python", partner: "IBM" },
       { courseId: "8UjeMk-mEeit4g4GsxE4dg", slug: "machine-learning-with-python", name: "Machine Learning with Python", partner: "IBM" },
-      { courseId: "XXZBGc97EeufchLeGgZGZQ", slug: "relational-database-administration", name: "Relational Database Administration (DBA)", partner: "IBM" },
-      { courseId: "V2tYXNFWEe-3_Q7tYtYdfw", slug: "relational-database-administration-capstone-project", name: "Relational Database Administration Capstone Project", partner: "IBM" },
       { courseId: "uZZCOk-0Eei5shJ0GHcv-g", slug: "applied-data-science-capstone", name: "Applied Data Science Capstone", partner: "IBM" },
       { courseId: "hIyjm5CKEe63Ww6tPe9iow", slug: "generative-ai-elevate-your-data-science-career", name: "Generative AI: Elevate Your Data Science Career", partner: "IBM" },
       { courseId: "tI6I6GHOEeyipgpI5l_HwQ", slug: "career-guide-and-interview-prep-for-data-science-pc", name: "Data Scientist Career Guide and Interview Preparation", partner: "IBM" },
@@ -173,10 +168,6 @@ const DISCOVERED_COURSERA_PROGRAMS_INNER = {
     learningPathId: "Dz4BBgGAS1i-AQYBgLtYgA",
     title: "Data Analytics Professional Certificate (Google)",
     courses: [
-      // Synced from curated collection Qa9KU (legacy-v1) so all curated IDs resolve in catalog;
-      // curriculumMigrationPending remains true pending 2026-approved-v2 Coursera collection.
-      { courseId: "1psdSVOIEeyc0w4h2jEFEQ", slug: "introduction-to-management-consulting", name: "Introduction to Management Consulting", partner: "Emory University" },
-      { courseId: "zPU_kmRfEe-e0g4kKcdYJQ", slug: "introduction-to-business-analysis", name: "Introduction to Business Analysis", partner: "IBM" },
       { courseId: "ZWYBq9zVEeqMbw6VbjEnNw", slug: "introduction-to-data-analytics", name: "Introduction to Data Analytics", partner: "IBM" },
       { courseId: "kvb6uMbTEeqZOA5eKDHL-w", slug: "foundations-data", name: "Foundations: Data, Data, Everywhere", partner: "Google" },
       { courseId: "ZEB-Lgp9Eeun_RJEc0KNDw", slug: "ask-questions-make-decisions", name: "Ask Questions to Make Data-Driven Decisions", partner: "Google" },
@@ -190,7 +181,6 @@ const DISCOVERED_COURSERA_PROGRAMS_INNER = {
       { courseId: "OUTGOrvTEeWuCAqiwoZfSw", slug: "excel-data-analysis", name: "Introduction to Data Analysis Using Excel", partner: "Google" },
       { courseId: "aqZafM_BEfCL0wr__9J4Qw", slug: "power-bi-data-analysis-reporting-connecting-lo095214", name: "Power BI: Data Analysis, Reporting, and Connecting", partner: "Google" },
       { courseId: "m0fACXB0EeulIxJCZb_vVQ", slug: "google-data-analytics-capstone", name: "Google Data Analytics Capstone: Complete a Case Study", partner: "Google" },
-      { courseId: "2Bmux6DTEe-3hg4qgegfwQ", slug: "business-analysis-preparation-exam-for-ecba-certification", name: "Business Analysis: Preparation Exam for ECBA Certification", partner: "SkillUp" },
     ],
   },
   "ux-design-professional-certificate-google": {

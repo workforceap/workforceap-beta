@@ -18,6 +18,7 @@
  */
 
 import { prisma } from '@/lib/db/prisma';
+import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { CRON_SCOPED_LOOKUP_CAP } from '@/lib/db/scanCaps';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import {
@@ -375,7 +376,7 @@ export async function runMemberRetentionNudges(pacer: BulkEmailCronPacer): Promi
   // their count into active org admins so nobody gets queued with zero owner.
   for (const [orgId, count] of unassignedQueuedByOrgId) {
     try {
-      const admins = await prisma.user.findMany({
+      const admins = await withTenantScope(orgId, (db) => db.user.findMany({
         where: {
           organizationId: orgId,
           deletedAt: null,
@@ -386,7 +387,7 @@ export async function runMemberRetentionNudges(pacer: BulkEmailCronPacer): Promi
         },
         select: { id: true },
         take: 25,
-      });
+      }));
       for (const admin of admins) {
         queuedByCounselorUserId.set(
           admin.id,

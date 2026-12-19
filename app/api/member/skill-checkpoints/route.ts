@@ -5,6 +5,7 @@ import { trackEvent } from '@/lib/events/track';
 import { captureApiError } from '@/lib/observability/captureApiError';
 import { getCheckpointById } from '@/lib/content/checkpoints';
 import { prisma } from '@/lib/db/prisma';
+import { crossTenantOK } from '@/lib/tenant/withTenantScope';
 import { getProgramBySlug } from '@/lib/content/programs';
 import { programSlugsEquivalent } from '@/lib/content/programSlug';
 import { getProgramCoursesForCurriculumVersion } from '@/lib/member/curriculumAssignment';
@@ -50,7 +51,8 @@ async function _POST(request: NextRequest) {
       return NextResponse.json({ error: 'Checkpoint does not belong to this program' }, { status: 403 });
     }
 
-    const dbUser = await prisma.$transaction((tx) => tx.user.findUnique({
+    // Own-user PK lookup scoped to authenticated user.id.
+    const dbUser = await crossTenantOK(() => prisma.$transaction((tx) => tx.user.findUnique({
       where: { id: user.id },
       select: {
         enrolledProgram: true,
@@ -59,7 +61,7 @@ async function _POST(request: NextRequest) {
           orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
         },
       },
-    }));
+    })));
     const assignment = resolveSkillMissionAssignment({
       enrolledProgram: dbUser?.enrolledProgram,
       enrollments: dbUser?.courseEnrollments ?? [],

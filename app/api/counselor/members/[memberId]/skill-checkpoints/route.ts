@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
 import { isAdmin, isCounselor } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
+import { crossTenantOK } from '@/lib/tenant/withTenantScope';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { assertStaffCanAccessMemberRecord } from '@/lib/counselor/staffMemberAccess';
 import { loadSkillMissionSummary } from '@/lib/member/skillMissions';
@@ -28,7 +29,8 @@ export const GET = withApiGuc(async (_request: NextRequest, { params }: Props) =
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
 
-    const member = await prisma.$transaction((tx) => tx.user.findFirst({
+    // Access already verified by assertStaffCanAccessMemberRecord above.
+    const member = await crossTenantOK(() => prisma.$transaction((tx) => tx.user.findFirst({
       where: { id: memberId, deletedAt: null },
       select: {
         id: true,
@@ -46,7 +48,7 @@ export const GET = withApiGuc(async (_request: NextRequest, { params }: Props) =
           select: { programSlug: true, courseraCourseId: true, courseraCourseSlug: true },
         },
       },
-    }));
+    })));
     if (!member) {
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }

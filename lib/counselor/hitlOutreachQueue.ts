@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db/prisma';
+import { crossTenantOK } from '@/lib/tenant/withTenantScope';
 import {
   classifyMemberTrueInactivity,
   type InactivityVerdict,
@@ -197,7 +198,7 @@ export async function executeHitlOutreachAction(args: {
   action: HitlOutreachAction;
   alertId?: string;
 }): Promise<ExecuteHitlOutreachResult> {
-  const member = await prisma.user.findUnique({
+  const member = await crossTenantOK(() => prisma.user.findUnique({
     where: { id: args.memberId },
     select: {
       id: true,
@@ -206,7 +207,7 @@ export async function executeHitlOutreachAction(args: {
       enrolledProgram: true,
       deletedAt: true,
     },
-  });
+  }));
   if (!member || member.deletedAt) {
     return { ok: false, error: 'Member not found', status: 404 };
   }

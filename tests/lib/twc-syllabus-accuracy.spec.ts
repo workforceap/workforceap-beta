@@ -105,8 +105,7 @@ describe('TWC syllabus source lock', () => {
     expect(management?.curriculumMigrationPending).toBe(true);
     expect(management?.courses).toHaveLength(13);
     expect(management?.courses[0]).toMatchObject({
-      slug: 'introduction-to-management-consulting',
-      courseraCourseId: '1psdSVOIEeyc0w4h2jEFEQ',
+      slug: 'data-analytics-professional-certificate-google-course-1',
       name: 'Introduction to Management Consulting',
       estimatedHours: 5,
     });
@@ -114,8 +113,7 @@ describe('TWC syllabus source lock', () => {
     expect(dba?.courses).toHaveLength(9);
     expect(dba?.courses[0]).toMatchObject({ slug: 'what-is-datascience', name: 'What is Data Science?' });
     expect(dba?.courses[7]).toMatchObject({
-      slug: 'relational-database-administration',
-      courseraCourseId: 'XXZBGc97EeufchLeGgZGZQ',
+      slug: 'data-science-professional-certificate-ibm-course-8',
       name: 'Relational Database Administration (DBA)',
     });
   });

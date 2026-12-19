@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db/prisma';
+import { crossTenantOK } from '@/lib/tenant/withTenantScope';
 import { DISCOVERED_COURSERA_PROGRAMS } from '@/lib/content/courseraDiscoveredCatalog';
 import {
   fetchLearnerProgressFromB4B,
@@ -244,7 +245,7 @@ export async function classifyMemberTrueInactivity(
   userId: string,
   opts: { now?: Date; activeWindowDays?: number; stallWindowDays?: number; skipB4B?: boolean } = {},
 ): Promise<TrueInactivityClassification> {
-  const user = await prisma.user.findUnique({
+  const user = await crossTenantOK(() => prisma.user.findUnique({
     where: { id: userId },
     select: {
       id: true,
@@ -261,7 +262,7 @@ export async function classifyMemberTrueInactivity(
         select: { programSlug: true, curriculumVersion: true, isPrimary: true },
       },
     },
-  });
+  }));
 
   if (!user) {
     return {
