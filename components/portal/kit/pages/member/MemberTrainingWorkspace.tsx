@@ -386,7 +386,7 @@ export function MemberTrainingWorkspace({ workspace: initialWorkspace, programTi
                           : selectedPractice.status === 'passed'
                             ? 'Practice again'
                             : 'Start mission'
-                        : 'Open missions',
+                        : 'Practice with Skill Missions',
                     },
                     {
                       key: 'ai-tool',
@@ -402,7 +402,7 @@ export function MemberTrainingWorkspace({ workspace: initialWorkspace, programTi
                       detail: 'Review this course and your saved project link with your counselor.',
                       state: 'todo',
                       href: feedbackHref,
-                      ctaLabel: 'Ask for feedback',
+                      ctaLabel: 'Ask for feedback on this course',
                     },
                   ];
                   return <LearningLoopStrip steps={loopSteps} testId="workspace-learning-loop" />;

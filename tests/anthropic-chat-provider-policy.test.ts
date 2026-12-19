@@ -5,7 +5,10 @@ const providers = vi.hoisted(() => ({
   geminiChat: vi.fn(),
 }));
 
-vi.mock('@/lib/ai/groq', () => ({ groqChatCompletion: providers.groqChatCompletion }));
+vi.mock('@/lib/ai/groq', () => ({
+  groqChatCompletion: providers.groqChatCompletion,
+  isGroqConfigured: () => Boolean(process.env.GROQ_API_KEY),
+}));
 vi.mock('@/lib/ai/geminiChat', () => ({
   geminiChat: providers.geminiChat,
   isGeminiConfigured: () => true,
