@@ -10,7 +10,17 @@ import { prefillInterviewPractice } from '@/lib/ai/prefillFromMemberState';
 import { getAICoachContext, renderCoachContextForPrompt } from '@/lib/ai/aiCoachContext';
 import { aiResponseLanguageInstruction } from '@/lib/ai/responseLanguage';
 import { resolveActOnBehalf } from '@/lib/auth/actAsSubject';
+import { z } from 'zod';
 import { cleanLongFormPlainText, cleanSpokenLine } from '@/lib/ai/postProcess';
+
+const interviewPracticeItemSchema = z.object({
+  question: z.string().min(1).max(1_000),
+  type: z.string().min(1).max(60),
+  tip: z.string().max(1_000).optional().default(''),
+  starHint: z.string().max(1_000).optional(),
+  exampleAnswer: z.string().max(2_000).optional(),
+});
+const interviewPracticeListSchema = z.array(interviewPracticeItemSchema).min(1).max(20);
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 
@@ -137,10 +147,12 @@ const LEVEL_PROMPTS = {
       const match = raw.match(/\[[\s\S]*\]/);
       if (match) jsonStr = match[0];
   
-      const questions = JSON.parse(jsonStr) as Array<{ question: string; type: string; tip: string; starHint?: string; exampleAnswer?: string }>;
-      if (!Array.isArray(questions) || questions.length === 0) {
-        return NextResponse.json({ error: 'Invalid response format' }, { status: 500 });
+      const rawParsed: unknown = JSON.parse(jsonStr);
+      const validated = interviewPracticeListSchema.safeParse(rawParsed);
+      if (!validated.success) {
+        return NextResponse.json({ error: 'Invalid response format' }, { status: 503 });
       }
+      const questions = validated.data;
   
       const output = JSON.stringify(questions);
       const summary = `${finalRole} (${finalExperienceLevel})`;

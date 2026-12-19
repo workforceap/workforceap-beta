@@ -3,6 +3,14 @@ import Anthropic from '@anthropic-ai/sdk';
 import { isAIConfigured } from '@/lib/ai/configured';
 import { geminiChat, isGeminiConfigured } from '@/lib/ai/geminiChat';
 import { isRetiredGroqModel } from '@/lib/ai/groqRetiredModels';
+import {
+  DEFAULT_ANTHROPIC_MODEL,
+  GROQ_CALL_TIMEOUT_MS,
+  GROQ_MAX_ATTEMPTS,
+  isGroqCircuitOpen,
+  recordGroqFailure,
+  recordGroqSuccess,
+} from '@/lib/ai/providerHealth';
 
 export { isAIConfigured } from '@/lib/ai/configured';
 
@@ -114,45 +122,55 @@ export function isGroqConfigured(): boolean {
   return !!groq;
 }
 
-/** Groq-only completion. Used by claudeChat so the provider chain cannot recurse. */
+/** Groq-only completion with fast-fail cap (<=2 attempts, 4s timeout) and circuit breaker. */
 export async function groqChatCompletion(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options?: { maxTokens?: number; temperature?: number },
 ) {
   if (!groq) return null;
+  if (isGroqCircuitOpen()) {
+    throw new Error('Groq circuit open — failing over');
+  }
 
   const maxTokens = Math.min(options?.maxTokens ?? 4000, 8192);
   const temperature = options?.temperature ?? 0.7;
   const modelOverride = resolveGroqModelOverride(process.env.GROQ_MODEL);
   const available = await resolveGroqModels();
-  const modelsToTry = modelOverride ? [modelOverride, ...available] : available;
+  const ordered = modelOverride ? [modelOverride, ...available] : available;
+  const modelsToTry = ordered.slice(0, GROQ_MAX_ATTEMPTS);
   let lastError: Error | null = null;
   const failures: string[] = [];
 
   for (const model of modelsToTry) {
     try {
-      const completion = await groq.chat.completions.create({
-        model,
-        messages,
-        max_tokens: maxTokens,
-        temperature,
-      });
+      const completion = await groq.chat.completions.create(
+        {
+          model,
+          messages,
+          max_tokens: maxTokens,
+          temperature,
+        },
+        { signal: AbortSignal.timeout(GROQ_CALL_TIMEOUT_MS) },
+      );
       const output = completion.choices[0]?.message?.content?.trim();
-      if (output) return output;
+      if (output) {
+        recordGroqSuccess();
+        return output;
+      }
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
       failures.push(`${model}: ${lastError.message}`);
       // A retired model id is not worth caching for ten minutes: next call
       // re-reads the live list so the chain heals as soon as Groq does.
       if (/model_not_found|does not exist/i.test(lastError.message)) modelCache = null;
+      const breaker = recordGroqFailure(lastError);
+      if (breaker.opened) break;
       continue;
     }
   }
 
   if (lastError) {
-    // Name every model tried; the last error alone read as "one model is
-    // missing" when in fact the whole chain had failed.
-    throw new Error(`All ${modelsToTry.length} Groq models failed — ${failures.join(' | ')}`);
+    throw new Error(`Groq fast-fail after ${failures.length} attempt(s) — ${failures.join(' | ')}`);
   }
   return null;
 }
@@ -199,8 +217,9 @@ export async function chatCompletion(
   if (anthropic) {
     try {
       const msg = await anthropic.messages.create({
-        model: 'claude-haiku-4-5',
+        model: DEFAULT_ANTHROPIC_MODEL,
         max_tokens: options?.maxTokens ?? 2000,
+        ...(options?.temperature !== undefined ? { temperature: options.temperature } : {}),
         system: system || 'You are a helpful assistant.',
         messages: [{ role: 'user', content: user }],
       });
