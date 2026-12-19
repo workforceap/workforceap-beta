@@ -9,6 +9,7 @@ import { MemberTrainingNav, type MemberTrainingNavHrefs } from '@/components/por
 import { MemberContextNote } from './MemberDisclosure';
 import { MemberTrainingWorkspace, type MemberTrainingWorkspaceProps } from './MemberTrainingWorkspace';
 import { MemberPathSegments, type PathSegment } from './MemberPathSegments';
+import { SyncFreshnessLine, type SyncFreshnessLineProps } from '@/components/portal/kit/SyncFreshnessLine';
 import styles from './memberPages.module.css';
 
 /**
@@ -52,6 +53,8 @@ export interface MemberProgramKitProps {
   modulesTotal?: number;
   /** Plain line naming the WorkforceAP lab inside `modulesTotal` (null when the program has none). */
   modulesNote?: string | null;
+  /** Optional honest Coursera sync freshness status shown under the progress bar. */
+  courseraSync?: SyncFreshnessLineProps | null;
   estRemaining?: string;
   /** Internal Learning Hub destination, kept separate from Coursera launch actions. */
   resumeHref?: string;
@@ -88,6 +91,7 @@ export function MemberProgramKit({
   modulesComplete = 0,
   modulesTotal = 0,
   modulesNote,
+  courseraSync,
   estRemaining,
   resumeHref = '/dashboard/learning',
   courseraLaunchHref,
@@ -102,8 +106,8 @@ export function MemberProgramKit({
 }: MemberProgramKitProps) {
   // The page states the course denominator once; the workspace view must show it where it states the count too.
   // A failed Coursera launch lands here with ?error=; say what happened on both views.
-  if (trainingWorkspace) return <><CourseraLaunchErrorNotice /><MemberTrainingWorkspace key={`${trainingWorkspace.workspace.programSlug}:${trainingWorkspace.workspace.curriculumVersion}`} modulesNote={modulesNote} {...trainingWorkspace} trainingNavHrefs={trainingNavHrefs ?? trainingWorkspace.trainingNavHrefs} /></>;
-  return <><CourseraLaunchErrorNotice /><MemberProgramOverview programSlug={programSlug} programTitle={programTitle} progressPercent={progressPercent} modulesComplete={modulesComplete} modulesTotal={modulesTotal} modulesNote={modulesNote} estRemaining={estRemaining} resumeHref={resumeHref} courseraLaunchHref={courseraLaunchHref} modules={modules} liveSessionTitle={liveSessionTitle} liveSessionWhen={liveSessionWhen} liveSessionStart={liveSessionStart} liveSessionDurationMinutes={liveSessionDurationMinutes} missionsSummary={missionsSummary} missionsHref={missionsHref} trainingNavHrefs={trainingNavHrefs} /></>;
+  if (trainingWorkspace) return <><CourseraLaunchErrorNotice /><MemberTrainingWorkspace key={`${trainingWorkspace.workspace.programSlug}:${trainingWorkspace.workspace.curriculumVersion}`} modulesNote={modulesNote} courseraSync={courseraSync ?? trainingWorkspace.courseraSync} {...trainingWorkspace} trainingNavHrefs={trainingNavHrefs ?? trainingWorkspace.trainingNavHrefs} /></>;
+  return <><CourseraLaunchErrorNotice /><MemberProgramOverview programSlug={programSlug} programTitle={programTitle} progressPercent={progressPercent} modulesComplete={modulesComplete} modulesTotal={modulesTotal} modulesNote={modulesNote} courseraSync={courseraSync} estRemaining={estRemaining} resumeHref={resumeHref} courseraLaunchHref={courseraLaunchHref} modules={modules} liveSessionTitle={liveSessionTitle} liveSessionWhen={liveSessionWhen} liveSessionStart={liveSessionStart} liveSessionDurationMinutes={liveSessionDurationMinutes} missionsSummary={missionsSummary} missionsHref={missionsHref} trainingNavHrefs={trainingNavHrefs} /></>;
 }
 
 /** Program overview (no pinned workspace): hooks live here so the early workspace return above stays hook-free. */
@@ -114,6 +118,7 @@ function MemberProgramOverview({
   modulesComplete,
   modulesTotal,
   modulesNote,
+  courseraSync,
   estRemaining,
   resumeHref,
   courseraLaunchHref,
@@ -126,7 +131,7 @@ function MemberProgramOverview({
   missionsHref,
   trainingNavHrefs,
 }: Required<Pick<MemberProgramKitProps, 'programTitle' | 'progressPercent' | 'modulesComplete' | 'modulesTotal' | 'resumeHref' | 'modules' | 'liveSessionDurationMinutes' | 'missionsHref'>> &
-  Pick<MemberProgramKitProps, 'programSlug' | 'modulesNote' | 'estRemaining' | 'courseraLaunchHref' | 'liveSessionTitle' | 'liveSessionWhen' | 'liveSessionStart' | 'missionsSummary' | 'trainingNavHrefs'>) {
+  Pick<MemberProgramKitProps, 'programSlug' | 'modulesNote' | 'courseraSync' | 'estRemaining' | 'courseraLaunchHref' | 'liveSessionTitle' | 'liveSessionWhen' | 'liveSessionStart' | 'missionsSummary' | 'trainingNavHrefs'>) {
   const te = useTranslations('empty');
   const tw = useTranslations('memberWorkspace.training');
   const pct = Math.max(0, Math.min(100, Math.round(progressPercent)));
@@ -232,6 +237,9 @@ function MemberProgramOverview({
                 <p data-testid="program-courses-note" className={styles.pathNote}>
                   {modulesNote}
                 </p>
+              ) : null}
+              {courseraSync ? (
+                <SyncFreshnessLine {...courseraSync} testId="program-coursera-sync" />
               ) : null}
               <div className={styles.pathFoot}>
                 {cta}

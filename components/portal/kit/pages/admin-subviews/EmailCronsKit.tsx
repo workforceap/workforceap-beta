@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react';
+'use client';
+
+import { useMemo, useState, type ReactNode } from 'react';
 import { Card } from '@astryxdesign/core/Card';
 import { Token, type TokenColor } from '@astryxdesign/core/Token';
 import {
@@ -34,6 +36,7 @@ import { EmailCronRowActions } from './EmailCronRowActions';
  */
 export type EmailCronDisplayStatus =
   | 'Success'
+  | 'Warning'
   | 'Failed'
   | 'Disabled'
   | 'Pending';
@@ -49,6 +52,18 @@ export interface EmailCronRow {
   status: EmailCronDisplayStatus;
   /** Registry enabled flag (drives the Enable/Disable action). */
   enabled?: boolean;
+  /** Optional concise last-run diagnostic summary (e.g. "no_skillsets_configured"). */
+  lastSummary?: string;
+  /** Optional job category label for quick operator scanning. */
+  category?: string;
+}
+
+/** Decoupled AI provider health snapshot (no direct import of lib/ai/**). */
+export interface AIProviderHealthRow {
+  provider: string;
+  configured: boolean;
+  circuitState: 'closed' | 'open' | 'half-open' | 'unavailable';
+  lastErrorSummary?: string | null;
 }
 
 export interface EmailCronsKitProps {
@@ -59,6 +74,8 @@ export interface EmailCronsKitProps {
   enabled: number;
   /** Jobs whose latest run failed (KPI). */
   failing: number;
+  /** Optional jobs whose latest run completed with a warning (e.g. silent skip). */
+  warning?: number;
   /** Relative caption of the most recent run across all jobs, or "—". */
   lastRun: string;
   /** Per-row Enable/Disable, Dry run and Send now. */
@@ -67,13 +84,33 @@ export interface EmailCronsKitProps {
   notice?: ReactNode;
   /** Optional opener action, e.g. the "Activate all" control (WAP-193). */
   headerAction?: ReactNode;
+  /** Optional AI provider health rows for the unified 10-second cockpit. */
+  aiProviders?: readonly AIProviderHealthRow[];
 }
 
 const STATUS_TOKEN_COLOR: Record<EmailCronDisplayStatus, TokenColor> = {
   Success: 'green',
+  Warning: 'yellow',
   Failed: 'red',
   Disabled: 'gray',
   Pending: 'blue',
+};
+
+type CronFilter = 'All' | 'Failing' | 'Warning' | 'Disabled' | 'Pending';
+
+const FILTER_OPTIONS: ReadonlyArray<{ key: CronFilter; match?: EmailCronDisplayStatus }> = [
+  { key: 'All' },
+  { key: 'Failing', match: 'Failed' },
+  { key: 'Warning', match: 'Warning' },
+  { key: 'Disabled', match: 'Disabled' },
+  { key: 'Pending', match: 'Pending' },
+];
+
+const CIRCUIT_TOKEN_COLOR: Record<AIProviderHealthRow['circuitState'], TokenColor> = {
+  closed: 'green',
+  'half-open': 'yellow',
+  open: 'red',
+  unavailable: 'gray',
 };
 
 export function EmailCronsKit({
@@ -81,11 +118,21 @@ export function EmailCronsKit({
   totalJobs,
   enabled,
   failing,
+  warning,
   lastRun,
   manageable = false,
   notice,
   headerAction,
+  aiProviders,
 }: EmailCronsKitProps) {
+  const [filter, setFilter] = useState<CronFilter>('All');
+  const computedWarning = warning ?? jobs.filter((row) => row.status === 'Warning').length;
+  const filteredJobs = useMemo(() => {
+    const active = FILTER_OPTIONS.find((opt) => opt.key === filter);
+    if (!active?.match) return jobs;
+    return jobs.filter((row) => row.status === active.match);
+  }, [filter, jobs]);
+
   const actions = (row: EmailCronRow) => (
     <EmailCronRowActions id={row.id} name={row.job} enabled={row.enabled ?? row.status !== 'Disabled'} />
   );
@@ -93,6 +140,7 @@ export function EmailCronsKit({
     { label: 'Total Jobs', value: totalJobs },
     { label: 'Enabled', value: enabled },
     { label: 'Failing', value: failing, tone: failing > 0 ? 'danger' : undefined },
+    ...(computedWarning > 0 ? [{ label: 'Warning', value: computedWarning, tone: 'warn' as const }] : []),
     { label: 'Last Run', value: lastRun },
   ];
 
@@ -101,7 +149,17 @@ export function EmailCronsKit({
       key: 'job',
       header: 'Email job',
       render: (row) => (
-        <span style={{ fontWeight: 700, fontSize: 13 }}>{row.job}</span>
+        <div style={{ minWidth: 0 }}>
+          <span style={{ fontWeight: 700, fontSize: 13 }}>{row.job}</span>
+          {row.category ? (
+            <span style={{ marginLeft: 8, fontSize: 13, color: 'var(--wa-muted)' }}>{row.category}</span>
+          ) : null}
+          {row.lastSummary ? (
+            <div style={{ fontSize: 13, color: 'var(--wa-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 360 }}>
+              {row.lastSummary}
+            </div>
+          ) : null}
+        </div>
       ),
     },
     {
@@ -139,9 +197,51 @@ export function EmailCronsKit({
         <KpiStrip items={kpis} />
       </div>
 
+      {jobs.length > 1 ? (
+        <nav
+          aria-label="Filter cron jobs by status"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 8,
+            marginBottom: 12,
+          }}
+        >
+          {FILTER_OPTIONS.map((option) => {
+            const count = option.match
+              ? jobs.filter((row) => row.status === option.match).length
+              : jobs.length;
+            const active = filter === option.key;
+            return (
+              <button
+                key={option.key}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFilter(option.key)}
+                className="wa-kit-focus"
+                style={{
+                  minHeight: 44,
+                  padding: '0 14px',
+                  borderRadius: 999,
+                  border: active ? '1px solid var(--wa-accent-fill)' : '1px solid var(--wa-border)',
+                  background: active ? 'var(--wa-accent-fill)' : 'var(--wa-surface)',
+                  color: active ? 'var(--wa-on-accent-control)' : 'var(--wa-text)',
+                  fontSize: 13,
+                  fontWeight: active ? 700 : 600,
+                  cursor: 'pointer',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {option.key} · {count}
+              </button>
+            );
+          })}
+        </nav>
+      ) : null}
+
       <DataTable<EmailCronRow>
         columns={columns}
-        rows={jobs}
+        rows={filteredJobs}
         rowKey={(row) => row.id}
         minWidth={manageable ? 900 : 640}
         mobile="cards"
@@ -178,6 +278,17 @@ export function EmailCronsKit({
                 >
                   {row.schedule}
                 </div>
+                {row.lastSummary ? (
+                  <div
+                    style={{
+                      fontSize: 13,
+                      color: 'var(--wa-muted)',
+                      marginTop: 4,
+                    }}
+                  >
+                    {row.lastSummary}
+                  </div>
+                ) : null}
               </div>
               <div style={{ flexShrink: 0 }}>
                 <Token label={row.status} size="sm" color={STATUS_TOKEN_COLOR[row.status]} />
@@ -213,8 +324,66 @@ export function EmailCronsKit({
           marginTop: 16,
         }}
       >
-        Showing {jobs.length} of {totalJobs}
+        Showing {filteredJobs.length} of {totalJobs}
       </p>
+
+      {aiProviders && aiProviders.length > 0 ? (
+        <section
+          aria-labelledby="ai-provider-health-heading"
+          className="wa-kit-card"
+          style={{ marginTop: 20, padding: 'var(--wa-pad)' }}
+        >
+          <h2
+            id="ai-provider-health-heading"
+            style={{ margin: '0 0 12px', fontSize: 15, fontWeight: 700, color: 'var(--wa-text)' }}
+          >
+            AI Provider Health
+          </h2>
+          <ul
+            style={{
+              margin: 0,
+              padding: 0,
+              listStyle: 'none',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            {aiProviders.map((row, index) => (
+              <li
+                key={row.provider}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  paddingBlock: 10,
+                  borderTop: index > 0 ? '1px solid var(--wa-border)' : undefined,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                  <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--wa-text)' }}>
+                    {row.provider}
+                  </span>
+                  <span style={{ marginLeft: 8, fontSize: 13, color: 'var(--wa-muted)' }}>
+                    {row.configured ? 'Configured' : 'Not configured'}
+                  </span>
+                  {row.lastErrorSummary ? (
+                    <div style={{ fontSize: 13, color: 'var(--wa-muted)', marginTop: 2 }}>
+                      {row.lastErrorSummary}
+                    </div>
+                  ) : null}
+                </div>
+                <Token
+                  label={row.circuitState === 'closed' ? 'Healthy' : row.circuitState === 'open' ? 'Open' : row.circuitState === 'half-open' ? 'Recovering' : 'Unavailable'}
+                  size="sm"
+                  color={CIRCUIT_TOKEN_COLOR[row.circuitState]}
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </DesignSurface>
   );
 }

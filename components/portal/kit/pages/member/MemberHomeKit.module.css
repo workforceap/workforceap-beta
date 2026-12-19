@@ -111,6 +111,16 @@
   color: var(--wa-accent-text);
   font-weight: 600;
 }
+.certCountReadout {
+  margin: 4px 0 0;
+  font-size: var(--wa-type-meta);
+  font-weight: 600;
+  color: var(--wa-text);
+  font-variant-numeric: tabular-nums;
+}
+.certSync {
+  margin-top: 6px;
+}
 .certSwitch {
   display: grid;
   gap: 6px;

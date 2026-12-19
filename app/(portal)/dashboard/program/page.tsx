@@ -168,16 +168,24 @@ export default async function ProgramPage({
   ]);
 
   const courseraProgramId = DISCOVERED_COURSERA_PROGRAMS[enrolledSlug]?.courseraProgramId;
-  const b4bProgress =
+  const { progress: b4bProgress, syncState: b4bSyncState } =
     user.email && enrolledSlug
       ? await fetchLearnerProgressFromB4B(user.email, {
           programId: courseraProgramId,
           readOnlyAudit,
-        }).catch((err: unknown) => {
-          console.warn('[dashboard/program] B4B learner progress unavailable:', err);
-          return new Map();
         })
-      : new Map();
+          .then((result) => ({
+            progress: result,
+            syncState: (readOnlyAudit ? 'skipped' : 'ok') as 'ok' | 'error' | 'skipped',
+          }))
+          .catch((err: unknown) => {
+            console.warn('[dashboard/program] B4B learner progress unavailable:', err);
+            return {
+              progress: new Map(),
+              syncState: 'error' as const,
+            };
+          })
+      : { progress: new Map(), syncState: 'skipped' as const };
 
   const [trainingView, workspaceResult] = await Promise.all([loadMemberProgramTrainingView({
     userId: user.id,
@@ -253,6 +261,15 @@ export default async function ProgramPage({
       .filter((c) => !completedSet.has(c.slug))
       .reduce((sum, c) => sum + (c.estimatedHours ?? 0), 0);
 
+    const hasCourseraCourse = !workforceApProgram && curriculumCourses.some((course) => !isWorkforceApCourse(course));
+    const courseraSync = hasCourseraCourse
+      ? b4bSyncState === 'ok'
+        ? { status: 'fresh' as const, cadenceNote: 'checked live on load · refreshes every 6h' }
+        : b4bSyncState === 'error'
+          ? { status: 'stale' as const }
+          : { status: 'unverified' as const }
+      : null;
+
     return (
       <>
       {readOnlyAudit ? <span hidden data-portal-audit-suppressed="member-program-coursera-course-resolution" /> : null}
@@ -266,6 +283,7 @@ export default async function ProgramPage({
       <CourseraProgressCoverageNotice coverage={trainingView?.providerCoverage} />
       <MemberProgramKit
         programSlug={enrolledSlug}
+        courseraSync={courseraSync}
         trainingWorkspace={workspaceResult.workspace ? {
           workspace: workspaceResult.workspace,
           programTitle: program.title,

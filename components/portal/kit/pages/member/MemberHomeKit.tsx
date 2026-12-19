@@ -16,6 +16,7 @@ import MemberDoThisNextCard from '@/components/portal/MemberDoThisNextCard';
 import { MemberTaskLinkRow, WhatNext } from './MemberTaskRow';
 import MemberAdvisorCard from '@/components/portal/kit/pages/member/MemberAdvisorCard';
 import MemberHandoffSummary from './MemberHandoffSummary';
+import { SyncFreshnessLine, type SyncFreshnessLineProps } from '@/components/portal/kit/SyncFreshnessLine';
 import type { MemberHandoffEvidence } from '@/lib/member/loadMemberDashboardHome';
 import type { AssignedCounselor } from '@/lib/member/counselorContext';
 import First90DaysCard, { type First90DaysCardProps } from '@/components/portal/First90DaysCard';
@@ -255,6 +256,8 @@ export interface MemberHomeKitProps {
    * Shown under a "What the module count includes" disclosure.
    */
   programCoursesNote?: string | null;
+  /** Optional honest Coursera sync freshness status shown under the certification path title. */
+  courseraSync?: SyncFreshnessLineProps | null;
   /** Daily study-minutes series for the weekly activity chart. Omit/short (<2 points) shows a placeholder instead of an empty chart. */
   weeklyActivity?: WeeklyActivityPoint[];
   /** Caption next to the weekly-activity legend, e.g. "+41% vs last week". Omit to hide. */
@@ -398,6 +401,7 @@ export function MemberHomeKit({
   certModulesDone,
   certModulesTotal,
   programCoursesNote,
+  courseraSync,
   weeklyActivity = [],
   weeklyActivityDeltaLabel,
   weeklyStudyGoalMinutes,
@@ -614,6 +618,16 @@ export function MemberHomeKit({
                       {programTitle ? t('home.noNextModule') : t('home.chooseProgramToStart')}
                     </p>
                   )}
+                  {hasModuleRow && segmentsCompact ? (
+                    <p className={styles.certCountReadout}>
+                      {moduleDone >= moduleTotal
+                        ? `${moduleDone} of ${moduleTotal} complete`
+                        : `Module ${Math.min(moduleDone + 1, moduleTotal)} of ${moduleTotal}`}
+                    </p>
+                  ) : null}
+                  {courseraSync ? (
+                    <SyncFreshnessLine {...courseraSync} className={styles.certSync} testId="home-coursera-sync" />
+                  ) : null}
                 </div>
               </div>
               {hasModuleRow ? (
