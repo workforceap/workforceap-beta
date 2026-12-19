@@ -367,7 +367,7 @@ export function AtRiskDashboardView({
     let makingProgress = 0;
     let syncUnverified = 0;
     for (const m of localMembers) {
-      if (m.pendingHitlOutreach) needHitl++;
+      if (m.pendingHitlOutreach || m.status === 'open') needHitl++;
       if (m.status === 'open') {
         const createdTs = Date.parse(m.alertCreatedAt);
         const ageExceeded = Number.isFinite(createdTs) && now - createdTs >= SLA_MS;

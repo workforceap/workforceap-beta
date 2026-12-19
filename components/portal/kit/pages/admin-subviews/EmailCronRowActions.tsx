@@ -127,8 +127,8 @@ export function EmailCronRowActions({ id, name, enabled }: { id: string; name: s
   ];
 
   return (
-    <div style={{ display: 'grid', gap: 6 }}>
-      <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+    <div style={{ display: 'grid', gap: 6, flexShrink: 0 }}>
+      <span style={{ display: 'inline-flex', flexWrap: 'nowrap', whiteSpace: 'nowrap', gap: 6, alignItems: 'center' }}>
         <button
           type="button"
           className="btn btn-outline btn-sm wa-kit-focus"

@@ -520,8 +520,21 @@
   color: var(--wa-accent-text);
 }
 
-/* Phones: rail cards sit tighter so the page does not run long. */
+/* Phones: stack ring above full-width title in Career Track hero and tighten rail padding. */
 @media (max-width: 520px) {
+  .certTop {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .certTitle {
+    font-size: 18px;
+  }
+  .certCountReadout {
+    border-radius: 10px;
+    padding: 4px 10px;
+    line-height: 1.35;
+  }
   section.railCard {
     padding: 16px;
   }

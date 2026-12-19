@@ -108,7 +108,13 @@ export default async function EmployerDashboardPage({
         where: { employerId: ctx.employerId, status: 'live' },
         orderBy: { applicationsCount: 'desc' },
         take: 5,
-        select: { id: true, title: true, location: true, applicationsCount: true },
+        select: {
+          id: true,
+          title: true,
+          location: true,
+          applicationsCount: true,
+          _count: { select: { applications: true } },
+        },
       }),
       // Cohort-sponsorship hiring intents: the panel used to render only on
       // ?ui=legacy (WAP-193). Same query and component as legacy; a failure
@@ -161,7 +167,7 @@ export default async function EmployerDashboardPage({
     const kitOpenRolesRows: EmployerOpenRoleItem[] = kitOpenRolesList.map((job) => ({
       id: job.id,
       title: job.title,
-      applicants: job.applicationsCount,
+      applicants: Math.max(job.applicationsCount, job._count.applications),
       location: job.location ?? undefined,
       href: `/employer/jobs/${job.id}`,
     }));
