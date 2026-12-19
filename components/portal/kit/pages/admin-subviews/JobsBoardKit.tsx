@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus } from 'lucide-react';
 import { Card } from '@astryxdesign/core/Card';
@@ -129,6 +129,10 @@ export function JobsBoardKit({
     () => sortJobRows(jobs, sortKey, sortDirection),
     [jobs, sortKey, sortDirection],
   );
+  const JOBS_PAGE_SIZE = 15;
+  const [page, setPage] = useState(1);
+  const safePage = Math.min(page, Math.max(1, Math.ceil(sortedJobs.length / JOBS_PAGE_SIZE)));
+  const pagedJobs = sortedJobs.slice((safePage - 1) * JOBS_PAGE_SIZE, safePage * JOBS_PAGE_SIZE);
   const subtitle = `${openRoles.toLocaleString()} open ${
     openRoles === 1 ? 'role' : 'roles'
   } across ${employers.toLocaleString()} ${employers === 1 ? 'employer' : 'employers'}.`;
@@ -209,11 +213,18 @@ export function JobsBoardKit({
 
       <DataTable<JobRow>
         columns={columns}
-        rows={sortedJobs}
+        rows={pagedJobs}
         rowKey={(row) => row.id}
         onRowClick={(row) => router.push(`/admin/jobs/${row.id}`)}
         minWidth={820}
         mobile="cards"
+        pagination={{
+          page: safePage,
+          pageSize: JOBS_PAGE_SIZE,
+          totalItems: sortedJobs.length,
+          onChange: setPage,
+          label: 'Jobs board pagination',
+        }}
         cardRender={(row) => (
           <Card padding={3}>
             <div

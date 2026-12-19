@@ -108,6 +108,10 @@ export default function EmployerMatchHistoryClient({ initialRows }: { initialRow
   const [rows, setRows] = useState(initialRows);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const MATCHES_PAGE_SIZE = 20;
+  const safePage = Math.min(page, Math.max(1, Math.ceil(rows.length / MATCHES_PAGE_SIZE)));
+  const pagedRows = rows.slice((safePage - 1) * MATCHES_PAGE_SIZE, safePage * MATCHES_PAGE_SIZE);
   const tCommon = useTranslations('common');
   const connectionCopy = tCommon('connectionError');
 
@@ -244,10 +248,17 @@ export default function EmployerMatchHistoryClient({ initialRows }: { initialRow
       ) : null}
       <DataTable<EmployerMatchHistoryRow>
         columns={columns}
-        rows={rows}
+        rows={pagedRows}
         rowKey={(row) => row.id}
         mobile="cards"
         minWidth={640}
+        pagination={{
+          page: safePage,
+          pageSize: MATCHES_PAGE_SIZE,
+          totalItems: rows.length,
+          onChange: setPage,
+          label: 'Candidate matches pagination',
+        }}
         cardRender={(row) => (
           <div className="wa-kit-card wa-kit-card--sm">
             <div className="wa-flex wa-items-start wa-justify-between wa-gap-3">

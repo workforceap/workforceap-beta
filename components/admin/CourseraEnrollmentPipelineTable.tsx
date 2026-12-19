@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import DataTable from '@/components/portal/ui/DataTable';
 import { StatusTag } from '@/components/portal/kit';
+import { KitTablePager } from '@/components/portal/kit/KitTableShell';
 import { badgeVariantToKitTone } from '@/lib/ui/statusToneAdapters';
 import type { BadgeVariant } from '@/components/portal/StatusBadge';
 import ConfirmDialog from '@/components/admin/ConfirmDialog';
@@ -42,6 +43,8 @@ export default function CourseraEnrollmentPipelineTable({
   const [programFilter, setProgramFilter] = useState<string>('all');
   const [signalFilter, setSignalFilter] = useState<'all' | EnrollmentSignal>('all');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const ENROLLMENT_PAGE_SIZE = 25;
 
   const [approvePendingId, setApprovePendingId] = useState<string | null>(null);
   const [confirmApproveRow, setConfirmApproveRow] = useState<EnrollmentPipelineRow | null>(null);
@@ -168,6 +171,9 @@ export default function CourseraEnrollmentPipelineTable({
 
   const filteredIds = useMemo(() => filteredRows.map((r) => r.memberId), [filteredRows]);
   const allFilteredSelected = filteredIds.length > 0 && filteredIds.every((id) => selected.has(id));
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filteredRows.length / ENROLLMENT_PAGE_SIZE)));
+  const pageStart = (safePage - 1) * ENROLLMENT_PAGE_SIZE;
+  const pagedRows = filteredRows.slice(pageStart, pageStart + ENROLLMENT_PAGE_SIZE);
 
   function toggleOne(memberId: string) {
     setSelected((prev) => {
@@ -234,7 +240,10 @@ export default function CourseraEnrollmentPipelineTable({
         <input
           type="text"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
           placeholder="Search by name or email…"
           aria-label="Search by name or email"
           style={{
@@ -250,7 +259,10 @@ export default function CourseraEnrollmentPipelineTable({
         />
         <select
           value={programFilter}
-          onChange={(e) => setProgramFilter(e.target.value)}
+          onChange={(e) => {
+            setProgramFilter(e.target.value);
+            setPage(1);
+          }}
           aria-label="Filter by program"
           style={{
             padding: '0.5rem 0.75rem',
@@ -270,7 +282,10 @@ export default function CourseraEnrollmentPipelineTable({
         </select>
         <select
           value={signalFilter}
-          onChange={(e) => setSignalFilter(e.target.value as 'all' | EnrollmentSignal)}
+          onChange={(e) => {
+            setSignalFilter(e.target.value as 'all' | EnrollmentSignal);
+            setPage(1);
+          }}
           aria-label="Filter by enrollment signal"
           style={{
             padding: '0.5rem 0.75rem',
@@ -325,12 +340,15 @@ export default function CourseraEnrollmentPipelineTable({
       ) : null}
 
       <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--color-on-surface-variant)', fontWeight: 600 }}>
-        Showing {filteredRows.length} of {rows.length} member{rows.length === 1 ? '' : 's'}
+        {filteredRows.length > ENROLLMENT_PAGE_SIZE
+          ? `Showing ${pageStart + 1}–${Math.min(pageStart + ENROLLMENT_PAGE_SIZE, filteredRows.length)} of ${filteredRows.length} (${rows.length} total)`
+          : `Showing ${filteredRows.length} of ${rows.length} member${rows.length === 1 ? '' : 's'}`}
       </p>
 
+      <div data-kit-list="">
       <DataTable
         density="compact"
-        rows={filteredRows}
+        rows={pagedRows}
         rowKey={(row) => row.memberId}
         emptyState={
           <div style={{ padding: '1rem', display: 'grid', gap: '0.5rem', justifyItems: 'start' }}>
@@ -460,6 +478,16 @@ export default function CourseraEnrollmentPipelineTable({
           },
         ]}
       />
+      <KitTablePager
+        pagination={{
+          page: safePage,
+          pageSize: ENROLLMENT_PAGE_SIZE,
+          totalItems: filteredRows.length,
+          onChange: setPage,
+          label: 'Coursera enrollment pagination',
+        }}
+      />
+      </div>
 
       <ConfirmDialog
         open={confirmApproveRow != null}

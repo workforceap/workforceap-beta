@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import PortalRecordLink from '@/components/portal/PortalRecordLink';
 import { usePartnerReferralListContext } from '@/components/partner/usePartnerReferralListContext';
 import { DataTable, StageTrack, type Column } from '@/components/portal/kit';
@@ -49,6 +49,11 @@ export default function PartnerMembersList({ members }: { members: PartnerMember
   // Rows are this partner's tenant-scoped referrals (lib/partner/referralBundle);
   // zero of them is "nobody referred yet", zero visible is the search / stage filter.
   const emptyVariant = partnerReferralsEmptyVariant({ total: members.length, visible: filtered.length });
+  const PARTNER_PAGE_SIZE = 20;
+  const [page, setPage] = useState(1);
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / PARTNER_PAGE_SIZE)));
+  const pageStart = (safePage - 1) * PARTNER_PAGE_SIZE;
+  const pagedMembers = filtered.slice(pageStart, pageStart + PARTNER_PAGE_SIZE);
 
   const columns: Column<PartnerMember>[] = [
     {
@@ -111,7 +116,10 @@ export default function PartnerMembersList({ members }: { members: PartnerMember
         <input
           type="search"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
           placeholder="Search members, program, or status"
           aria-label="Search referred members by name, program, or status"
           className="wa-kit-focus"
@@ -128,7 +136,10 @@ export default function PartnerMembersList({ members }: { members: PartnerMember
         />
         <select
           value={stage}
-          onChange={(e) => setStage(e.target.value)}
+          onChange={(e) => {
+            setStage(e.target.value);
+            setPage(1);
+          }}
           aria-label="Filter by member journey stage"
           className="wa-kit-focus"
           style={{
@@ -149,7 +160,9 @@ export default function PartnerMembersList({ members }: { members: PartnerMember
         </select>
       </div>
       <p style={{ fontSize: 13, color: 'var(--wa-muted)' }}>
-        {filtered.length} member{filtered.length !== 1 ? 's' : ''} shown
+        {filtered.length > PARTNER_PAGE_SIZE
+          ? `Showing ${pageStart + 1}–${Math.min(pageStart + PARTNER_PAGE_SIZE, filtered.length)} of ${filtered.length} members`
+          : `${filtered.length} member${filtered.length !== 1 ? 's' : ''} shown`}
       </p>
       {emptyVariant !== null ? (
         emptyVariant === 'referrals' ? (
@@ -158,7 +171,19 @@ export default function PartnerMembersList({ members }: { members: PartnerMember
           <PartnerEmptyState variant="referralsFiltered" framed onPrimary={clearFilters} />
         )
       ) : (
-        <DataTable<PartnerMember> columns={columns} rows={filtered} rowKey={(m) => m.id} mobile="scroll" />
+        <DataTable<PartnerMember>
+          columns={columns}
+          rows={pagedMembers}
+          rowKey={(m) => m.id}
+          mobile="scroll"
+          pagination={{
+            page: safePage,
+            pageSize: PARTNER_PAGE_SIZE,
+            totalItems: filtered.length,
+            onChange: setPage,
+            label: 'Referred members pagination',
+          }}
+        />
       )}
     </section>
   );

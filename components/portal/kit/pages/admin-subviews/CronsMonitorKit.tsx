@@ -1,3 +1,6 @@
+'use client';
+
+import { useState } from 'react';
 import {
   DesignSurface,
   PageOpener,
@@ -110,6 +113,11 @@ export function CronsMonitorKit({
   failing,
   lastRun,
 }: CronsMonitorKitProps) {
+  const CRONS_PAGE_SIZE = 15;
+  const [page, setPage] = useState(1);
+  const safePage = Math.min(page, Math.max(1, Math.ceil(jobs.length / CRONS_PAGE_SIZE)));
+  const pagedJobs = jobs.slice((safePage - 1) * CRONS_PAGE_SIZE, safePage * CRONS_PAGE_SIZE);
+
   const kpis: KpiItem[] = [
     { label: 'Total Jobs', value: totalJobs },
     { label: 'Last run OK', value: enabled },
@@ -171,10 +179,17 @@ export function CronsMonitorKit({
 
       <DataTable<CronJobRow>
         columns={columns}
-        rows={jobs}
+        rows={pagedJobs}
         rowKey={(row) => row.id}
         minWidth={680}
         mobile="cards"
+        pagination={{
+          page: safePage,
+          pageSize: CRONS_PAGE_SIZE,
+          totalItems: jobs.length,
+          onChange: setPage,
+          label: 'Cron monitor pagination',
+        }}
         cardRender={(row) => (
           <div className="wa-kit-card wa-kit-card--sm">
             <div

@@ -39,6 +39,7 @@ import {
   textColorVar,
   type KitColor,
   type KitTone} from '@/components/portal/kit';
+import { KitTablePager } from '@/components/portal/kit/KitTableShell';
 import AtRiskDetailModal from './AtRiskDetailModal';
 import styles from './AtRiskDashboard.module.css';
 import { programDisplayTitle } from '@/lib/content/programTitle';
@@ -294,6 +295,8 @@ export function AtRiskDashboardView({
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [queuePage, setQueuePage] = useState(1);
+  const AT_RISK_PAGE_SIZE = 15;
 
   const programOptions = useMemo(() => {
     const set = new Set<string>();
@@ -1024,26 +1027,42 @@ export function AtRiskDashboardView({
           />
         ) : (
           <div className={styles.splitWorkspace}>
-            <div className={styles.queueColumn} aria-label="Signal-verified caseload queue">
-              {filteredMembers.map((row) => (
-                <RiskRow
-                  locale={locale}
-                  returnTo={returnTo}
-                  key={row.alertId}
-                  row={row}
-                  selected={selectedIds.has(row.alertId)}
-                  isActiveInDrawer={activeMember?.alertId === row.alertId}
-                  onToggleSelect={() => toggleSelectOne(row.alertId)}
-                  onFocusRow={() => selectActiveMember(row.alertId)}
-                  onOpenDetail={() => setDetailMember(row)}
-                  onAcknowledge={() => updateStatus(row.alertId, 'acknowledged')}
-                  onResolve={() => updateStatus(row.alertId, 'resolved')}
-                  onHitlAction={onHitlAction ? (action) => runHitlAction(row.alertId, action) : undefined}
-                  onDraftWithAi={() => void requestCopilotDraft(row, 'auto')}
-                  draftLoading={draftLoading && activeMember?.alertId === row.alertId}
-                  acting={actingIds.has(row.alertId)}
-                />
-              ))}
+            <div data-kit-list="" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', minWidth: 0 }}>
+              <div className={styles.queueColumn} aria-label="Signal-verified caseload queue">
+                {filteredMembers
+                  .slice(
+                    (Math.min(queuePage, Math.max(1, Math.ceil(filteredMembers.length / AT_RISK_PAGE_SIZE))) - 1) * AT_RISK_PAGE_SIZE,
+                    Math.min(queuePage, Math.max(1, Math.ceil(filteredMembers.length / AT_RISK_PAGE_SIZE))) * AT_RISK_PAGE_SIZE,
+                  )
+                  .map((row) => (
+                  <RiskRow
+                    locale={locale}
+                    returnTo={returnTo}
+                    key={row.alertId}
+                    row={row}
+                    selected={selectedIds.has(row.alertId)}
+                    isActiveInDrawer={activeMember?.alertId === row.alertId}
+                    onToggleSelect={() => toggleSelectOne(row.alertId)}
+                    onFocusRow={() => selectActiveMember(row.alertId)}
+                    onOpenDetail={() => setDetailMember(row)}
+                    onAcknowledge={() => updateStatus(row.alertId, 'acknowledged')}
+                    onResolve={() => updateStatus(row.alertId, 'resolved')}
+                    onHitlAction={onHitlAction ? (action) => runHitlAction(row.alertId, action) : undefined}
+                    onDraftWithAi={() => void requestCopilotDraft(row, 'auto')}
+                    draftLoading={draftLoading && activeMember?.alertId === row.alertId}
+                    acting={actingIds.has(row.alertId)}
+                  />
+                ))}
+              </div>
+              <KitTablePager
+                pagination={{
+                  page: Math.min(queuePage, Math.max(1, Math.ceil(filteredMembers.length / AT_RISK_PAGE_SIZE))),
+                  pageSize: AT_RISK_PAGE_SIZE,
+                  totalItems: filteredMembers.length,
+                  onChange: setQueuePage,
+                  label: 'At-risk cases pagination',
+                }}
+              />
             </div>
 
             {activeMember ? (

@@ -137,6 +137,16 @@ export function resolveCronNextAction(row: EmailCronRow): { href: string; label:
   return null;
 }
 
+const EMAIL_CRONS_PAGE_SIZE = 10;
+
+const STATUS_PRIORITY: Record<EmailCronDisplayStatus, number> = {
+  Failed: 0,
+  Warning: 1,
+  Success: 2,
+  Pending: 3,
+  Disabled: 4,
+};
+
 export function EmailCronsKit({
   jobs,
   totalJobs,
@@ -151,6 +161,7 @@ export function EmailCronsKit({
 }: EmailCronsKitProps) {
   const [filter, setFilter] = useState<CronFilter>('All');
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
 
   const computedHealthy = jobs.filter((row) => row.status === 'Success').length;
   const computedWarning = warning ?? jobs.filter((row) => row.status === 'Warning').length;
@@ -158,13 +169,29 @@ export function EmailCronsKit({
   const normalizedQuery = query.trim().toLowerCase();
   const filteredJobs = useMemo(() => {
     const active = FILTER_OPTIONS.find((opt) => opt.key === filter);
-    return jobs.filter((row) => {
+    const matching = jobs.filter((row) => {
       if (active?.match && row.status !== active.match) return false;
       if (!normalizedQuery) return true;
       const haystack = `${row.job} ${row.id} ${row.category ?? ''} ${row.lastSummary ?? ''}`.toLowerCase();
       return haystack.includes(normalizedQuery);
     });
+    return matching
+      .map((row, idx) => ({ row, idx }))
+      .sort((a, b) => {
+        const byStatus = STATUS_PRIORITY[a.row.status] - STATUS_PRIORITY[b.row.status];
+        if (byStatus !== 0) return byStatus;
+        const aHasRun = a.row.lastRun !== '—' ? 0 : 1;
+        const bHasRun = b.row.lastRun !== '—' ? 0 : 1;
+        if (aHasRun !== bHasRun) return aHasRun - bHasRun;
+        return a.idx - b.idx;
+      })
+      .map(({ row }) => row);
   }, [filter, jobs, normalizedQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredJobs.length / EMAIL_CRONS_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * EMAIL_CRONS_PAGE_SIZE;
+  const pagedJobs = filteredJobs.slice(pageStart, pageStart + EMAIL_CRONS_PAGE_SIZE);
 
   const activeProviders = aiProviders?.filter((p) => p.configured && p.circuitState !== 'unavailable') ?? [];
   const healthyProviders = activeProviders.filter((p) => p.circuitState === 'closed');
@@ -292,7 +319,10 @@ export function EmailCronsKit({
                   key={option.key}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => setFilter(option.key)}
+                  onClick={() => {
+                    setFilter(option.key);
+                    setPage(1);
+                  }}
                   className={cx('wa-kit-focus', styles.filterPill, active && styles.filterPillActive)}
                 >
                   {option.key} · {count}
@@ -305,7 +335,10 @@ export function EmailCronsKit({
             aria-label="Search jobs and routes"
             placeholder="Search jobs & routes…"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(1);
+            }}
             className={cx('wa-kit-focus', styles.searchInput)}
           />
         </div>
@@ -313,10 +346,17 @@ export function EmailCronsKit({
 
       <DataTable<EmailCronRow>
         columns={columns}
-        rows={filteredJobs}
+        rows={pagedJobs}
         rowKey={(row) => row.id}
         minWidth={showActionsColumn ? 920 : 640}
         mobile="cards"
+        pagination={{
+          page: safePage,
+          pageSize: EMAIL_CRONS_PAGE_SIZE,
+          totalItems: filteredJobs.length,
+          onChange: setPage,
+          label: 'Cron jobs pagination',
+        }}
         cardRender={(row) => (
           <Card>
             <div
@@ -375,7 +415,9 @@ export function EmailCronsKit({
           fontVariantNumeric: 'tabular-nums',
         }}
       >
-        Showing {filteredJobs.length} of {totalJobs}
+        {filteredJobs.length > EMAIL_CRONS_PAGE_SIZE
+          ? `Showing ${pageStart + 1}–${Math.min(pageStart + EMAIL_CRONS_PAGE_SIZE, filteredJobs.length)} of ${filteredJobs.length} (${totalJobs} total)`
+          : `Showing ${filteredJobs.length} of ${totalJobs}`}
       </p>
 
       {aiProviders && aiProviders.length > 0 ? (

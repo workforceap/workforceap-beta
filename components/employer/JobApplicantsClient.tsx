@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import PortalRecordLink from '@/components/portal/PortalRecordLink';
+import { KitTablePager } from '@/components/portal/kit/KitTableShell';
 import type { JobPostingApplicationStatus } from '@prisma/client';
 import { employerJobPostingApplicationStatusLabel } from '@/lib/employer/jobPostingApplicationStatus';
 import { allowedNextJobApplicationStatuses } from '@/lib/employer/applicationStatus';
@@ -43,6 +44,19 @@ export default function JobApplicantsClient({
   const [applicants, setApplicants] = useState(initialApplicants);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | JobPostingApplicationStatus>('all');
+  const [page, setPage] = useState(1);
+  const APPLICANTS_PAGE_SIZE = 20;
+
+  const filteredApplicants = useMemo(
+    () => (statusFilter === 'all' ? applicants : applicants.filter((a) => a.status === statusFilter)),
+    [applicants, statusFilter],
+  );
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filteredApplicants.length / APPLICANTS_PAGE_SIZE)));
+  const pagedApplicants = filteredApplicants.slice(
+    (safePage - 1) * APPLICANTS_PAGE_SIZE,
+    safePage * APPLICANTS_PAGE_SIZE,
+  );
 
   const patchStatus = useCallback(async (applicantId: string, status: JobPostingApplicationStatus) => {
     setBusyId(applicantId);
@@ -85,15 +99,38 @@ export default function JobApplicantsClient({
   }
 
   return (
-    <div>
+    <div data-kit-list="">
       {error && (
         <div className="portal-card portal-card--flat" style={{ padding: '0.75rem 1rem', marginBottom: '1rem', background: 'rgba(140,15,55,0.06)', color: 'var(--wa-accent-text)' }} role="alert">
           {error}
         </div>
       )}
+      {applicants.length > 5 ? (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.875rem' }}>
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as 'all' | JobPostingApplicationStatus);
+              setPage(1);
+            }}
+            aria-label="Filter applicants by stage"
+            style={{ fontSize: '0.8125rem', padding: '0.45rem 0.75rem', borderRadius: '0.5rem', border: '1px solid var(--outline-variant)', background: 'var(--surface-container-high)' }}
+          >
+            <option value="all">All stages ({applicants.length})</option>
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {employerJobPostingApplicationStatusLabel(s)}
+              </option>
+            ))}
+          </select>
+          <span style={{ fontSize: '0.8125rem', color: 'var(--color-on-surface-variant)', fontVariantNumeric: 'tabular-nums' }}>
+            {filteredApplicants.length} applicant{filteredApplicants.length === 1 ? '' : 's'}
+          </span>
+        </div>
+      ) : null}
       {/* Mobile cards */}
       <div className="md:wa-hidden wa-flex wa-flex-col" style={{ gap: '0.625rem' }}>
-        {applicants.map((app) => {
+        {pagedApplicants.map((app) => {
           const studentName = app.student.fullName?.trim() || app.student.email;
           return (
             <div key={app.id} className="portal-card portal-card--flat" style={{ padding: '1rem' }}>
@@ -173,7 +210,7 @@ export default function JobApplicantsClient({
               </tr>
             </thead>
             <tbody>
-              {applicants.map((app) => {
+              {pagedApplicants.map((app) => {
                 const studentName = app.student.fullName?.trim() || app.student.email;
                 return (
                   <tr key={app.id} style={{ borderBottom: '1px solid var(--surface-container)' }}>
@@ -239,6 +276,15 @@ export default function JobApplicantsClient({
           </table>
         </div>
       </div>
+      <KitTablePager
+        pagination={{
+          page: safePage,
+          pageSize: APPLICANTS_PAGE_SIZE,
+          totalItems: filteredApplicants.length,
+          onChange: setPage,
+          label: 'Job applicants pagination',
+        }}
+      />
     </div>
   );
 }
