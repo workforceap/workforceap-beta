@@ -18,7 +18,9 @@ vi.mock('next/server', () => ({
 
 vi.mock('@/lib/db/prisma', () => {
   const atRiskAlert = {
+    findFirst: vi.fn(async () => null),
     findMany: vi.fn(),
+    create: vi.fn(async () => ({ id: 'alert-new' })),
     createMany: vi.fn(),
     updateMany: vi.fn(),
   };
@@ -45,6 +47,24 @@ vi.mock('@/lib/member/atRiskScoring', () => ({
     return 'LOW';
   }),
   THRESHOLDS: { CRITICAL: 70, HIGH: 50, MEDIUM: 30, LOW: 0 },
+}));
+
+vi.mock('@/lib/member/trueInactivityClassifier', () => ({
+  classifyMemberTrueInactivity: vi.fn(async () => ({
+    verdict: 'true_inactivity',
+    lastActivityAt: null,
+    daysSinceAnyActivity: 21,
+    activeSources: [],
+    reasons: ['No verified portal or Coursera activity for 21 days'],
+  })),
+}));
+
+vi.mock('@/lib/counselor/hitlOutreachQueue', () => ({
+  queueHitlOutreachCandidate: vi.fn(async () => ({ queued: true })),
+}));
+
+vi.mock('@/lib/notifications/create', () => ({
+  createNotification: vi.fn(async () => ({})),
 }));
 
 vi.mock('@/lib/email', () => ({
@@ -80,6 +100,9 @@ import { GET as runAtRiskCheck } from '@/app/api/cron/at-risk-check/route';
 import { authorizeCronRequest } from '@/lib/cron/authorizeCronRequest';
 import { calculateAllAtRiskScores, classifyMember, getRiskLevel, loadPersistedAtRiskScores, persistAtRiskAlert } from '@/lib/member/atRiskScoring';
 import { getAtRiskDigestRecipients, sendCounselorAtRiskAlertEmail, sendMemberCheckInEmail, sendMemberStuckEmail } from '@/lib/email';
+import { classifyMemberTrueInactivity } from '@/lib/member/trueInactivityClassifier';
+import { queueHitlOutreachCandidate } from '@/lib/counselor/hitlOutreachQueue';
+import { createNotification } from '@/lib/notifications/create';
 import { prisma } from '@/lib/db/prisma';
 import { counselorAtRiskAlertHtml, counselorAtRiskBatchHtml } from '@/emails/counselor-at-risk-alert';
 
@@ -395,23 +418,118 @@ describe('GET /api/cron/at-risk-alerts — the weekly at-risk email from persist
       }));
     });
 
-    it('sends the stuck nudge once the shared window has passed', async () => {
+    it('queues true_inactivity stuck candidates for counselor HITL instead of sending unattended mail', async () => {
       vi.mocked(loadPersistedAtRiskScores).mockResolvedValue([]);
       // No CRITICAL scores → the counselor path sends nothing; the retention
       // loop is the only consumer of the user query in these two tests.
-      vi.mocked(prisma.user.findMany).mockResolvedValue(mockMembers([{ id: 'user-2', fullName: 'Bob Jones', email: 'bob@example.org', counselorAssignments: [] }]));
+      vi.mocked(prisma.user.findMany).mockResolvedValue(mockMembers([{ id: 'user-2', fullName: 'Bob Jones', email: 'bob@example.org', counselorAssignments: [{ counselor: { userId: 'c1-user', user: { fullName: 'Counselor One', organizationId: 'org-1' } } }] }]));
+      vi.mocked(prisma.user.findMany).mockResolvedValueOnce([{
+        id: 'user-2',
+        fullName: 'Bob Jones',
+        email: 'bob@example.org',
+        organizationId: 'org-1',
+        counselorAssignments: [{ counselor: { userId: 'c1-user', user: { fullName: 'Counselor One', organizationId: 'org-1' } } }],
+      }] as any);
       vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([]);
       vi.mocked(classifyMember).mockReturnValue({ tier: 'red', reasons: ['Coursera progress stalled for 21 days'], daysSinceLogin: 3 } as any);
       vi.mocked(prisma.memberNudgeLog.findFirst).mockResolvedValueOnce(null);
+      vi.mocked(classifyMemberTrueInactivity).mockResolvedValueOnce({
+        verdict: 'true_inactivity',
+        lastActivityAt: null,
+        daysSinceAnyActivity: 21,
+        activeSources: [],
+        reasons: ['No verified portal or Coursera activity for 21 days'],
+      });
+      vi.mocked(queueHitlOutreachCandidate).mockResolvedValueOnce({ queued: true });
 
       const response = await runAtRiskAlerts(makeRequest({ 'x-cron-secret': 'super-secret-cron-key' }));
       const body = await response.json();
-      expect(body.memberNudges.sentStuck).toBe(1);
-      expect(body.memberNudges.skippedCooldown).toBe(0);
-      expect(sendMemberStuckEmail).toHaveBeenCalledOnce();
-      expect(prisma.memberNudgeLog.create).toHaveBeenCalledWith(expect.objectContaining({
-        data: expect.objectContaining({ userId: 'user-2', tier: 'red', kind: 'stuck' }),
+      expect(body.memberNudges.sentStuck).toBe(0);
+      expect(body.memberNudges.queuedForHitl).toBe(1);
+      expect(body.memberNudges.counselorDigestsSent).toBe(1);
+      expect(sendMemberStuckEmail).not.toHaveBeenCalled();
+      expect(queueHitlOutreachCandidate).toHaveBeenCalledWith(expect.objectContaining({
+        userId: 'user-2',
+        proposedKind: 'stuck',
+        source: 'at_risk_alerts',
       }));
+      expect(createNotification).toHaveBeenCalledOnce();
+      expect(prisma.atRiskAlert.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ userId: 'user-2', status: 'open' }),
+      }));
+      expect(prisma.memberNudgeLog.create).not.toHaveBeenCalled();
+    });
+
+    it('falls back to org admins when an unowned carryover is queued for HITL', async () => {
+      vi.mocked(loadPersistedAtRiskScores).mockResolvedValue([]);
+      vi.mocked(prisma.user.findMany)
+        .mockResolvedValueOnce([{
+          id: 'user-unowned',
+          fullName: 'Carryover Learner',
+          email: 'carryover@example.org',
+          organizationId: 'org-1',
+          counselorAssignments: [],
+        }] as any)
+        .mockResolvedValueOnce([{ id: 'admin-1' }] as any);
+      vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([]);
+      vi.mocked(prisma.atRiskAlert.findFirst).mockResolvedValueOnce(null);
+      vi.mocked(classifyMember).mockReturnValue({ tier: 'red', reasons: ['No login in 21 days'], daysSinceLogin: 21 } as any);
+      vi.mocked(prisma.memberNudgeLog.findFirst).mockResolvedValueOnce(null);
+      vi.mocked(classifyMemberTrueInactivity).mockResolvedValueOnce({
+        verdict: 'true_inactivity',
+        lastActivityAt: null,
+        daysSinceAnyActivity: 21,
+        activeSources: [],
+        reasons: ['No verified portal or Coursera activity for 21 days'],
+      });
+      vi.mocked(queueHitlOutreachCandidate).mockResolvedValueOnce({ queued: true });
+
+      const response = await runAtRiskAlerts(makeRequest({ 'x-cron-secret': 'super-secret-cron-key' }));
+      const body = await response.json();
+      expect(body.memberNudges.queuedForHitl).toBe(1);
+      expect(body.memberNudges.counselorDigestsSent).toBe(1);
+      expect(createNotification).toHaveBeenCalledWith(expect.objectContaining({
+        userId: 'admin-1',
+        title: '1 member needs an outreach decision',
+      }));
+      expect(prisma.atRiskAlert.create).toHaveBeenCalledOnce();
+    });
+
+    it('silently suppresses active Coursera learners (making_progress) and unverified learners (sync_unverified) with no email and no queue item', async () => {
+      vi.mocked(loadPersistedAtRiskScores).mockResolvedValue([]);
+      vi.mocked(prisma.user.findMany).mockResolvedValueOnce([
+        { id: 'user-active', fullName: 'Olubodun Akinwande', email: 'olubodun@example.org', organizationId: 'org-1', counselorAssignments: [] },
+        { id: 'user-unverified', fullName: 'Unmapped Learner', email: 'unmapped@example.org', organizationId: 'org-1', counselorAssignments: [] },
+      ] as any);
+      vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([]);
+      vi.mocked(classifyMember).mockReturnValue({ tier: 'red', reasons: ['No login in 16 days'], daysSinceLogin: 16 } as any);
+      vi.mocked(prisma.memberNudgeLog.findFirst).mockResolvedValue(null);
+      vi.mocked(classifyMemberTrueInactivity)
+        .mockResolvedValueOnce({
+          verdict: 'making_progress',
+          lastActivityAt: new Date(),
+          daysSinceAnyActivity: 1,
+          activeSources: ['coursera_b4b'],
+          reasons: ['Active 1d ago via coursera_b4b'],
+        })
+        .mockResolvedValueOnce({
+          verdict: 'sync_unverified',
+          lastActivityAt: null,
+          daysSinceAnyActivity: 999,
+          activeSources: [],
+          reasons: ['Coursera B4B progress check was unavailable'],
+        });
+
+      const response = await runAtRiskAlerts(makeRequest({ 'x-cron-secret': 'super-secret-cron-key' }));
+      const body = await response.json();
+      expect(body.memberNudges.sentStuck).toBe(0);
+      expect(body.memberNudges.sentComeBack).toBe(0);
+      expect(body.memberNudges.queuedForHitl).toBe(0);
+      expect(body.memberNudges.suppressedMakingProgress).toBe(1);
+      expect(body.memberNudges.suppressedSyncUnverified).toBe(1);
+      expect(sendMemberStuckEmail).not.toHaveBeenCalled();
+      expect(queueHitlOutreachCandidate).not.toHaveBeenCalled();
+      expect(createNotification).not.toHaveBeenCalled();
     });
   });
 

@@ -34,7 +34,7 @@ import { persistEvent } from '@/lib/events/track';
  * is the gate.
  */
 
-const VALID_TEMPLATE_IDS: NudgeTemplateId[] = ['check_in', 'stalled_step', 'milestone_celebrate'];export const POST = withApiGuc(async (request: Request) => {
+const VALID_TEMPLATE_IDS: NudgeTemplateId[] = ['check_in', 'stalled_step', 'milestone_celebrate', 'momentum_check_in'];export const POST = withApiGuc(async (request: Request) => {
   try {
   const user = await getUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

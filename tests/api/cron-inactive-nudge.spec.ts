@@ -89,8 +89,17 @@ describe('GET /api/cron/inactive-nudge', () => {
     // a bare `user_roles` member row is the baseline every account carries.
     expect(findManyArgs.where).toMatchObject(MEMBER_ONLY_WHERE);
     expect(findManyArgs.where.AND).toEqual([
-      { memberEvents: { none: { createdAt: { gte: expect.any(Date) } } } },
+      {
+        memberEvents: {
+          none: {
+            createdAt: { gte: expect.any(Date) },
+            eventName: { notIn: expect.any(Array) },
+          },
+        },
+      },
       { OR: [{ lastLoginAt: null }, { lastLoginAt: { lt: expect.any(Date) } }] },
+      { OR: [{ assessmentCompletedAt: null }, { assessmentCompletedAt: { lt: expect.any(Date) } }] },
+      { aiToolResults: { none: { createdAt: { gte: expect.any(Date) } } } },
       {
         courseProgress: {
           none: {
@@ -107,6 +116,16 @@ describe('GET /api/cron/inactive-nudge', () => {
             OR: [
               { lastActivityTime: { gte: expect.any(Date) } },
               { completionTime: { gte: expect.any(Date) } },
+            ],
+          },
+        },
+      },
+      {
+        courseraBadgeProgress: {
+          none: {
+            OR: [
+              { lastActivityTime: { gte: expect.any(Date) } },
+              { badgeCompletionTime: { gte: expect.any(Date) } },
             ],
           },
         },
@@ -258,8 +277,17 @@ describe('inactivity email acceptance', () => {
           notificationsReminders: true,
           ...MEMBER_ONLY_WHERE,
           AND: [
-            { memberEvents: { none: { createdAt: { gte: cutoff } } } },
+            {
+              memberEvents: {
+                none: {
+                  createdAt: { gte: cutoff },
+                  eventName: { notIn: expect.any(Array) },
+                },
+              },
+            },
             { OR: [{ lastLoginAt: null }, { lastLoginAt: { lt: cutoff } }] },
+            { OR: [{ assessmentCompletedAt: null }, { assessmentCompletedAt: { lt: cutoff } }] },
+            { aiToolResults: { none: { createdAt: { gte: cutoff } } } },
             {
               courseProgress: {
                 none: {
@@ -276,6 +304,16 @@ describe('inactivity email acceptance', () => {
                   OR: [
                     { lastActivityTime: { gte: cutoff } },
                     { completionTime: { gte: cutoff } },
+                  ],
+                },
+              },
+            },
+            {
+              courseraBadgeProgress: {
+                none: {
+                  OR: [
+                    { lastActivityTime: { gte: cutoff } },
+                    { badgeCompletionTime: { gte: cutoff } },
                   ],
                 },
               },

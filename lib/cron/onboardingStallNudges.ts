@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/db/prisma';
 import { CRON_SCOPED_LOOKUP_CAP } from '@/lib/db/scanCaps';
-import { sendMemberCheckInEmail, sendMemberStuckEmail } from '@/lib/email';
+import { sendMemberCheckInEmail } from '@/lib/email';
 import type { BulkEmailPacingSkipped } from '@/lib/email/pacing';
 import { isRecipientSkipReason } from '@/lib/email/send';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
@@ -67,7 +67,9 @@ export const STALL_BUCKETS: readonly StallBucket[] = ['interview', 'no_program',
  *    so this bucket stays staff-digest only until product decides otherwise.
  */
 export const STALL_BUCKET_TEMPLATE: Readonly<Record<StallBucket, StallNudgeTemplate | null>> = {
-  interview: 'stuck',
+  // Interview-ready members waiting on staff scheduling must never receive
+  // automated "When training stalls" emails; keep staff-digest only.
+  interview: null,
   no_program: 'check_in',
   wioa: null,
 };
@@ -128,7 +130,6 @@ export type MemberStallNudgeResult = {
 };
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.workforceap.org';
-const FALLBACK_COUNSELOR_NAME = 'Your WorkforceAP counselor';
 const LOG_EVENT = '[cron/onboarding-stalls] member_stall_nudges';
 
 export function emptyMemberStallNudgeResult(enabled: boolean): MemberStallNudgeResult {
@@ -265,21 +266,6 @@ async function loadAlreadyNudged(plan: PlannedNudge[]): Promise<Set<string>> {
   return already;
 }
 
-async function loadCounselorNames(memberIds: string[]): Promise<Map<string, string>> {
-  const names = new Map<string, string>();
-  if (memberIds.length === 0) return names;
-  const assignments = await prisma.counselorAssignment.findMany({
-    where: { memberId: { in: memberIds }, active: true },
-    select: { memberId: true, counselor: { select: { user: { select: { fullName: true } } } } },
-    take: CRON_SCOPED_LOOKUP_CAP,
-  });
-  for (const a of assignments) {
-    const name = a.counselor?.user?.fullName?.trim();
-    if (name && !names.has(a.memberId)) names.set(a.memberId, name);
-  }
-  return names;
-}
-
 /**
  * Send the member-side stall nudges for one cron run. Never throws: every
  * outcome is a counter on the returned result, and the caller decides what
@@ -343,31 +329,18 @@ export async function sendMemberStallNudges(
     return true;
   });
 
-  const counselorNames = await loadCounselorNames(
-    toSend.filter((p) => p.template === 'stuck').map((p) => p.member.id),
-  ).catch((err) => {
-    captureApiError(err, { route: 'cron/onboarding-stalls/member-nudges', extra: { phase: 'counselors' } });
-    return new Map<string, string>();
-  });
-
   for (const { member, bucket, template } of toSend) {
     const to = member.email!.trim();
     const firstName = firstNameOf(member.fullName);
     try {
       const sendResult = await pacer.run(() =>
-        template === 'stuck'
-          ? sendMemberStuckEmail({
-              to,
-              firstName,
-              counselorName: counselorNames.get(member.id) ?? FALLBACK_COUNSELOR_NAME,
-            })
-          : sendMemberCheckInEmail({
-              to,
-              firstName,
-              dashboardUrl: `${SITE_URL}${STALL_CHECK_IN_PATH}`,
-              ctaText: STALL_CHECK_IN_CTA_TEXT,
-              leadText: STALL_CHECK_IN_LEAD_TEXT,
-            }),
+        sendMemberCheckInEmail({
+          to,
+          firstName,
+          dashboardUrl: `${SITE_URL}${STALL_CHECK_IN_PATH}`,
+          ctaText: STALL_CHECK_IN_CTA_TEXT,
+          leadText: STALL_CHECK_IN_LEAD_TEXT,
+        }),
       );
       if (sendResult.skipped) {
         if (isRecipientSkipReason(sendResult.error)) result.skippedRecipient++;

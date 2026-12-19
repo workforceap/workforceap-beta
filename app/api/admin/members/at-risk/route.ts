@@ -8,6 +8,17 @@ import { loadPersistedAtRiskMembers } from '@/lib/member/persistedAtRisk';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { auditLog } from '@/lib/audit';
 import { assertStaffCanAccessMemberRecord } from '@/lib/counselor/staffMemberAccess';
+import {
+  executeHitlOutreachAction,
+  type HitlOutreachAction,
+} from '@/lib/counselor/hitlOutreachQueue';
+
+const HITL_ACTIONS: readonly HitlOutreachAction[] = [
+  'approve_stall_email',
+  'send_momentum_email',
+  'snooze_outreach',
+  'dismiss_outreach',
+];
 
 async function _GET(req: Request) {
   try {
@@ -66,11 +77,17 @@ async function _PATCH(req: Request) {
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
       }
-      const { alertId, status } = body as { alertId?: unknown; status?: unknown };
-      if (
-        typeof alertId !== 'string' || !alertId ||
-        typeof status !== 'string' || !['acknowledged', 'resolved', 'escalated'].includes(status)
-      ) {
+      const { alertId, status, hitlAction } = body as {
+        alertId?: unknown;
+        status?: unknown;
+        hitlAction?: unknown;
+      };
+      if (typeof alertId !== 'string' || !alertId) {
+        return NextResponse.json({ error: 'Invalid alertId or status' }, { status: 400 });
+      }
+      const isHitl = typeof hitlAction === 'string' && HITL_ACTIONS.includes(hitlAction as HitlOutreachAction);
+      const isStatus = typeof status === 'string' && ['acknowledged', 'resolved', 'escalated'].includes(status);
+      if (!isHitl && !isStatus) {
         return NextResponse.json({ error: 'Invalid alertId or status' }, { status: 400 });
       }
   
@@ -87,10 +104,48 @@ async function _PATCH(req: Request) {
         return NextResponse.json({ error: 'Alert not found' }, { status: 404 });
       }
 
+      if (isHitl) {
+        const hitlResult = await executeHitlOutreachAction({
+          actorUserId: auth.userId,
+          memberId: existing.userId,
+          action: hitlAction as HitlOutreachAction,
+          alertId,
+        });
+        if (!hitlResult.ok) {
+          return NextResponse.json({ error: hitlResult.error }, { status: hitlResult.status });
+        }
+        // Only mark alert acknowledged when an email was sent or outreach was handled.
+        if (hitlResult.emailSent || hitlResult.outcome === 'snoozed') {
+          await prisma.$transaction((tx) => tx.atRiskAlert.update({
+            where: { id: alertId },
+            data: { status: 'acknowledged', acknowledgedAt: new Date(), counselorId: auth.userId },
+          })).catch(() => {});
+        } else if (hitlResult.outcome === 'dismissed') {
+          await prisma.$transaction((tx) => tx.atRiskAlert.update({
+            where: { id: alertId },
+            data: { status: 'resolved', resolvedAt: new Date() },
+          })).catch(() => {});
+        }
+        void auditLog({
+          actorUserId: auth.userId,
+          action: `counselor_hitl_outreach_${hitlAction}`,
+          targetType: 'user',
+          targetId: existing.userId,
+          metadata: {
+            alertId,
+            hitlAction,
+            outcome: hitlResult.outcome,
+            verdict: hitlResult.verdict ?? null,
+            emailSent: hitlResult.emailSent,
+          },
+        }).catch(() => {});
+        return NextResponse.json({ success: true, hitl: hitlResult });
+      }
+
       const alert = await prisma.$transaction((tx) => tx.atRiskAlert.update({
         where: { id: alertId },
         data: {
-          status,
+          status: status as string,
           ...(status === 'acknowledged'
             ? { acknowledgedAt: new Date(), counselorId: auth.userId }
             : status === 'resolved'

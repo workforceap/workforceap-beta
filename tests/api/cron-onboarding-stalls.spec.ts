@@ -213,68 +213,57 @@ describe('population: only opted-in members are ever emailed', () => {
 
   it('emails the address the member filter returns, not the one the route carried', async () => {
     memberFilterReturns([{ ...alice, email: 'alice.new@example.com' }]);
-    await sendMemberStallNudges(buckets({ interview: [alice] }), passthroughPacer);
-    expect(sendMemberStuckEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'alice.new@example.com' }));
+    await sendMemberStallNudges(buckets({ no_program: [alice] }), passthroughPacer);
+    expect(sendMemberCheckInEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'alice.new@example.com' }));
   });
 
   it('sends nothing when the member filter read fails', async () => {
     prismaMock.user.findMany.mockRejectedValue(new Error('db down'));
-    const result = await sendMemberStallNudges(buckets({ interview: [alice] }), passthroughPacer);
-    expect(sendMemberStuckEmail).not.toHaveBeenCalled();
+    const result = await sendMemberStallNudges(buckets({ no_program: [alice] }), passthroughPacer);
+    expect(sendMemberCheckInEmail).not.toHaveBeenCalled();
     expect(result.failed).toBe(1);
     expect(result.sentTotal).toBe(0);
   });
 });
 
 describe('bucket → template mapping', () => {
-  it('interview → stuck, no_program → check_in, wioa → staff-only', () => {
-    expect(STALL_BUCKET_TEMPLATE).toEqual({ interview: 'stuck', no_program: 'check_in', wioa: null });
+  it('interview → staff-only (never stuck mail), no_program → check_in, wioa → staff-only', () => {
+    expect(STALL_BUCKET_TEMPLATE).toEqual({ interview: null, no_program: 'check_in', wioa: null });
     expect(stallNudgeKind('interview')).toBe('stall_interview');
     expect(stallNudgeKind('no_program')).toBe('stall_no_program');
     expect(stallNudgeKind('wioa')).toBe('stall_wioa');
   });
 
-  it('plans one email per member, highest-priority bucket first, and drops no-email / staff-only rows', () => {
+  it('plans one email per member, drops staff-only interview/wioa buckets and no-email rows', () => {
     const result = emptyMemberStallNudgeResult(true);
     const plan = planMemberStallNudges(
       buckets({
         interview: [alice, noEmail],
-        no_program: [alice, bob], // alice again: interview wins
+        no_program: [alice, bob], // alice already seen in interview (staff-only wins)
         wioa: [carol, bob], // carol: wioa-only → no member template; bob already planned
       }),
       result,
     );
     expect(plan.map((p) => [p.member.id, p.bucket, p.template])).toEqual([
-      ['u-alice', 'interview', 'stuck'],
       ['u-bob', 'no_program', 'check_in'],
     ]);
     expect(result.candidates).toBe(4);
     expect(result.skippedDuplicateBucket).toBe(2);
-    expect(result.skippedNoTemplate).toBe(1);
-    expect(result.skippedNoEmail).toBe(1);
+    expect(result.skippedNoTemplate).toBe(3);
+    expect(result.skippedNoEmail).toBe(0);
   });
 
-  it('sends the right template per bucket and records a stall_<bucket> ledger row', async () => {
+  it('sends check_in only for no_program and never sends stuck mail for interview bucket', async () => {
     process.env[MEMBER_STALL_NUDGES_FLAG] = 'true';
-    prismaMock.counselorAssignment.findMany.mockResolvedValue([
-      { memberId: 'u-alice', counselor: { user: { fullName: 'Counselor One' } } },
-    ]);
 
     const result = await sendMemberStallNudges(
       buckets({ interview: [alice], no_program: [bob], wioa: [carol] }),
       passthroughPacer,
     );
 
-    expect(sendMemberStuckEmail).toHaveBeenCalledTimes(1);
-    expect(sendMemberStuckEmail).toHaveBeenCalledWith({
-      to: 'alice@example.com',
-      firstName: 'Alice',
-      counselorName: 'Counselor One',
-    });
+    expect(sendMemberStuckEmail).not.toHaveBeenCalled();
     expect(sendMemberCheckInEmail).toHaveBeenCalledTimes(1);
     expect(sendMemberCheckInEmail).toHaveBeenCalledWith(
-      // no_program members land on My Program, where the program picker lives,
-      // and the button says so instead of the default "Open my dashboard".
       expect.objectContaining({
         to: 'bob@example.com',
         firstName: 'Bob',
@@ -284,18 +273,15 @@ describe('bucket → template mapping', () => {
       }),
     );
 
-    expect(prismaMock.memberNudgeLog.create).toHaveBeenCalledTimes(2);
-    expect(prismaMock.memberNudgeLog.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ userId: 'u-alice', tier: STALL_NUDGE_TIER, kind: 'stall_interview' }),
-    });
+    expect(prismaMock.memberNudgeLog.create).toHaveBeenCalledTimes(1);
     expect(prismaMock.memberNudgeLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ userId: 'u-bob', tier: STALL_NUDGE_TIER, kind: 'stall_no_program' }),
     });
 
     expect(result.enabled).toBe(true);
-    expect(result.sent).toEqual({ interview: 1, no_program: 1, wioa: 0 });
-    expect(result.sentTotal).toBe(2);
-    expect(result.skippedNoTemplate).toBe(1);
+    expect(result.sent).toEqual({ interview: 0, no_program: 1, wioa: 0 });
+    expect(result.sentTotal).toBe(1);
+    expect(result.skippedNoTemplate).toBe(2);
     expect(result.failed).toBe(0);
   });
 
@@ -320,12 +306,12 @@ describe('bucket → template mapping', () => {
     expect(atRisk).toContain('Your dashboard is ready when you are:');
   });
 
-  it('falls back to a generic counselor name when the member has no active counselor', async () => {
+  it('keeps interview-ready members staff-only without emailing stuck outreach', async () => {
     process.env[MEMBER_STALL_NUDGES_FLAG] = '1';
-    await sendMemberStallNudges(buckets({ interview: [alice] }), passthroughPacer);
-    expect(sendMemberStuckEmail).toHaveBeenCalledWith(
-      expect.objectContaining({ counselorName: 'Your WorkforceAP counselor' }),
-    );
+    const result = await sendMemberStallNudges(buckets({ interview: [alice] }), passthroughPacer);
+    expect(sendMemberStuckEmail).not.toHaveBeenCalled();
+    expect(result.skippedNoTemplate).toBe(1);
+    expect(result.sentTotal).toBe(0);
   });
 });
 
@@ -335,13 +321,13 @@ describe('suppression', () => {
   });
 
   it('never sends the same bucket twice to a member (per-(member, bucket) ledger)', async () => {
-    ledger({ alreadyByKind: { stall_interview: ['u-alice'] } });
+    ledger({ alreadyByKind: { stall_no_program: ['u-alice'] } });
     const result = await sendMemberStallNudges(
-      buckets({ interview: [alice, bob] }),
+      buckets({ no_program: [alice, bob] }),
       passthroughPacer,
     );
-    expect(sendMemberStuckEmail).toHaveBeenCalledTimes(1);
-    expect(sendMemberStuckEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'bob@example.com' }));
+    expect(sendMemberCheckInEmail).toHaveBeenCalledTimes(1);
+    expect(sendMemberCheckInEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'bob@example.com' }));
     expect(result.skippedAlreadyNudged).toBe(1);
     expect(result.sentTotal).toBe(1);
     expect(prismaMock.memberNudgeLog.create).toHaveBeenCalledTimes(1);
@@ -358,23 +344,21 @@ describe('suppression', () => {
   it('honours the shared 7-day cross-cron nudge cooldown', async () => {
     ledger({ recentlyNudged: ['u-bob'] });
     const result = await sendMemberStallNudges(
-      buckets({ interview: [alice], no_program: [bob] }),
+      buckets({ no_program: [alice, bob] }),
       passthroughPacer,
     );
-    expect(sendMemberStuckEmail).toHaveBeenCalledTimes(1);
-    expect(sendMemberCheckInEmail).not.toHaveBeenCalled();
+    expect(sendMemberCheckInEmail).toHaveBeenCalledTimes(1);
     expect(result.skippedCooldown).toBe(1);
     expect(result.sentTotal).toBe(1);
   });
 
   it('counts provider-suppressed / fixture recipients as skipped and writes no ledger row', async () => {
-    vi.mocked(sendMemberStuckEmail).mockResolvedValueOnce({ ok: false, skipped: true, error: 'suppressed_recipient' });
     vi.mocked(sendMemberCheckInEmail).mockResolvedValueOnce({ ok: false, skipped: true, error: 'fixture_recipient' });
     const result = await sendMemberStallNudges(
-      buckets({ interview: [alice], no_program: [bob] }),
+      buckets({ no_program: [bob] }),
       passthroughPacer,
     );
-    expect(result.skippedRecipient).toBe(2);
+    expect(result.skippedRecipient).toBe(1);
     expect(result.sentTotal).toBe(0);
     expect(prismaMock.memberNudgeLog.create).not.toHaveBeenCalled();
   });
@@ -383,28 +367,28 @@ describe('suppression', () => {
     const exhaustedPacer = {
       run: async <T,>(_op: () => Promise<T>) => ({ ok: false as const, skipped: true as const, error: 'pacing_budget_exhausted' as const }),
     };
-    const result = await sendMemberStallNudges(buckets({ interview: [alice] }), exhaustedPacer);
-    expect(sendMemberStuckEmail).not.toHaveBeenCalled();
+    const result = await sendMemberStallNudges(buckets({ no_program: [alice] }), exhaustedPacer);
+    expect(sendMemberCheckInEmail).not.toHaveBeenCalled();
     expect(result.skippedPacing).toBe(1);
     expect(result.failed).toBe(0);
   });
 
   it('a failed send is counted and leaves no ledger row (so the next run retries)', async () => {
-    vi.mocked(sendMemberStuckEmail).mockResolvedValueOnce({ ok: false, error: 'Send failed' });
-    const result = await sendMemberStallNudges(buckets({ interview: [alice] }), passthroughPacer);
+    vi.mocked(sendMemberCheckInEmail).mockResolvedValueOnce({ ok: false, error: 'Send failed' });
+    const result = await sendMemberStallNudges(buckets({ no_program: [alice] }), passthroughPacer);
     expect(result.failed).toBe(1);
     expect(prismaMock.memberNudgeLog.create).not.toHaveBeenCalled();
   });
 
   it('sends nothing when the ledger read fails (cannot prove at-most-once)', async () => {
     prismaMock.memberNudgeLog.findMany.mockRejectedValue(new Error('db down'));
-    const result = await sendMemberStallNudges(buckets({ interview: [alice] }), passthroughPacer);
-    expect(sendMemberStuckEmail).not.toHaveBeenCalled();
+    const result = await sendMemberStallNudges(buckets({ no_program: [alice] }), passthroughPacer);
+    expect(sendMemberCheckInEmail).not.toHaveBeenCalled();
     expect(result.failed).toBe(1);
   });
 
   it('logs a counted event only — no member id, name or address', async () => {
-    await sendMemberStallNudges(buckets({ interview: [alice] }), passthroughPacer);
+    await sendMemberStallNudges(buckets({ no_program: [alice] }), passthroughPacer);
     const logged = infoSpy.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n');
     expect(logged).toContain('member_stall_nudges');
     expect(logged).toContain('"sentTotal":1');
@@ -452,10 +436,10 @@ describe('GET /api/cron/onboarding-stalls wiring', () => {
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(sendOnboardingStallsDigestEmail).toHaveBeenCalledTimes(1);
-    expect(sendMemberStuckEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'alice@example.com' }));
+    expect(sendMemberStuckEmail).not.toHaveBeenCalled();
     expect(sendMemberCheckInEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'bob@example.com' }));
     expect(body.memberNudges.enabled).toBe(true);
-    expect(body.memberNudges.sent).toEqual({ interview: 1, no_program: 1, wioa: 0 });
-    expect(body.memberNudges.skippedNoTemplate).toBe(1);
+    expect(body.memberNudges.sent).toEqual({ interview: 0, no_program: 1, wioa: 0 });
+    expect(body.memberNudges.skippedNoTemplate).toBe(2);
   });
 });
