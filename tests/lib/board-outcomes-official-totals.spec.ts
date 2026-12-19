@@ -70,7 +70,10 @@ describe('getBoardOutcomes official totals', () => {
     });
     expect(prisma.placementRecord.count).toHaveBeenCalledTimes(1);
     expect(prisma.placementRecord.count).toHaveBeenCalledWith({
-      where: expect.objectContaining({ user: { organizationId: 'org-1', ...MEMBER_ONLY_WHERE } }),
+      where: expect.objectContaining({
+        startDateVerified: true,
+        user: expect.objectContaining({ deletedAt: null, organizationId: 'org-1', ...MEMBER_ONLY_WHERE }),
+      }),
     });
     expect(outcomes.totals).toMatchObject({
       membersServed: 120,
