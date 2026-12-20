@@ -161,6 +161,24 @@ Command Center's active-student total and program groups share one assignment
 snapshot. The [course-progress log](../../lib/admin/courseraXapiCourseLog.ts)
 keeps additional observed progress visible with explicit provenance limits.
 
+In **Reporting → Coursera → Integration Health Center**, select **Check learners**
+for a read-only [reconciliation report](../../app/api/admin/coursera/reconcile/route.ts).
+The [health rules](../../lib/coursera/integrationHealth.ts) compare the active
+curriculum, local progress, imported course IDs, approval, identity and Business
+membership. “Fully synced” describes the evidence checked, not official credit,
+a new invitation or a funding decision. Completion counts cover distinct course
+IDs in the available history, not a percentage of the current program.
+An assignment gap with progress requires a roster and funding check. A course
+mismatch needs a curriculum review. Failed or partial checks are not inactivity.
+
+Search and status filters cover the loaded batch. **Next batch** checks another
+page; a new check starts over. The [panel](../../components/admin/CourseraReconcileCard.tsx)
+never writes an enrollment. On provider failure it shows saved evidence and a
+manual retry. Only the organization bound to the Business account uses that
+roster. Its super-admins can check unlinked addresses separately in **Mapping &
+sync tools** and inspect a single identity before taking any action. Conflicting
+mappings may also appear unlinked. Verify the account before issuing an invite.
+
 The [WIOA screening population](../../lib/admin/wioaScreeningPopulation.ts) and
 [evidence adapter](../../lib/admin/wioaScreeningQueue.ts) include real application
 screenings alongside portal questionnaires in the WIOA views and Admin Today.

@@ -303,7 +303,7 @@
 | `/api/admin/coursera/map-unmatched` | POST | admin | Inline "Map to WAP user" action used from the Coursera-only learners list. Combines two side effects in one round-trip: 1. Upsert a coursera |
 | `/api/admin/coursera/mappings` | GET, POST | admin | Re-process unmatched xAPI events that might now match this mapping. |
 | `/api/admin/coursera/reconcile/add-to-wap` | POST | super_admin | POST /api/admin/coursera/reconcile/add-to-wap Body: { email: string; fullName?: string; courseraExternalId: string; programId: string; // Co |
-| `/api/admin/coursera/reconcile` | GET | admin | GET /api/admin/coursera/reconcile?programId=<courseraProgramId>&limit=<n> Reconciliation report between Coursera For Business roster and the |
+| `/api/admin/coursera/reconcile` | GET | admin | Read-only learner health. `limit` 1–1000, `cursor` offset. Returns scoped rows, coverage, total, nextCursor and timestamp; 502 may include local evidence. `unlinked=1` and optional `programId` restrict provider-only review to super-admins in the configured org. |
 | `/api/admin/coursera/seed-canonical-mappings-from-b4b` | POST | super_admin | POST /api/admin/coursera/seed-canonical-mappings-from-b4b Companion to `seed-canonical-mappings-from-catalog` that pulls the live B4B progra |
 | `/api/admin/coursera/seed-canonical-mappings-from-catalog` | POST | super_admin | POST /api/admin/coursera/seed-canonical-mappings-from-catalog One-click action that walks the program catalog (`courses` table) and upserts  |
 | `/api/admin/coursera/self-test` | GET | admin | A short payload preview if the call succeeded. */ |

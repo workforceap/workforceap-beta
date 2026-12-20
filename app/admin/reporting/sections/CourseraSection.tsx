@@ -16,6 +16,7 @@ import {
 } from '@/lib/coursera/progressQueries';
 import { COURSERA_XAPI_UNAVAILABLE_LIST_NOTICE } from '@/lib/coursera/xapiUnavailableNotice';
 import { CourseraCatalogHealthSection } from '@/components/admin/CourseraCatalogHealthTable';
+import CourseraReconcileCard from '@/components/admin/CourseraReconcileCard';
 import {
   CourseraSyncKit,
   type UnmatchedLearnerRow,
@@ -154,6 +155,9 @@ export async function ReportingCourseraSection({
 
   return (
     <>
+      <div className="wa-kit-card wa-mb-5">
+        <CourseraReconcileCard />
+      </div>
       <CourseraSyncKit
         embedded
         health={health}
