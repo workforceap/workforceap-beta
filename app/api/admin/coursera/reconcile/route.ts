@@ -6,7 +6,8 @@ import { getUser } from '@/lib/auth/server';
 import { resolveCourseraProgramId } from '@/lib/coursera/configCore';
 import { isAdminInOrg, isSuperAdmin } from '@/lib/auth/roles';
 import { listUsers, type B4BUser } from '@/lib/coursera/b4bClient';
-import { assessIntegrationHealth, type HealthInput, type HealthStatus } from '@/lib/coursera/integrationHealth';
+import { assessIntegrationHealth, reportProgramId, type HealthInput, type HealthStatus } from '@/lib/coursera/integrationHealth';
+import { loadProgramMembershipEvidence } from '@/lib/coursera/programMembershipEvidence';
 import type { IntegrationReport } from '@/lib/coursera/integrationReport';
 import { resolveUserIdsByCourseraEmails } from '@/lib/coursera/resolveUserIdByEmail';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
@@ -43,6 +44,7 @@ async function readRoster(orgId: string, req: NextRequest): Promise<Roster> {
   const deadline = Date.now() + 12_000;
   let start = 0;
   let total: number | undefined;
+  let promisedPage = false;
   try {
     if (isReadOnlyPortalAuditHeader(req.headers) || orgId !== await getDefaultOrganizationId({ readOnlyAudit: true })) {
       return { coverage: 'unavailable', users: [] };
@@ -52,11 +54,13 @@ async function readRoster(orgId: string, req: NextRequest): Promise<Roster> {
     for (let page = 0; page < 10 && Date.now() < deadline && !req.signal.aborted; page++) {
       const { elements, paging } = await listUsers({ start, limit: pageSize });
       if (!elements.every(validRosterRow)) return { coverage: 'failed', users: [] };
+      if (promisedPage && !elements.length) break;
+      promisedPage = paging.next != null;
       users.push(...elements);
       const end = start + elements.length;
       if (total !== undefined && paging.total !== total) break;
       total = paging.total;
-      if (total != null && end > total) break;
+      if (total != null && (end > total || (end === total && promisedPage))) break;
       if (paging.next == null && (paging.total == null ? elements.length < pageSize : end === paging.total)) {
         return { coverage: 'complete', users };
       }
@@ -118,6 +122,12 @@ async function matchRoster(orgId: string, roster: B4BUser[], members: Awaited<Re
   if (roster.length) {
     const emails = roster.map((entry) => entry.email?.trim().toLowerCase() ?? '');
     const addresses = new Set(emails);
+    const externalIds = roster.map((entry) => {
+      const value = entry.externalId?.trim() ?? '';
+      if (!value.includes('@')) return value;
+      addresses.add(value.toLowerCase());
+      return value.toLowerCase();
+    });
     for (const member of members) {
       for (const row of member.courseraCourseProgress) {
         if (row.externalEmail) addresses.add(row.externalEmail.trim().toLowerCase());
@@ -131,24 +141,34 @@ async function matchRoster(orgId: string, roster: B4BUser[], members: Awaited<Re
         conflicts.add(member.id);
       }
     }
-    const owners = new Map<string, string>();
+    // Include rows without portal accounts and rows outside the current
+    // learner batch. A report can identify somebody by external ID alone.
+    const owners = new Map<string, number>();
     for (const [i, email] of emails.entries()) {
-      if (!email) continue;
       const id = resolved.get(email);
       const directId = byEmail.get(email);
       if (directId && directId !== id) conflicts.add(directId);
-      if (!id) continue;
-      for (const key of ['id', 'externalId'] as const) {
-        const value = roster[i][key]?.trim();
-        if (!value) continue;
-        const identity = key + ':' + value;
-        const prior = owners.get(identity);
-        if (prior && prior !== id) {
-          conflicts.add(prior);
-          conflicts.add(id);
-        }
-        owners.set(identity, id);
+      const external = externalIds[i];
+      const externalEmail = external.includes('@') ? external : '';
+      if (externalEmail && resolved.get(externalEmail) !== id) {
+        if (id) conflicts.add(id);
+        const other = resolved.get(externalEmail) ?? byEmail.get(externalEmail);
+        if (other) conflicts.add(other);
       }
+      const providerId = roster[i].id?.trim();
+      const identities = [email, externalEmail, providerId && 'id:' + providerId,
+        external && !externalEmail && 'external:' + external];
+      for (const identity of identities) {
+        if (!identity) continue;
+        const prior = owners.get(identity);
+        if (prior !== undefined && prior !== i) {
+          const other = resolved.get(emails[prior]);
+          if (other) conflicts.add(other);
+          if (id) conflicts.add(id);
+        }
+        owners.set(identity, i);
+      }
+      if (!id) continue;
       if (matches.has(id)) conflicts.add(id);
       else matches.set(id, roster[i]);
     }
@@ -212,7 +232,7 @@ async function handle(request: NextRequest) {
     const [total, members] = await loadMembers(orgId, limit, offset);
     const roster = await readRoster(orgId, request);
     const { matches, conflicts } = await matchRoster(orgId, roster.users, members);
-    const rows = members.map((user) => assessIntegrationHealth({
+    const inputs = members.map((user) => ({
       user: user.courseEnrollments.length === 0 && user._count.courseEnrollments > 0
         ? { ...user, enrolledProgram: null }
         : user,
@@ -220,6 +240,14 @@ async function handle(request: NextRequest) {
       identityConflict: conflicts.has(user.id),
       coverage: roster.coverage,
       evidenceTruncated: user.courseProgress.length > evidenceLimit || user.courseraCourseProgress.length > evidenceLimit,
+    }));
+    const candidates = inputs.flatMap((input) => {
+      const programId = reportProgramId(input);
+      return programId && input.membership ? [{ programId, userId: input.user.id, roster: input.membership }] : [];
+    });
+    const reports = await loadProgramMembershipEvidence(candidates, request.signal);
+    const rows = inputs.map((input) => assessIntegrationHealth({
+      ...input, reportEvidence: reports.get(input.user.id),
     })).sort((a, b) => priority[a.status] - priority[b.status] ||
       (a.fullName || a.email).localeCompare(b.fullName || b.email));
 

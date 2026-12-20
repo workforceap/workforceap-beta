@@ -39,6 +39,7 @@ export type HealthInput = {
     }[];
   };
   membership: { membershipState?: string; membershipProgramIds?: string[] } | null;
+  reportEvidence?: 'confirmed' | 'conflict';
   identityConflict: boolean;
   coverage: 'complete' | 'partial' | 'failed' | 'unavailable';
   evidenceTruncated: boolean;
@@ -56,7 +57,8 @@ export type HealthRow = {
   evidenceTruncated?: boolean;
   lastActivityAt: string | null;
   lastSyncedAt: string | null;
-  membership: 'confirmed' | 'missing' | 'unknown' | 'conflict';
+  membership: 'confirmed' | 'listed' | 'missing' | 'unknown' | 'conflict' | 'invited' | 'inactive';
+  membershipSource?: 'roster' | 'report';
   assignment: 'assigned' | 'missing' | 'legacy';
   approved: boolean;
 };
@@ -98,6 +100,25 @@ function curriculum(enrollment: Enrollment) {
   return { program, bySlug, ids: new Set(bySlug.values()), track: manifest?.externalTrack };
 }
 
+function primaryEnrollment(user: HealthInput['user']) {
+  const { courseEnrollments } = user;
+  const primaries = courseEnrollments.filter((e) => e.isPrimary);
+  const active = resolveTrainingProgressAssignment(user.enrolledProgram, courseEnrollments);
+  return primaries.length === 1 ? primaries[0]
+    : courseEnrollments.length === 1 && active.programSlug ? courseEnrollments[0] : null;
+}
+
+/** Only fetch supplemental evidence for a single, approved assignment. */
+export function reportProgramId(input: HealthInput) {
+  if (input.coverage !== 'complete' || input.identityConflict || input.evidenceTruncated ||
+      !input.user.courseraEnrollmentApproved || !input.membership || input.membership.membershipState?.trim()) return null;
+  const main = primaryEnrollment(input.user);
+  const assigned = main && curriculum(main);
+  if (!assigned?.ids.size || (assigned.track && !isExternalCurriculumTrackReady(assigned.track))) return null;
+  const id = resolveCourseraProgramId(assigned.program.slug);
+  return id && input.membership.membershipProgramIds?.includes(id) ? id : null;
+}
+
 function membershipFor(input: HealthInput, slug?: string): HealthRow['membership'] {
   if (input.identityConflict) return 'conflict';
   if (input.coverage !== 'complete') return 'unknown';
@@ -108,7 +129,11 @@ function membershipFor(input: HealthInput, slug?: string): HealthRow['membership
   if (!expected) return 'unknown';
   if (!membershipProgramIds.includes(expected)) return 'missing';
   const state = typeof membershipState === 'string' ? membershipState.trim().toUpperCase() : '';
-  return state === 'MEMBER' || state === 'ACTIVE' ? 'confirmed' : 'unknown';
+  if (state === 'MEMBER' || state === 'ACTIVE') return 'confirmed';
+  if (state === 'INVITED') return 'invited';
+  if (['REMOVED', 'INACTIVE', 'SUSPENDED', 'EXPIRED'].includes(state)) return 'inactive';
+  if (!state && slug && input.reportEvidence && reportProgramId(input) === expected) return input.reportEvidence;
+  return 'listed';
 }
 
 function latest(values: (Date | null)[]): string | null {
@@ -120,10 +145,7 @@ function latest(values: (Date | null)[]): string | null {
 export function assessIntegrationHealth(input: HealthInput): HealthRow {
   const { user, coverage, evidenceTruncated } = input;
   const { courseEnrollments, courseProgress, courseraCourseProgress } = user;
-  const primaries = courseEnrollments.filter((e) => e.isPrimary);
-  const active = resolveTrainingProgressAssignment(user.enrolledProgram, courseEnrollments);
-  const main = primaries.length === 1 ? primaries[0]
-    : courseEnrollments.length === 1 && active.programSlug ? courseEnrollments[0] : null;
+  const main = primaryEnrollment(user);
   const assigned = main ? curriculum(main) : null;
   const legacy = !courseEnrollments.length && user.enrolledProgram?.trim();
   const assignment = courseEnrollments.length ? 'assigned' : legacy ? 'legacy' : 'missing';
@@ -219,6 +241,9 @@ export function assessIntegrationHealth(input: HealthInput): HealthRow {
     return {
       userId: user.id, fullName: user.fullName, email: user.email,
       status, reason, nextStep, approved, membership, assignment,
+      ...(membership === 'confirmed' ? {
+        membershipSource: input.membership?.membershipState?.trim() ? 'roster' as const : 'report' as const,
+      } : {}),
       program: assigned?.program.title ?? getProgramBySlug(main?.programSlug || legacy || '')?.title ?? null,
       completed: completed.size, lastActivityAt, lastSyncedAt,
       ...(evidenceTruncated ? { evidenceTruncated: true } : {}),
@@ -250,7 +275,15 @@ export function assessIntegrationHealth(input: HealthInput): HealthRow {
       'Compare the course ID and curriculum version before granting credit.');
   }
   if (membership !== 'confirmed') {
-    return result('unverified', 'Active membership in the expected Coursera program is not confirmed.', 'Verify program membership on the official roster.');
+    const reasons = {
+      listed: 'Coursera lists the learner but active status is unverified.',
+      missing: input.membership ? 'The expected program is missing from the roster entry.' : 'The learner was not found on the Coursera roster.',
+      invited: 'The learner has an invitation but no confirmed membership.',
+      inactive: 'Coursera reports an inactive membership.',
+      conflict: 'Coursera membership records disagree.',
+      unknown: 'Active membership in the expected Coursera program is not confirmed.',
+    };
+    return result('unverified', reasons[membership], 'Verify program membership on the official roster.');
   }
   if (!approved) {
     return result('unverified', 'No seat approval is recorded in WorkforceAP.', 'Verify the funded seat with the program owner.');

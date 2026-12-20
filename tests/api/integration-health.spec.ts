@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   user: vi.fn(), admin: vi.fn(), superAdmin: vi.fn(), actorOrg: vi.fn(), find: vi.fn(), roster: vi.fn(),
-  aliases: vi.fn(), capture: vi.fn(), count: vi.fn(), providerOrg: vi.fn(),
+  aliases: vi.fn(), capture: vi.fn(), count: vi.fn(), providerOrg: vi.fn(), reports: vi.fn(),
 }));
 vi.mock('@/lib/auth/server', () => ({ getUser: mocks.user }));
 vi.mock('@/lib/auth/roles', () => ({ isAdminInOrg: mocks.admin, isSuperAdmin: mocks.superAdmin }));
@@ -19,7 +19,7 @@ vi.mock('@/lib/tenant/withTenantScope', () => ({
 }));
 vi.mock('@/lib/db/withRequestGuc', () => ({ withApiGuc: (handler: unknown) => handler }));
 vi.mock('@/lib/observability/captureApiError', () => ({ captureApiError: mocks.capture }));
-vi.mock('@/lib/coursera/b4bClient', () => ({ listAllUsers: mocks.roster, listUsers: mocks.roster }));
+vi.mock('@/lib/coursera/b4bClient', () => ({ listUsers: mocks.roster, getEnrollmentReports: mocks.reports }));
 vi.mock('@/lib/coursera/resolveUserIdByEmail', () => ({ resolveUserIdsByCourseraEmails: mocks.aliases }));
 
 import { GET } from '@/app/api/admin/coursera/reconcile/route';
@@ -48,6 +48,39 @@ describe('Integration Health Center', () => {
     mocks.count.mockResolvedValue(1);
     mocks.roster.mockResolvedValue({ elements: [learner], paging: { total: 1 } });
     mocks.aliases.mockResolvedValue(new Map([[email, portal.id]]));
+  });
+
+  it('checks the correct program when roster state is omitted and keeps gaps visible on provider failure', async () => {
+    const programSlug = 'cybersecurity-professional-certificate-google';
+    const programId = learner.membershipProgramIds[1];
+    const courseId = 'N0l8fiV4Ee6DuxLo8f8SVQ';
+    const assigned = {
+      ...portal, courseraEnrollmentApproved: true,
+      courseEnrollments: [{ programSlug, curriculumVersion: 'legacy-v1', isPrimary: true }],
+      courseProgress: [{ programSlug, courseId, courseSlug: 'old-slug', status: 'COMPLETED',
+        completedAt: new Date('2026-12-16T17:00:00Z'), startedAt: null, lastActivityAt: null }],
+      courseraCourseProgress: [{ ...portal.courseraCourseProgress[0], programSlug, collectionId: '81uci', courseraCourseId: courseId }],
+    };
+    mocks.find.mockResolvedValue([assigned]);
+    const listed = { ...learner, membershipState: undefined, externalId: email };
+    mocks.roster.mockResolvedValue({ elements: [listed], paging: { total: 1 } });
+    mocks.reports.mockResolvedValueOnce({
+      elements: [{ programId, email, externalId: email, membershipState: 'MEMBER' }], paging: { total: 1 },
+    }).mockRejectedValueOnce(new Error('report unavailable'));
+    expect((await (await read()).json()).rows[0]).toMatchObject({
+      status: 'synced', membership: 'confirmed', membershipSource: 'report',
+    });
+    expect(mocks.reports).toHaveBeenCalledWith(expect.objectContaining({ byProgramId: true, programId }));
+    expect((await (await read()).json()).rows[0]).toMatchObject({ status: 'unverified', membership: 'listed' });
+    mocks.roster.mockResolvedValueOnce({ elements: [{ ...listed, membershipState: 'INVITED' }], paging: { total: 1 } });
+    expect((await (await read()).json()).rows[0].status).toBe('unverified');
+    mocks.find.mockResolvedValueOnce([portal]);
+    expect((await (await read()).json()).rows[0]).toMatchObject({ status: 'missing-assignment', membership: 'listed' });
+    mocks.find.mockResolvedValueOnce([{ ...assigned, courseraEnrollmentApproved: false }]);
+    expect((await (await read()).json()).rows[0].status).toBe('unverified');
+    mocks.roster.mockResolvedValueOnce({ elements: [listed, listed], paging: { total: 2 } });
+    expect((await (await read()).json()).rows[0].membership).toBe('conflict');
+    expect(mocks.reports).toHaveBeenCalledTimes(2);
   });
 
   it('does not mark an active person synced merely because the email matches', async () => {
@@ -128,6 +161,25 @@ describe('Integration Health Center', () => {
     expect(rows.map((r: { membership: string }) => r.membership)).toEqual(['conflict', 'conflict']);
   });
 
+  it('does not confirm an external identity belonging to another or unlinked roster entry', async () => {
+    const externalId = 'Other@School.example';
+    for (const other of [
+      { email: externalId.toLowerCase() },
+      { externalId: externalId.toLowerCase() },
+      { email: 'outside@school.example', id: learner.id },
+    ]) {
+      mocks.roster.mockResolvedValueOnce({ elements: [{ ...learner, externalId }, other], paging: { total: 2 } });
+      expect((await (await read()).json()).rows[0].membership).toBe('conflict');
+    }
+    mocks.roster.mockResolvedValue({ elements: [{ ...learner, externalId }], paging: { total: 1 } });
+    mocks.aliases.mockResolvedValue(new Map([[email, portal.id], [externalId.toLowerCase(), 'outside-batch']]));
+    expect((await (await read()).json()).rows[0].membership).toBe('conflict');
+    expect(mocks.aliases).toHaveBeenLastCalledWith([email, externalId.toLowerCase()], { organizationId: 'a' });
+    mocks.aliases.mockResolvedValue(new Map([[email, portal.id], [externalId.toLowerCase(), portal.id]]));
+    expect((await (await read()).json()).rows[0].membership).toBe('confirmed');
+    expect(mocks.reports).not.toHaveBeenCalled();
+  });
+
   it('checks imported addresses against the scoped identity, allowing verified aliases only', async () => {
     const externalEmail = 'former@school.example';
     mocks.find.mockResolvedValue([{ ...portal, courseraCourseProgress: [
@@ -159,6 +211,9 @@ describe('Integration Health Center', () => {
   });
 
   it('keeps the prior total when a later page is empty or changes the reported size', async () => {
+    mocks.roster.mockResolvedValueOnce({ elements: [learner], paging: { next: 1 } })
+      .mockResolvedValueOnce({ elements: [], paging: {} });
+    expect((await (await read()).json()).coverage).toBe('partial');
     for (const paging of [{}, { total: 1 }]) {
       mocks.roster.mockResolvedValueOnce({ elements: [learner], paging: { next: 1, total: 2 } })
         .mockResolvedValueOnce({ elements: [], paging });

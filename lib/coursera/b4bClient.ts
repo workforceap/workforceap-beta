@@ -492,15 +492,22 @@ function buildOrgPath(suffix: string): string {
   return `/api/businesses.v1/${orgId}${suffix}`;
 }
 
-function envelopeFrom<T>(payload: unknown): B4BPageEnvelope<T> {
+function envelopeFrom<T>(payload: unknown, requireCoverage = false): B4BPageEnvelope<T> {
   const obj =
     payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+  // A malformed membership response must not become a successful last page.
+  if (requireCoverage && (!Array.isArray(obj.elements) ||
+      (obj.paging != null && (typeof obj.paging !== 'object' || Array.isArray(obj.paging))))) {
+    throw new Error('Coursera returned an invalid membership page');
+  }
   const elements = Array.isArray(obj.elements) ? (obj.elements as T[]) : [];
   const rawPaging = obj.paging && typeof obj.paging === 'object'
     ? obj.paging as Record<string, unknown> : {};
   const paging: B4BPaging = {
     ...(rawPaging.next != null ? { next: normalizeCourseraPageOffset(rawPaging.next) } : {}),
-    ...(typeof rawPaging.total === 'number' && Number.isFinite(rawPaging.total) && rawPaging.total >= 0
+    ...(requireCoverage && rawPaging.total != null
+      ? { total: normalizeCourseraPageOffset(rawPaging.total) }
+      : typeof rawPaging.total === 'number' && Number.isFinite(rawPaging.total) && rawPaging.total >= 0
       ? { total: rawPaging.total } : {}),
   };
   const linked =
@@ -525,7 +532,7 @@ export async function listUsers(
   appendPagination(params, opts);
   const qs = params.toString();
   const path = buildOrgPath(`/users${qs ? `?${qs}` : ''}`);
-  return envelopeFrom<B4BUser>(await getJsonOrThrow(path));
+  return envelopeFrom<B4BUser>(await getJsonOrThrow(path), true);
 }
 
 export async function listPrograms(
@@ -588,7 +595,7 @@ export async function getEnrollmentReports(
   appendPagination(params, opts);
   const qs = params.toString();
   const path = buildOrgPath(`/enrollmentReports${qs ? `?${qs}` : ''}`);
-  return envelopeFrom<B4BEnrollmentReport>(await getJsonOrThrow(path));
+  return envelopeFrom<B4BEnrollmentReport>(await getJsonOrThrow(path), true);
 }
 
 /**
@@ -816,10 +823,8 @@ export async function enrollUserInCourse(
  * Drains a paginated B4B endpoint into a single array.
  *
  * Coursera's paging is `{ next?: number, total?: number }` plus the count
- * of returned `elements`. We stop when:
- *   - the page came back empty, OR
- *   - `start + elements.length >= total`, OR
- *   - we exceed `safetyCap` pages (defensive, ~1M users).
+ * of returned `elements`. A short page is not terminal when the provider
+ * indicates more rows. A cap or inconsistent pagination leaves a partial scan.
  */
 export async function listAllUsers(opts: { pageLimit?: number; safetyCap?: number } = {}) {
   const pageLimit = opts.pageLimit ?? 1000;
@@ -827,17 +832,26 @@ export async function listAllUsers(opts: { pageLimit?: number; safetyCap?: numbe
   const all: B4BUser[] = [];
   let start = 0;
   let pages = 0;
+  let total: number | undefined;
+  let complete = false;
+  let promisedPage = false;
 
   while (pages < safetyCap) {
     pages += 1;
     const page = await listUsers({ start, limit: pageLimit });
-    if (page.elements.length === 0) break;
+    if (total !== undefined && page.paging.total !== total) break;
+    total = page.paging.total;
+    if (promisedPage && !page.elements.length) break;
     all.push(...page.elements);
-    const total = page.paging.total ?? 0;
-    if (total > 0 && start + page.elements.length >= total) break;
-    if (page.elements.length < pageLimit) break;
     start += page.elements.length;
+    promisedPage = page.paging.next != null;
+    if (!promisedPage && (total == null ? page.elements.length < pageLimit : start === total)) {
+      complete = true;
+      break;
+    }
+    if (!page.elements.length || (total != null && start >= total) ||
+        (promisedPage && page.paging.next !== start)) break;
   }
 
-  return { elements: all, pagesFetched: pages };
+  return { elements: all, pagesFetched: pages, complete };
 }

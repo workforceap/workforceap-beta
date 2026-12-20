@@ -62,6 +62,25 @@ describe('Coursera integration health', () => {
     expect(request.mock.calls[0][1].method ?? 'GET').toBe('GET');
   });
 
+  it('breaks down unverified reasons in this batch and resets the reason when searching', async () => {
+    const request = setup().mockResolvedValueOnce(report({ rows: [
+      { ...missing, status: 'unverified', membership: 'listed', reason: 'Active status unknown.' },
+      { ...synced, status: 'unverified', reason: 'Approval missing.' },
+    ] }));
+    check();
+    const table = await results();
+    fireEvent.click(screen.getByRole('button', { name: /Unverified 2/ }));
+    const select = screen.getByRole('combobox', { name: 'Reason for review' });
+    expect(within(select).getByRole('option', { name: 'Active status unknown. (1)' })).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: 'Active status unknown.' } });
+    expect(table.queryByText('Charlie James')).toBeNull();
+    fireEvent.click(table.getByRole('button', { name: /Show details/ }));
+    expect(table.getByText('Listed · active status unknown')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Charlie' } });
+    expect(table.getByText('Charlie James')).toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it('expresses bounded history as a lower bound, including on mobile', async () => {
     setup().mockResolvedValueOnce(report({ rows: [{ ...missing, evidenceTruncated: true }], total: 1 }));
     check();

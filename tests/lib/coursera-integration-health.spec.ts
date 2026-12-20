@@ -146,6 +146,25 @@ describe('integration health: a roster identity is not proof of enrollment', () 
     expect(assessIntegrationHealth({ ...input, membership: null }).membership).toBe('missing');
   });
 
+  it('uses active report evidence only for a listed program with missing state and complete coverage', () => {
+    const input = example();
+    input.membership = { membershipProgramIds: [COURSERA_UMBRELLA_PROGRAM_ID] };
+    expect(assessIntegrationHealth(input)).toMatchObject({ status: 'unverified', membership: 'listed' });
+    input.reportEvidence = 'confirmed';
+    expect(assessIntegrationHealth(input)).toMatchObject({ status: 'synced', membershipSource: 'report' });
+    expect(assessIntegrationHealth({ ...input, reportEvidence: 'conflict' })).toMatchObject({
+      status: 'unverified', membership: 'conflict',
+    });
+    for (const membership of [null, { membershipProgramIds: ['different'] },
+      { ...input.membership, membershipState: 'INVITED' }, { ...input.membership, membershipState: 'REMOVED' }]) {
+      expect(assessIntegrationHealth({ ...input, membership }).membership).not.toBe('confirmed');
+    }
+    expect(assessIntegrationHealth({ ...input, coverage: 'partial' }).membership).toBe('unknown');
+    expect(assessIntegrationHealth({ ...input, identityConflict: true }).membership).toBe('conflict');
+    input.user.courseEnrollments = [];
+    expect(assessIntegrationHealth(input)).toMatchObject({ status: 'missing-assignment', membership: 'listed' });
+  });
+
   it('refuses stale, ambiguous, or weak identity and membership signals', () => {
     const input = example();
     for (const membership of [

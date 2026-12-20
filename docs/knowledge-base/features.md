@@ -171,6 +171,14 @@ IDs in the available history, not a percentage of the current program.
 An assignment gap with progress requires a roster and funding check. A course
 mismatch needs a curriculum review. Failed or partial checks are not inactivity.
 
+**Listed · active status unknown** means the roster lists the learner in the
+expected program without confirming active membership. For an approved learner
+with one identifiable curriculum, a missing roster state can be checked against
+[enrollment reports](../../lib/coursera/programMembershipEvidence.ts) for that
+program. The check requires a complete scan and consistent active evidence.
+An invitation, a conflicting identity or a partial scan cannot confirm membership.
+Select **Unverified** and then **Reason for review** to narrow the current results.
+
 Search and status filters cover the loaded batch. **Next batch** checks another
 page; a new check starts over. The [panel](../../components/admin/CourseraReconcileCard.tsx)
 never writes an enrollment. On provider failure it shows saved evidence and a
@@ -178,6 +186,14 @@ manual retry. Only the organization bound to the Business account uses that
 roster. Its super-admins can check unlinked addresses separately in **Mapping &
 sync tools** and inspect a single identity before taking any action. Conflicting
 mappings may also appear unlinked. Verify the account before issuing an invite.
+
+**Inspect by email** shows Coursera percentages on their original 0–100 scale.
+Missing values are excluded from averages. A [flagged xAPI event](../../lib/coursera/xapiReview.ts)
+may already have a processed statement. Only a matching statement marked
+unprocessed counts as pending. An event without a matching statement for the
+same organization and email has unknown processing status. Before considering a
+replay, check existing credit in both systems, the assignment, the curriculum
+version and the funded seat. Inspection itself never replays a statement.
 
 The [WIOA screening population](../../lib/admin/wioaScreeningPopulation.ts) and
 [evidence adapter](../../lib/admin/wioaScreeningQueue.ts) include real application

@@ -30,7 +30,10 @@ const coverageNotice = {
 };
 
 const assignment = { assigned: 'Assigned', missing: 'No assignment', legacy: 'Legacy record only' };
-const membership = { confirmed: 'Confirmed', missing: 'Not found', unknown: 'Unverified', conflict: 'Conflicting records' };
+const membership = {
+  confirmed: 'Confirmed', missing: 'Not found in expected program', unknown: 'Unverified', conflict: 'Conflicting records',
+  listed: 'Listed · active status unknown', invited: 'Invited · not confirmed', inactive: 'Inactive',
+};
 const day = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' });
 const timestamp = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -78,7 +81,9 @@ function Evidence({ row }: { row: HealthRow }) {
       <dl className={styles.facts}>
         <div><dt>Program assignment</dt><dd>{assignment[row.assignment]}</dd></div>
         <div><dt>WorkforceAP approval</dt><dd>{row.approved ? 'Approved' : 'No approval recorded'}</dd></div>
-        <div><dt>Coursera membership</dt><dd>{membership[row.membership]}</dd></div>
+        <div><dt>Coursera membership</dt><dd>
+          {membership[row.membership]}{row.membershipSource === 'report' ? ' · enrollment report' : ''}
+        </dd></div>
         <div><dt>Last progress sync</dt><dd>{row.lastSyncedAt ? timestamp.format(new Date(row.lastSyncedAt)) : 'No sync date'}</dd></div>
       </dl>
       <p><strong>Next step:</strong> <span>{row.nextStep}</span></p>
@@ -113,15 +118,22 @@ function MobileRecord({ row }: { row: HealthRow }) {
 function LearnerResults({ rows }: { rows: HealthRow[] }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<HealthStatus | 'all'>('all');
+  const [reason, setReason] = useState('');
   const [page, setPage] = useState(1);
   const query = search.trim().toLowerCase();
   const hits = rows.filter((row) =>
     !query || [row.fullName, row.email, row.program].some((text) => text?.toLowerCase().includes(query)),
   );
-  const filtered = filter === 'all' ? hits : hits.filter((row) => row.status === filter);
+  const visible = filter === 'all' ? hits : hits.filter((row) => row.status === filter);
+  const reasons = new Map<string, number>();
+  if (filter === 'unverified') {
+    for (const row of visible) reasons.set(row.reason, (reasons.get(row.reason) ?? 0) + 1);
+  }
+  const filtered = reason ? visible.filter((row) => row.reason === reason) : visible;
   const offset = (page - 1) * KIT_TABLE_PAGE_SIZE;
 
   function selectView(view: typeof filter) {
+    setReason('');
     setPage(1);
     setFilter(view);
   }
@@ -132,7 +144,7 @@ function LearnerResults({ rows }: { rows: HealthRow[] }) {
         searchLabel="Search learners by name, email or program"
         searchPlaceholder="Search learners"
         searchValue={search}
-        onSearchChange={(value) => { setSearch(value); setPage(1); }}
+        onSearchChange={(value) => { setSearch(value); setReason(''); setPage(1); }}
         viewsLabel="Filter by integration status"
         views={[
           { key: 'all', label: 'All', count: hits.length, active: filter === 'all', onSelect: () => selectView('all') },
@@ -143,6 +155,17 @@ function LearnerResults({ rows }: { rows: HealthRow[] }) {
           })),
         ]}
       />
+      {reasons.size > 0 && (
+        <FormField label="Reason for review">
+          <select className={`wa-kit-control ${styles.reasonFilter}`} value={reason}
+            onChange={(event) => { setReason(event.target.value); setPage(1); }}>
+            <option value="">All reasons ({visible.length})</option>
+            {[...reasons].sort((a, b) => b[1] - a[1]).map(([text, count]) => (
+              <option key={text} value={text}>{text} ({count})</option>
+            ))}
+          </select>
+        </FormField>
+      )}
       <DataTable
         caption="Learner integration health"
         columns={columns}
