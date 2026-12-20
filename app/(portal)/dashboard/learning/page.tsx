@@ -26,6 +26,8 @@ import { readinessVoiceSurface } from '@/lib/portal/voice';
 import { getProgramCoursesForCurriculumVersion } from '@/lib/member/curriculumAssignment';
 import { resolveActiveDashboardProgram } from '@/lib/member/resolveActiveDashboardProgram';
 import { digitalLiteracyFirstModuleHref } from '@/lib/content/courseDelivery';
+import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
+import { missionCompletionEvidence } from '@/lib/member/missionCourseUnlock';
 import { buildLearningHubCourseProgress } from '@/lib/member/learningHubCourseProgress';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -60,12 +62,14 @@ export default async function LearningPage({ searchParams }: { searchParams?: Pr
     prisma.user.findUnique({
       where: { id: user.id },
       select: {
+        organizationId: true,
         enrolledProgram: true,
         assessmentCompleted: true,
         courseraEnrollmentApproved: true,
         courseEnrollments: {
           select: {
             id: true,
+            organizationId: true,
             programSlug: true,
             curriculumVersion: true,
             isPrimary: true,
@@ -84,10 +88,11 @@ export default async function LearningPage({ searchParams }: { searchParams?: Pr
           },
         },
         courseraCourseProgress: {
-          where: { isRemovedFromProgram: false },
-          orderBy: { lastSyncedAt: 'desc' },
+          orderBy: [{ lastSyncedAt: 'desc' }, { id: 'desc' }],
           select: {
             programSlug: true,
+            organizationId: true,
+            collectionId: true,
             courseraCourseId: true,
             overallProgress: true,
             isCompleted: true,
@@ -98,10 +103,10 @@ export default async function LearningPage({ searchParams }: { searchParams?: Pr
       },
     }),
   ]);
-  const courseEnrollments = dbUser?.courseEnrollments ?? [];
+  const { enrollments: courseEnrollments, enrolledProgram: legacyEnrolledProgram } = currentOrganizationEnrollments(dbUser);
   const { activeProgramSlug: enrolledProgram } = resolveActiveDashboardProgram({
     enrollments: courseEnrollments,
-    legacyEnrolledProgram: dbUser?.enrolledProgram ?? null,
+    legacyEnrolledProgram,
     requestedProgramSlug,
   });
   const activeEnrollment = courseEnrollments.find((enrollment) =>
@@ -124,14 +129,22 @@ export default async function LearningPage({ searchParams }: { searchParams?: Pr
     programSlug: enrolledProgram,
     courses: coursesForMember,
     courseProgress: dbUser?.courseProgress ?? [],
-    courseraProgress: dbUser?.courseraCourseProgress ?? [],
+    courseraProgress: dbUser?.organizationId
+      ? dbUser.courseraCourseProgress?.filter((row) => row.organizationId === dbUser.organizationId) ?? []
+      : [],
   });
   const [skillMissionSummary, memberSkillsetProgress] = await Promise.all([
     loadSkillMissionSummary({
       userId: user.id,
       programSlug: enrolledProgram,
       curriculumVersion,
-      completedCourseSlugs: coursesCompletedSlugs,
+      ...(dbUser && enrolledProgram
+        ? missionCompletionEvidence(enrolledProgram, {
+            organizationId: dbUser.organizationId,
+            courseProgress: (dbUser.courseProgress ?? []).filter((row) => row.status === 'COMPLETED'),
+            courseraCourseProgress: dbUser.courseraCourseProgress ?? [],
+          })
+        : { completedCourseSlugs: [] }),
     }),
     loadMemberSkillsetProgress(user.id),
   ]);

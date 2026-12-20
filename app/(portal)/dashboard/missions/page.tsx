@@ -14,7 +14,7 @@ import {
   type SkillMissionEmptyState,
 } from '@/lib/member/skillMissionEmptyState';
 import { programSlugsEquivalent } from '@/lib/content/programSlug';
-import { normalizeCourseraCourseId } from '@/lib/content/programCurriculumManifest';
+import { missionCompletionEvidence, missionProgressSelect } from '@/lib/member/missionCourseUnlock';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('skillMissions');
@@ -52,52 +52,25 @@ export default async function SkillMissionsPage() {
     getActiveProgramForDashboard({ userId: user.id }),
     prisma.user.findUnique({
       where: { id: user.id },
-      select: {
-        courseProgress: {
-          where: { status: 'COMPLETED' },
-          select: { programSlug: true, courseSlug: true, courseId: true },
-        },
-        courseraCourseProgress: {
-          where: { isCompleted: true, isRemovedFromProgram: false },
-          select: { programSlug: true, courseraCourseId: true, courseraCourseSlug: true },
-        },
-      },
+      select: missionProgressSelect,
     }),
   ]);
 
-  const programSlug = activeProgram.activeProgramSlug;
+  const programSlug = activeProgram.noProgram || activeProgram.staffPreview ? null : activeProgram.activeProgramSlug;
   const activeEnrollment = activeProgram.allEnrollments.find((enrollment) =>
     programSlug ? programSlugsEquivalent(enrollment.programSlug, programSlug) : false,
   ) ?? null;
   const curriculumVersion = activeEnrollment?.curriculumVersion ?? 'legacy-v1';
-  const completedCourseSlugs = programSlug
-    ? Array.from(new Set([
-        ...(dbUser?.courseProgress
-          .filter((row) => programSlugsEquivalent(row.programSlug, programSlug))
-          .map((row) => row.courseSlug) ?? []),
-        ...(dbUser?.courseraCourseProgress
-          ?.filter((row) => programSlugsEquivalent(row.programSlug, programSlug) && row.courseraCourseSlug)
-          .map((row) => row.courseraCourseSlug!) ?? []),
-      ]))
-    : [];
-  const completedCourseraCourseIds = programSlug
-    ? Array.from(new Set([
-        ...(dbUser?.courseProgress
-          .filter((row) => programSlugsEquivalent(row.programSlug, programSlug) && row.courseId)
-          .map((row) => normalizeCourseraCourseId(row.courseId)) ?? []),
-        ...(dbUser?.courseraCourseProgress
-          ?.filter((row) => programSlugsEquivalent(row.programSlug, programSlug))
-          .map((row) => normalizeCourseraCourseId(row.courseraCourseId)) ?? []),
-      ].filter(Boolean)))
-    : [];
+  const evidence = dbUser && programSlug
+    ? missionCompletionEvidence(programSlug, dbUser)
+    : { completedCourseSlugs: [] };
 
   const [summary, t] = await Promise.all([
     loadSkillMissionSummary({
       userId: user.id,
       programSlug,
       curriculumVersion,
-      completedCourseSlugs,
-      completedCourseraCourseIds,
+      ...evidence,
     }),
     getTranslations('skillMissions'),
   ]);

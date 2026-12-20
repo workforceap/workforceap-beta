@@ -12,6 +12,7 @@ test('inactive members query computes last_active_at via LATERAL GREATEST across
   assert.match(sql, /CROSS JOIN LATERAL \(\s*SELECT GREATEST\(/);
   assert.match(sql, /u\.last_login_at/);
   assert.match(sql, /u\.assessment_completed_at/);
+  assert.match(sql, /me\.metadata->>'adminOverride' IS DISTINCT FROM 'true'/);
   assert.match(sql, /SELECT MAX\(me\.created_at\) FROM member_events me WHERE me\.user_id = u\.id AND me\.event_name NOT IN \(/);
   assert.match(sql, /SELECT MAX\(at\.created_at\) FROM ai_tool_results at WHERE at\.user_id = u\.id/);
   assert.match(sql, /SELECT MAX\(cp\.last_activity_at\) FROM course_progress cp WHERE cp\.user_id = u\.id/);

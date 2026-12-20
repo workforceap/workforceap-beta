@@ -97,6 +97,7 @@ export const EVENT_NAMES = [
   'skill_mission_passed',
   'skill_mission_submitted',
   'hitl_outreach_queued',
+  'hitl_outreach_claimed',
   'hitl_outreach_approved_sent',
   'hitl_outreach_downgraded_momentum',
   'hitl_outreach_momentum_sent',

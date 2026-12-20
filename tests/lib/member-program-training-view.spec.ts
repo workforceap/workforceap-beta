@@ -104,6 +104,13 @@ describe('loadMemberProgramTrainingView canonical reads', () => {
       organizationId: 'org-1',
       courseEnrollments: [
         {
+          organizationId: 'former-org',
+          programSlug: 'comptia-a-professional-certificate',
+          curriculumVersion: 'legacy-v1',
+          isPrimary: true,
+        },
+        {
+          organizationId: 'org-1',
           programSlug: 'data-analytics-professional-certificate-google',
           curriculumVersion: '2026-approved-v2',
           isPrimary: true,
@@ -141,6 +148,7 @@ describe('loadMemberProgramTrainingView canonical reads', () => {
         curriculumVersion: '2026-approved-v2',
       }),
     );
+    expect(enrollmentRead.select.organizationId).toBe(true);
     const queriedSlugs = mocks.findMany.mock.calls[0]?.[0]?.where?.programSlug?.in as string[];
     expect(queriedSlugs).toContain('data-analytics-professional-certificate-google');
     expect(result?.completedCount).toBe(1);
@@ -171,11 +179,25 @@ describe('loadMemberProgramTrainingView canonical reads', () => {
     });
   });
 
+  it('does not read a syllabus or progress from a former organization enrollment', async () => {
+    const programSlug = 'comptia-a-professional-certificate';
+    mocks.userFindUnique.mockResolvedValue({
+      organizationId: 'org-1',
+      courseEnrollments: [
+        { organizationId: 'former-org', programSlug, curriculumVersion: 'legacy-v1', isPrimary: true },
+      ],
+    });
+    expect(await loadMemberProgramTrainingView({ userId: 'member-transfer', programSlug })).toBeNull();
+    expect(mocks.loadValidatedProgramCourses).not.toHaveBeenCalled();
+    expect(mocks.findMany).not.toHaveBeenCalled();
+  });
+
   it('does not infer legacy when unrelated non-primary enrollment rows exist', async () => {
     mocks.userFindUnique.mockResolvedValue({
       organizationId: 'org-1',
       courseEnrollments: [
         {
+          organizationId: 'org-1',
           programSlug: 'data-analytics-professional-certificate-google',
           curriculumVersion: '2026-approved-v2',
           isPrimary: false,

@@ -86,7 +86,9 @@ describe('native practice close protection', () => {
     await act(async () => resolve(new Response(JSON.stringify({ ok: false, error: 'Coaching unavailable. Try again.' }), { status: 503 })));
     await waitFor(() => expect(response).toBeEnabled());
     expect(response).toHaveValue('I gathered the facts and documented my diagnostic sequence.');
-    expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('Coaching unavailable. Try again.');
+    const alert = within(screen.getByRole('dialog')).getByRole('alert');
+    expect(alert).toHaveTextContent(messages.skillMissions.challenge.fallbackError);
+    expect(alert).not.toHaveTextContent('Coaching unavailable. Try again.');
     expect(onClose).not.toHaveBeenCalled();
   });
 

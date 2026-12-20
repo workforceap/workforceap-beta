@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/db/prisma';
-import { trackEvent } from '@/lib/events/track';
-import type { AIToolType } from '@prisma/client';
+import { persistEvent, trackEvent, type TrackEventParams } from '@/lib/events/track';
+import type { AIToolType, Prisma } from '@prisma/client';
 
 /**
  * Save an AI tool run to the SUBJECT member's history.
@@ -28,9 +28,10 @@ export async function saveAIToolResult(
      * own lineage on the next run.
      */
     parentToolResultId?: string | null;
-  }
+  },
+  tx?: Pick<Prisma.TransactionClient, 'aIToolResult' | 'memberEvent'>,
 ) {
-  const result = await prisma.aIToolResult.create({
+  const result = await (tx ?? prisma).aIToolResult.create({
     data: {
       userId,
       toolType,
@@ -51,21 +52,27 @@ export async function saveAIToolResult(
     baseMetadata.parentToolResultId = actor.parentToolResultId;
     baseMetadata.regenerated = true;
   }
-  trackEvent({
+  // Transactional saves must not emit events for a rolled-back artifact.
+  // Other tools keep their existing best-effort, non-blocking analytics.
+  const writeEvent = async (event: TrackEventParams) => {
+    if (tx) await persistEvent(event, tx);
+    else void trackEvent(event).catch(() => {});
+  };
+  await writeEvent({
     userId,
     eventName: 'ai_tool_submitted',
     entityType: 'ai_tool_result',
     entityId: result.id,
     metadata: baseMetadata,
     sessionId: actor?.sessionId ?? undefined,
-  }).catch(() => {});
-  trackEvent({
+  });
+  await writeEvent({
     userId,
     eventName: 'ai_tool_run_completed',
     entityType: 'ai_tool_result',
     entityId: result.id,
     metadata: { ...baseMetadata, outputLength: output.length },
     sessionId: actor?.sessionId ?? undefined,
-  }).catch(() => {});
+  });
   return result.id;
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
 import { getUser } from '@/lib/auth/server';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { prisma } from '@/lib/db/prisma';
@@ -58,16 +59,18 @@ export const POST = withApiGuc(
       const dbUser = await prisma.$transaction((tx) => tx.user.findUnique({
         where: { id: user.id },
         select: {
+          organizationId: true,
           enrolledProgram: true,
           courseEnrollments: {
-            select: { programSlug: true, curriculumVersion: true, isPrimary: true },
+            select: { organizationId: true, programSlug: true, curriculumVersion: true, isPrimary: true },
             orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
           },
         },
       }));
+      const { enrolledProgram, enrollments } = currentOrganizationEnrollments(dbUser);
       const assignment = resolveSkillMissionAssignment({
-        enrolledProgram: dbUser?.enrolledProgram,
-        enrollments: dbUser?.courseEnrollments ?? [],
+        enrolledProgram,
+        enrollments,
         requestedProgramSlug: requestedMission.programSlug,
       });
       if (!assignment) {
@@ -103,6 +106,7 @@ export const POST = withApiGuc(
         userId: user.id,
         programSlug: assignment.programSlug,
         resolvedMission,
+        organizationId: dbUser?.organizationId ?? null,
         userEmail: user.email ?? null,
         allowB4BFallback: true,
         b4bTimeoutMs: 800,

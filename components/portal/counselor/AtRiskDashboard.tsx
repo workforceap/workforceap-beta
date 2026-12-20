@@ -214,7 +214,7 @@ export interface AtRiskDashboardViewProps {
   /** Persist a bulk-acknowledge over the given (already-open-filtered) alert ids. */
   onBulkAcknowledge: (alertIds: string[]) => Promise<{ failed: number; total: number }>;
   /** Optional HITL outreach action handler (Approve stall / Send momentum / Snooze / Dismiss). */
-  onHitlAction?: (alertId: string, action: HitlOutreachUiAction) => Promise<{ message: string; outcome: string }>;
+  onHitlAction?: (alertId: string, action: HitlOutreachUiAction, queueId: string) => Promise<{ message: string; outcome: string }>;
 }
 
 export function AtRiskDashboardView({
@@ -571,32 +571,42 @@ export function AtRiskDashboardView({
     }
   }
 
-  async function runHitlAction(alertId: string, action: HitlOutreachUiAction) {
+  async function runHitlAction(alertId: string, action: HitlOutreachUiAction, queueId: string) {
     if (!onHitlAction) return;
+    // Only the server knows whether a failed action can be retried. Discard
+    // this queue ID before refreshing; never replay the PATCH automatically.
+    const reloadDecision = async () => {
+      setLocalMembers((rows) => rows.map((row) =>
+        row.alertId === alertId && row.pendingHitlOutreach?.queueId === queueId
+          ? { ...row, pendingHitlOutreach: null }
+          : row,
+      ));
+      await onRefresh?.();
+    };
     setActingIds((prev) => new Set(prev).add(alertId));
     setActionError(null);
     setActionNotice(null);
     try {
-      const res = await onHitlAction(alertId, action);
+      const res = await onHitlAction(alertId, action, queueId);
       setActionNotice(res.message);
+      if (res.outcome === 'blocked_sync_unverified') {
+        await reloadDecision();
+        return;
+      }
       setLocalMembers((prev) =>
         prev.map((m) => {
           if (m.alertId !== alertId) return m;
-          const nextStatus =
-            res.outcome === 'dismissed'
-              ? 'resolved'
-              : res.outcome === 'blocked_sync_unverified'
-                ? m.status
-                : 'acknowledged';
+          const nextStatus = res.outcome === 'dismissed' ? 'resolved' : 'acknowledged';
           return {
             ...m,
             status: nextStatus,
-            pendingHitlOutreach: res.outcome === 'blocked_sync_unverified' ? m.pendingHitlOutreach : null,
+            pendingHitlOutreach: null,
           };
         }),
       );
     } catch (err) {
       setActionError(requestFailureMessage(err, { connection: tCommon('connectionError'), fallback: 'Failed to process outreach action' }, 'at-risk-hitl'));
+      await reloadDecision();
     } finally {
       setActingIds((prev) => {
         const next = new Set(prev);
@@ -1047,7 +1057,7 @@ export function AtRiskDashboardView({
                     onOpenDetail={() => setDetailMember(row)}
                     onAcknowledge={() => updateStatus(row.alertId, 'acknowledged')}
                     onResolve={() => updateStatus(row.alertId, 'resolved')}
-                    onHitlAction={onHitlAction ? (action) => runHitlAction(row.alertId, action) : undefined}
+                    onHitlAction={onHitlAction && row.pendingHitlOutreach ? (action) => runHitlAction(row.alertId, action, row.pendingHitlOutreach!.queueId) : undefined}
                     onDraftWithAi={() => void requestCopilotDraft(row, 'auto')}
                     draftLoading={draftLoading && activeMember?.alertId === row.alertId}
                     acting={actingIds.has(row.alertId)}
@@ -1225,7 +1235,7 @@ export function AtRiskDashboardView({
                       type="button"
                       className={`btn btn-muted btn-sm wa-kit-focus ${styles.actionBtn}`}
                       disabled={actingIds.has(activeMember.alertId)}
-                      onClick={() => void runHitlAction(activeMember.alertId, 'snooze_outreach')}
+                      onClick={() => void runHitlAction(activeMember.alertId, 'snooze_outreach', activeMember.pendingHitlOutreach!.queueId)}
                       title="Snooze outreach for 7 days without emailing the learner"
                     >
                       Snooze 7d
@@ -1337,7 +1347,7 @@ export default function AtRiskDashboard({ initialMembers, initialError = null }:
   );
 
   const handleHitlAction = useCallback(
-    async (alertId: string, action: HitlOutreachUiAction): Promise<{ message: string; outcome: string }> => {
+    async (alertId: string, action: HitlOutreachUiAction, queueId: string): Promise<{ message: string; outcome: string }> => {
       let res: Response;
       try {
         res = await fetchWithTimeout(
@@ -1345,7 +1355,7 @@ export default function AtRiskDashboard({ initialMembers, initialError = null }:
           {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ alertId, hitlAction: action }),
+            body: JSON.stringify({ alertId, hitlAction: action, queueId }),
           },
           AT_RISK_REQUEST_TIMEOUT_MS,
         );
@@ -1661,7 +1671,11 @@ function RiskRow({
                 fontWeight: 600,
               }}
             >
-              Outreach review pending ({row.pendingHitlOutreach.daysSinceAnyActivity}d verified idle) — choose Approve Stall Email, Send Momentum Check-In, Snooze, or Dismiss.
+              {row.pendingHitlOutreach.verdict === 'sync_unverified'
+                ? 'Activity could not be verified. No email was sent. Approve again to recheck activity before sending.'
+                : row.pendingHitlOutreach.verdict === 'making_progress'
+                  ? 'Recent activity found. No email was sent. Review the case before sending a check-in.'
+                  : `Outreach review pending (${row.pendingHitlOutreach.daysSinceAnyActivity}d verified idle) — choose Approve Stall Email, Send Momentum Check-In, Snooze, or Dismiss.`}
             </div>
           ) : null}
         </div>

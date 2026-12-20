@@ -4857,7 +4857,7 @@
         "invalid_request": "Nous n’avons pas pu lire votre réponse. Veuillez réessayer.",
         "attempt_cap": "Limite quotidienne d’essais atteinte pour cette mission. Faites une pause et revenez demain.",
         "coach_unavailable": "Notre coach n’est pas disponible pour le moment. Votre réponse n’a pas été évaluée. Réessayez dans quelques minutes.",
-        "save_failed": "Nous n’avons pas pu enregistrer votre résultat. Votre mission n’est pas encore marquée comme réussie. Réessayez.",
+        "save_failed": "Nous n’avons pas pu confirmer votre résultat. Vérifiez le statut de votre mission avant de réessayer.",
         "server_error": "Un problème est survenu de notre côté. Votre réponse n’a pas été évaluée. Réessayez."
       }
     },

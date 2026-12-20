@@ -88,8 +88,21 @@ const NON_RETRYABLE_CODES = new Set([
   'attempt_cap',
 ]);
 
+function missionFailureCode(status: number, code?: string): string | null {
+  if (status === 401) return 'unauthorized';
+  if (status === 409) return 'curriculum_version_mismatch';
+  if (status >= 500) {
+    return code === 'save_failed' || code === 'coach_unavailable' || code === 'server_error' ? code : null;
+  }
+  if (status === 429) return code === 'attempt_cap' ? code : 'rate_limited';
+  if (status === 403) return code === 'course_incomplete' || code === 'not_enrolled' ? code : null;
+  if (status === 404) return 'mission_not_found';
+  return status === 400 && code === 'invalid_request' ? code : null;
+}
+
 type SkillMissionSummaryItem = {
   key: string;
+  draftOwnerId?: string;
   courseSlug: string;
   programSlug: string;
   programTitle: string;
@@ -362,16 +375,11 @@ function PhaseQuiz({
         } catch {
           payload = {};
         }
-        const statusCode =
-          res.status === 401 ? 'unauthorized'
-            : res.status === 409 ? 'curriculum_version_mismatch'
-              : res.status === 429 ? 'rate_limited'
-                : null;
-        const code = payload.code ?? statusCode;
+        const code = missionFailureCode(res.status, payload?.code);
         const translatedKey = code ? `challenge.errors.${code}` : null;
         const message = translatedKey && t.has(translatedKey)
           ? t(translatedKey)
-          : payload.error?.trim()
+          : res.status < 500 && typeof payload?.error === 'string' && payload.error.trim()
             ? payload.error.trim()
             : t('challenge.checkError');
         const retryable = !code || !NON_RETRYABLE_CODES.has(code);
@@ -379,6 +387,10 @@ function PhaseQuiz({
         return;
       }
       const data = (await res.json()) as QuizCheckResponse;
+      if (typeof data?.correct !== 'boolean' || typeof data.explanation !== 'string' ||
+          !Number.isInteger(data.correctIndex) || data.correctIndex < 0 || data.correctIndex >= questions[currentQ].options.length) {
+        throw new Error('Incomplete quiz feedback');
+      }
       setFeedback(data);
       setAnswers((prev) => [
         ...prev,
@@ -979,7 +991,8 @@ function ChallengeDialog({
   const [phase, setPhase] = useState<0 | 1 | 2 | 3 | 4>(initialPhase);
   const [quizAnswers, setQuizAnswers] = useState<QuizAnswer[]>([]);
   const [evalResult, setEvalResult] = useState<(MissionEvalResponse & { ok: true }) | null>(initialResult);
-  const [scenarioDraft, setScenarioDraft] = useState(() => (preview ? '' : readSavedDraft(mission.key)));
+  const draftKey = !preview && mission.draftOwnerId ? `${mission.draftOwnerId}:${mission.key}` : null;
+  const [scenarioDraft, setScenarioDraft] = useState(() => draftKey ? readSavedDraft(draftKey) : '');
   const [closeNotice, setCloseNotice] = useState('');
   const t = useTranslations('skillMissions');
   const handleRefresh = useCallback(() => {
@@ -989,9 +1002,9 @@ function ChallengeDialog({
   const handleScenarioDraftChange = useCallback(
     (value: string) => {
       setScenarioDraft(value);
-      if (!preview) writeSavedDraft(mission.key, value);
+      if (draftKey) writeSavedDraft(draftKey, value);
     },
-    [mission.key, preview],
+    [draftKey],
   );
   const dirty = useRef(false);
   const evaluating = useRef(false);
@@ -1059,33 +1072,31 @@ function ChallengeDialog({
           },
         );
 
-        const data: MissionEvalResponse = await res.json();
-
-        if (!data.ok) {
-          // A known reason code reads in the member's language; anything else
-          // falls back to the server's own sentence.
-          const statusCode =
-            res.status === 401 ? 'unauthorized'
-              : res.status === 409 ? 'curriculum_version_mismatch'
-                : res.status === 429 ? 'rate_limited'
-                  : null;
-          const code = data.code ?? statusCode;
-          const key = code ? `challenge.errors.${code}` : null;
-          const err = new Error(key && t.has(key) ? t(key) : data.error || 'Evaluation failed');
+        // Keep proxy HTML / invalid JSON on the translated connection-error path.
+        const data: MissionEvalResponse | null = await res.json();
+        if (!res.ok || data?.ok !== true ||
+            (data.verdict !== 'passed' && data.verdict !== 'needs_retry') ||
+            typeof data.coachingNote !== 'string' || !Array.isArray(data.skillsUnlocked) ||
+            !data.skillsUnlocked.every((label) => typeof label === 'string') ||
+            typeof data.starStory !== 'string' || typeof data.resumeBullet !== 'string') {
+          const failure = data?.ok === false ? data : null;
+          const code = missionFailureCode(res.status, failure?.code);
+          const key = code ? 'challenge.errors.' + code : null;
+          const err = new Error(key && t.has(key) ? t(key) : t('challenge.fallbackError'));
           if (code) (err as Error & { code?: string }).code = code;
           throw err;
         }
 
-        setEvalResult(data as MissionEvalResponse & { ok: true });
+        setEvalResult(data);
         dirty.current = false;
-        if (!preview) writeSavedDraft(mission.key, '');
+        if (draftKey) writeSavedDraft(draftKey, '');
         setPhase(3);
       } finally {
         evaluating.current = false;
         setCloseNotice('');
       }
     },
-    [mission, quizAnswers, preview, t],
+    [mission, quizAnswers, preview, t, draftKey],
   );
 
   function handleQuizFinish(answers: QuizAnswer[]) {
@@ -1160,7 +1171,7 @@ export default function SkillMissionChallenge(props: Props) {
   const [host, setHost] = useState<HTMLElement | null>(null);
   useEffect(() => { setHost(document.body); }, []);
   if (!host) return null;
-  return createPortal(<ChallengeDialog {...props} />, host);
+  return createPortal(<ChallengeDialog key={`${props.mission.draftOwnerId}:${props.mission.key}`} {...props} />, host);
 }
 
 /** Proof-only: overlay intro without POSTing quiz-check / evaluate. */

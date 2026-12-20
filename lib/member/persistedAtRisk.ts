@@ -86,27 +86,31 @@ export async function loadPersistedAtRiskMembers(
           SELECT GREATEST(
             u.last_login_at,
             u.assessment_completed_at,
-            (SELECT MAX(e.created_at) FROM member_events e WHERE e.user_id = u.id AND e.event_name NOT IN (${Prisma.join([...SYSTEM_ONLY_MEMBER_EVENT_NAMES])})),
+            (SELECT MAX(e.created_at) FROM member_events e WHERE e.user_id = u.id
+              AND e.metadata->>'adminOverride' IS DISTINCT FROM 'true'
+              AND e.event_name NOT IN (${Prisma.join([...SYSTEM_ONLY_MEMBER_EVENT_NAMES])})),
             (SELECT MAX(at.created_at) FROM ai_tool_results at WHERE at.user_id = u.id),
             (SELECT MAX(cp.last_activity_at) FROM course_progress cp WHERE cp.user_id = u.id),
             (SELECT MAX(cp.completed_at) FROM course_progress cp WHERE cp.user_id = u.id),
-            (SELECT MAX(ccp.last_activity_time) FROM coursera_course_progress ccp WHERE ccp.user_id = u.id),
-            (SELECT MAX(ccp.completion_time) FROM coursera_course_progress ccp WHERE ccp.user_id = u.id),
-            (SELECT MAX(cbp.last_activity_time) FROM coursera_badge_progress cbp WHERE cbp.user_id = u.id),
-            (SELECT MAX(cbp.badge_completion_time) FROM coursera_badge_progress cbp WHERE cbp.user_id = u.id),
+            (SELECT MAX(ccp.last_activity_time) FROM coursera_course_progress ccp WHERE ccp.user_id = u.id AND ccp.organization_id = u.organization_id),
+            (SELECT MAX(ccp.completion_time) FROM coursera_course_progress ccp WHERE ccp.user_id = u.id AND ccp.organization_id = u.organization_id),
+            (SELECT MAX(cbp.last_activity_time) FROM coursera_badge_progress cbp WHERE cbp.user_id = u.id AND cbp.organization_id = u.organization_id),
+            (SELECT MAX(cbp.badge_completion_time) FROM coursera_badge_progress cbp WHERE cbp.user_id = u.id AND cbp.organization_id = u.organization_id),
             (SELECT MAX(m.created_at) FROM messages m JOIN message_threads mt ON mt.id = m.thread_id WHERE mt.member_id = u.id AND m.author_id = u.id)
           ) AS last_at
         ) last_event ON true
       ) result), '[]'::jsonb) AS rows
   `);
   if (!result || result.rows.length === 0) return result ?? { total: 0, rows: [] };
-  const hitlByUser = await loadPendingHitlOutreachByUserId(result.rows.map((r) => r.userId)).catch(() => new Map<string, HitlOutreachState>());
+  const hitlByUser = await loadPendingHitlOutreachByUserId(result.rows.map((r) => r.userId));
   return {
     total: result.total,
-    rows: result.rows.map((row) => ({
-      ...row,
-      pendingHitlOutreach: hitlByUser.get(row.userId) ?? null,
-    })),
+    rows: result.rows.map((row) => {
+      const pending = hitlByUser.get(row.userId);
+      return pending?.alertId === row.alertId && row.status !== 'resolved'
+        ? { ...row, pendingHitlOutreach: pending }
+        : { ...row, pendingHitlOutreach: null };
+    }),
   };
 }
 

@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { Prisma } from '@prisma/client';
+import { interactiveTransactionsGuaranteed } from '@/lib/db/transactionPolicy';
 import { prisma } from '@/lib/db/prisma';
 import type { EventName } from '@/lib/events/names';
 import { getProgramBySlug } from '@/lib/content/programs';
@@ -42,6 +43,8 @@ export type ClientQuizQuestion = {
 
 export type SkillMissionSummaryItem = Omit<SkillMissionDefinition, 'quizQuestions'> & {
   quizQuestions: ClientQuizQuestion[];
+  /** Separate drafts for different learners sharing the same browser tab. */
+  draftOwnerId?: string;
   status: MissionStatus;
   completedAt: Date | null;
   latestResult: MissionResult | null;
@@ -191,6 +194,7 @@ export async function loadSkillMissionSummary(args: {
     return {
       ...def,
       key: eventKey,
+      draftOwnerId: args.userId,
       // Strip answers/explanations — see ClientQuizQuestion.
       quizQuestions: def.quizQuestions.map((q) => ({ text: q.text, options: q.options })),
       status,
@@ -289,13 +293,8 @@ async function lockMission(tx: MissionLockTx, userId: string, key: string): Prom
 
 type PassedMission = { result: MissionResult; aiToolResultId: string | null };
 
-/** The stored pass for this mission, when the latest verdict event is a pass. */
-async function findStoredPass(
-  tx: MissionLockTx,
-  userId: string,
-  key: string,
-): Promise<PassedMission | null> {
-  const latest = await tx.memberEvent.findFirst({
+function latestVerdict(tx: MissionLockTx, userId: string, key: string) {
+  return tx.memberEvent.findFirst({
     where: {
       userId,
       entityType: 'skill_checkpoint',
@@ -303,8 +302,11 @@ async function findStoredPass(
       eventName: { in: [MISSION_EVENT_PASSED, MISSION_EVENT_RETRY] },
     },
     orderBy: { createdAt: 'desc' },
-    select: { eventName: true, metadata: true },
+    select: { eventName: true, metadata: true, createdAt: true },
   });
+}
+
+function storedPass(latest: Awaited<ReturnType<typeof latestVerdict>>): PassedMission | null {
   if (!latest || latest.eventName !== MISSION_EVENT_PASSED) return null;
   const parsed = parseMissionResult(latest.metadata);
   return {
@@ -319,6 +321,23 @@ async function findStoredPass(
   };
 }
 
+// Insert defaults can tie or run behind the preceding writer even when
+// we acquire the lock second. Keep verdicts in
+// lock order so a retry cannot hide a later pass or an explicit override.
+async function appendVerdictAfter(
+  tx: MissionLockTx,
+  previous: { createdAt: Date } | null,
+  event: TrackEventParams,
+) {
+  const next = await persistEvent(event, tx);
+  if (previous && next.createdAt <= previous.createdAt) {
+    await tx.memberEvent.update({
+      where: { id: next.id },
+      data: { createdAt: new Date(previous.createdAt.getTime() + 1) },
+    });
+  }
+}
+
 /**
  * Admin override verdict write. It can set either verdict at any time, so it
  * does not check the course gate or the attempt cap. It does take the same
@@ -330,27 +349,53 @@ async function findStoredPass(
  */
 export async function recordMissionResult(args: MissionVerdictArgs): Promise<void> {
   const event = buildVerdictEvent(args);
+  event.metadata = { ...event.metadata, adminOverride: true };
   const key = event.entityId as string;
   await prisma.$transaction(async (tx) => {
     await lockMission(tx, args.userId, key);
-    if (args.result.verdict === 'passed' && (await findStoredPass(tx, args.userId, key))) return;
-    await persistEvent(event, tx);
+    const previous = await latestVerdict(tx, args.userId, key);
+    if (args.result.verdict === 'passed' && previous?.eventName === MISSION_EVENT_PASSED) return;
+    await appendVerdictAfter(tx, previous, event);
   });
 }
 
 export type MissionAttemptReservation =
-  | { kind: 'reserved'; alreadyPassed: boolean }
-  | { kind: 'cap_reached' };
+  | { kind: 'reserved'; alreadyPassed: boolean; submissionId: string }
+  | { kind: 'cap_reached' }
+  | { kind: 'unavailable' };
 
-/**
- * Claim one attempt. Under the per-mission lock it (1) enforces the
- * trailing-window attempt cap and (2) writes the submission event, in one
- * transaction, so parallel requests cannot all slip under the cap. It also
- * reports whether the mission is already passed: the Course practice screen
- * offers "Practice this skill again", so a passed member may be graded again
- * for feedback, but that practice never stores a second pass or undoes the
- * first (see `commitMissionVerdict`).
- */
+// Twice the evaluate route's 300s execution budget. Use one database clock
+// after the lock, even when the worker and its replacement run on different hosts.
+const MISSION_LEASE_MS = 10 * 60_000;
+
+async function attemptClock(tx: Prisma.TransactionClient): Promise<Date> {
+  const [clock] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+  return clock.now;
+}
+
+function pendingAttempt(userId: string, key: string) {
+  return {
+    userId,
+    entityType: 'skill_checkpoint',
+    entityId: key,
+    eventName: MISSION_EVENT_SUBMITTED,
+    metadata: { path: ['attemptState'], equals: 'pending' },
+  };
+}
+
+function attemptMetadata(args: Pick<MissionVerdictArgs,
+  'courseSlug' | 'assignedCourseSlug' | 'programSlug' | 'curriculumVersion'>, attemptState: 'pending' | 'completed') {
+  return {
+    courseSlug: args.courseSlug,
+    assignedCourseSlug: args.assignedCourseSlug,
+    programSlug: args.programSlug,
+    curriculumVersion: args.curriculumVersion,
+    attemptState,
+  };
+}
+
+/** Serialize the cap check and lease. Only explicit, expired reservations
+    can be reclaimed; unmarked legacy rows count for the full daily window. */
 export async function reserveMissionAttempt(args: {
   userId: string;
   programSlug: string;
@@ -360,6 +405,8 @@ export async function reserveMissionAttempt(args: {
   maxAttempts: number;
   sinceHours: number;
 }): Promise<MissionAttemptReservation> {
+  // Flattening would release the advisory lock before the cap check.
+  if (!interactiveTransactionsGuaranteed()) return { kind: 'unavailable' };
   const key = buildSkillMissionEventKey({
     programSlug: args.programSlug,
     curriculumVersion: args.curriculumVersion,
@@ -368,9 +415,10 @@ export async function reserveMissionAttempt(args: {
   return prisma.$transaction(async (tx) => {
     await lockMission(tx, args.userId, key);
 
-    const alreadyPassed = (await findStoredPass(tx, args.userId, key)) !== null;
+    const alreadyPassed = (await latestVerdict(tx, args.userId, key))?.eventName === MISSION_EVENT_PASSED;
 
-    const since = new Date(Date.now() - args.sinceHours * 60 * 60 * 1000);
+    const now = await attemptClock(tx);
+    const since = new Date(now.getTime() - args.sinceHours * 60 * 60 * 1000);
     const recent = await tx.memberEvent.count({
       where: {
         userId: args.userId,
@@ -380,45 +428,92 @@ export async function reserveMissionAttempt(args: {
         createdAt: { gte: since },
       },
     });
-    if (recent >= args.maxAttempts) return { kind: 'cap_reached' } as const;
+    if (recent >= args.maxAttempts) {
+      // Reap on demand. Limit both count and cleanup to the same window so
+      // an older orphan can never refund a different, newer attempt.
+      const reclaimed = await tx.memberEvent.deleteMany({
+        where: {
+          ...pendingAttempt(args.userId, key),
+          createdAt: { gte: since, lte: new Date(now.getTime() - MISSION_LEASE_MS) },
+        },
+      });
+      if (recent - reclaimed.count >= args.maxAttempts) return { kind: 'cap_reached' } as const;
+    }
 
-    await persistEvent({
+    const submission = await persistEvent({
       userId: args.userId,
       eventName: MISSION_EVENT_SUBMITTED,
       entityType: 'skill_checkpoint',
       entityId: key,
       sourcePage: '/member/missions',
-      metadata: {
-        courseSlug: args.courseSlug,
-        assignedCourseSlug: args.assignedCourseSlug,
-        programSlug: args.programSlug,
-        curriculumVersion: args.curriculumVersion,
-      },
+      metadata: attemptMetadata(args, 'pending'),
     }, tx);
-    return { kind: 'reserved', alreadyPassed } as const;
+    // Start the lease on the same post-lock database clock as the cutoff,
+    // even when an insert default uses an earlier start time or worker clock.
+    await tx.memberEvent.update({ where: { id: submission.id }, data: { createdAt: now } });
+    return { kind: 'reserved', alreadyPassed, submissionId: submission.id } as const;
+  });
+}
+
+/** Only a pending lease is refundable. A lost commit acknowledgment may run
+    this cleanup even after a successful, durable grade. */
+export async function releaseMissionAttempt(args: {
+  userId: string;
+  missionKey: string;
+  submissionId: string;
+}): Promise<void> {
+  if (!interactiveTransactionsGuaranteed()) throw new Error('Mission attempts require interactive transactions');
+  if (!args.submissionId?.trim() || !args.userId?.trim() || !args.missionKey?.trim()) {
+    throw new Error('Cannot release an unidentified mission attempt');
+  }
+  await prisma.$transaction(async (tx) => {
+    await lockMission(tx, args.userId, args.missionKey);
+    await tx.memberEvent.deleteMany({
+      where: { ...pendingAttempt(args.userId, args.missionKey), id: args.submissionId },
+    });
   });
 }
 
 export type MissionVerdictCommit =
-  | { kind: 'recorded' }
+  | { kind: 'expired' }
+  | { kind: 'recorded'; aiToolResultId: string | null }
   | ({ kind: 'already_passed' } & PassedMission);
 
-/**
- * Store a graded attempt. Under the same lock, a mission that is already
- * passed keeps its pass: a second pass is not written (no duplicate
- * partner milestone) and a later non-pass cannot undo it. The caller gets
- * the stored pass back and can still show the member the feedback from this
- * attempt as practice.
- */
-export async function commitMissionVerdict(args: MissionVerdictArgs): Promise<MissionVerdictCommit> {
-  const event = buildVerdictEvent(args);
-  const key = event.entityId as string;
+/** The reservation ID fences delayed workers. Make each completed grade
+    durable with its verdict, including practice that keeps an earlier pass. */
+export async function commitMissionVerdict(args: MissionVerdictArgs & {
+  submissionId: string;
+  saveArtifact?: (tx: Prisma.TransactionClient) => Promise<string | null>;
+}): Promise<MissionVerdictCommit> {
+  if (!interactiveTransactionsGuaranteed()) throw new Error('Mission attempts require interactive transactions');
+  if (!args.submissionId?.trim()) return { kind: 'expired' };
+  const key = buildSkillMissionEventKey({
+    programSlug: args.programSlug,
+    curriculumVersion: args.curriculumVersion,
+    missionCourseSlug: args.courseSlug,
+  });
   return prisma.$transaction(async (tx) => {
     await lockMission(tx, args.userId, key);
-    const stored = await findStoredPass(tx, args.userId, key);
+    const now = await attemptClock(tx);
+    const completed = await tx.memberEvent.updateMany({
+      where: {
+        ...pendingAttempt(args.userId, key),
+        id: args.submissionId,
+        createdAt: { gt: new Date(now.getTime() - MISSION_LEASE_MS) },
+      },
+      // Count the trailing day from the grade, not from the start of the AI call.
+      data: { metadata: attemptMetadata(args, 'completed'), createdAt: now },
+    });
+    if (completed.count !== 1) return { kind: 'expired' } as const;
+
+    const previous = await latestVerdict(tx, args.userId, key);
+    const stored = storedPass(previous);
     if (stored) return { kind: 'already_passed', ...stored } as const;
-    await persistEvent(event, tx);
-    return { kind: 'recorded' } as const;
+    const aiToolResultId = args.result.verdict === 'passed' && args.saveArtifact
+      ? await args.saveArtifact(tx)
+      : args.aiToolResultId;
+    await appendVerdictAfter(tx, previous, buildVerdictEvent({ ...args, aiToolResultId }));
+    return { kind: 'recorded', aiToolResultId } as const;
   });
 }
 
