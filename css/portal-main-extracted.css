@@ -2214,6 +2214,9 @@ html.dark .workspace-sidebar-group-label {
 .workspace-shell-main {
     flex: 1;
     min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: clip;
     padding: 1.25rem 1rem;
     width: 100%;
     background: transparent;

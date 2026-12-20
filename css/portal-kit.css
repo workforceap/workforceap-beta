@@ -446,11 +446,16 @@ html[data-portal-role][data-theme='dark'] body {
    phones instead of shrinking or clipping the last chip. The 4px bleed keeps
    the focus ring (2px ring at 2px offset) inside the scroll box. */
 .wa-kit-view-chips {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  padding: 4px;
-  margin: -4px;
+  padding-block: 4px;
+  padding-inline: 2px;
+  margin-block: -4px;
+  margin-inline: 0;
 }
 .wa-kit-view-chips::-webkit-scrollbar {
   display: none;

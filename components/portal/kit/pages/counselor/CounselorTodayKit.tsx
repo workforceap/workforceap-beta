@@ -167,7 +167,7 @@ function TodayRowItem({ row, memberHrefBase }: { row: TodayRow; memberHrefBase: 
           </div>
         }
       />
-      <p className="wa-kit-meta" style={{ margin: 0, paddingLeft: 50, color: 'var(--wa-muted)' }}>
+      <p className="wa-kit-meta" style={{ margin: 0, paddingLeft: 50, color: 'var(--wa-muted)', overflowWrap: 'anywhere' }}>
         {row.memberEmail} · {program}
         {row.additionalReasons.length > 0 ? ` · Also: ${row.additionalReasons.map(attentionReasonLabel).join(', ')}` : ''}
       </p>
@@ -184,7 +184,7 @@ function TodayGroupSection({ group, memberHrefBase }: { group: TodayGroup; membe
       aria-labelledby={headingId}
       data-testid={`today-group-${group.key}`}
       data-count={count}
-      style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}
+      style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', minWidth: 0, maxWidth: '100%' }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
         <h2 id={headingId} className="wa-text-xl wa-font-extrabold" style={{ letterSpacing: '-0.02em', margin: 0 }}>
@@ -196,7 +196,7 @@ function TodayGroupSection({ group, memberHrefBase }: { group: TodayGroup; membe
       {count === 0 ? (
         <KitEmptyState title={group.emptyTitle} headingAs="h3" />
       ) : (
-        <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: '0.75rem' }}>
+        <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '0.75rem', minWidth: 0 }}>
           {group.rows.map((row) => (
             <TodayRowItem key={row.memberId} row={row} memberHrefBase={memberHrefBase} />
           ))}
