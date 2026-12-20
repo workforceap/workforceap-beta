@@ -32,9 +32,10 @@ vi.mock('@/lib/auth/roles', () => ({
   isAdminInOrg: vi.fn(async () => true),
   isSuperAdmin: vi.fn(async () => true),
 }));
-vi.mock('@/lib/tenant/organization', () => ({ getActorOrganizationId: vi.fn(async () => 'org-a') }));
+vi.mock('@/lib/tenant/organization', () => ({ getActorOrganizationId: vi.fn(async () => 'org-a'), getDefaultOrganizationId: async () => 'org-a' }));
 vi.mock('@/lib/tenant/withTenantScope', () => ({
-  withTenantScope: vi.fn(),
+  withTenantScope: async (_org: string, read: (db: unknown) => unknown) =>
+    read({ user: { count: async () => 0, findMany: async () => [] } }),
   crossTenantOK: (fn: () => unknown) => fn(),
 }));
 vi.mock('@/lib/db/withRequestGuc', () => ({ withApiGuc: (handler: unknown) => handler }));
@@ -51,7 +52,7 @@ vi.mock('@/lib/audit/log', () => ({ logAuditEvent: vi.fn(async () => undefined) 
 vi.mock('@/lib/coursera/seedCanonicalMappingsFromCatalog', () => ({ seedCanonicalMappingsFromCatalog: mocks.seedCatalog }));
 vi.mock('@/lib/coursera/seedCanonicalMappingsFromB4B', () => ({ seedCanonicalMappingsFromB4B: mocks.seedB4B }));
 vi.mock('@/lib/coursera/programContentsCache', () => ({ loadB4BContents: mocks.loadB4BContents }));
-vi.mock('@/lib/coursera/b4bClient', () => ({ listPrograms: mocks.listPrograms, listAllUsers: mocks.listAllUsers }));
+vi.mock('@/lib/coursera/b4bClient', () => ({ listPrograms: mocks.listPrograms, listAllUsers: mocks.listAllUsers, listUsers: mocks.listAllUsers }));
 vi.mock('@/lib/coursera/b4bBindingSuggestions.server', () => ({ getBindingSuggestions: mocks.getBindingSuggestions }));
 vi.mock('@/lib/coursera/b4bBindingSuggestions', () => ({ renderPatchHint: vi.fn(() => '') }));
 vi.mock('@/lib/supabase-admin', () => ({ getSupabaseAdmin: mocks.getSupabaseAdmin }));

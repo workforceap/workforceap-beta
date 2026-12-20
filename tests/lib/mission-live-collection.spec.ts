@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
 import { isSkillMissionCourseUnlocked } from '@/lib/member/skillMissionCompletion';
 import { fetchLearnerProgressFromB4B } from '@/lib/coursera/learnerProgress';
