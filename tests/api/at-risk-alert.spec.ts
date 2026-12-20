@@ -450,13 +450,13 @@ describe('GET /api/cron/at-risk-alerts — the weekly at-risk email from persist
       expect(sendMemberStuckEmail).not.toHaveBeenCalled();
       expect(queueHitlOutreachCandidate).toHaveBeenCalledWith(expect.objectContaining({
         userId: 'user-2',
+        organizationId: 'org-1',
         proposedKind: 'stuck',
         source: 'at_risk_alerts',
       }));
       expect(createNotification).toHaveBeenCalledOnce();
-      expect(prisma.atRiskAlert.create).toHaveBeenCalledWith(expect.objectContaining({
-        data: expect.objectContaining({ userId: 'user-2', status: 'open' }),
-      }));
+      // The transaction that queues the decision owns case creation.
+      expect(prisma.atRiskAlert.create).not.toHaveBeenCalled();
       expect(prisma.memberNudgeLog.create).not.toHaveBeenCalled();
     });
 
@@ -472,7 +472,6 @@ describe('GET /api/cron/at-risk-alerts — the weekly at-risk email from persist
         }] as any)
         .mockResolvedValueOnce([{ id: 'admin-1' }] as any);
       vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([]);
-      vi.mocked(prisma.atRiskAlert.findFirst).mockResolvedValueOnce(null);
       vi.mocked(classifyMember).mockReturnValue({ tier: 'red', reasons: ['No login in 21 days'], daysSinceLogin: 21 } as any);
       vi.mocked(prisma.memberNudgeLog.findFirst).mockResolvedValueOnce(null);
       vi.mocked(classifyMemberTrueInactivity).mockResolvedValueOnce({
@@ -492,7 +491,7 @@ describe('GET /api/cron/at-risk-alerts — the weekly at-risk email from persist
         userId: 'admin-1',
         title: '1 member needs an outreach decision',
       }));
-      expect(prisma.atRiskAlert.create).toHaveBeenCalledOnce();
+      expect(prisma.atRiskAlert.create).not.toHaveBeenCalled();
     });
 
     it('silently suppresses active Coursera learners (making_progress) and unverified learners (sync_unverified) with no email and no queue item', async () => {

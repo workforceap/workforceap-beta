@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
 import { getUser } from '@/lib/auth/server';
 import { isAdmin, isCounselor } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
@@ -7,8 +8,7 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { assertStaffCanAccessMemberRecord } from '@/lib/counselor/staffMemberAccess';
 import { loadSkillMissionSummary } from '@/lib/member/skillMissions';
 import { resolveSkillMissionAssignment } from '@/lib/member/skillMissionCurriculum';
-import { programSlugsEquivalent } from '@/lib/content/programSlug';
-import { normalizeCourseraCourseId } from '@/lib/content/programCurriculumManifest';
+import { missionCompletionEvidence, missionProgressSelect } from '@/lib/member/missionCourseUnlock';
 
 type Props = { params: Promise<{ memberId: string }> };
 
@@ -36,54 +36,27 @@ export const GET = withApiGuc(async (_request: NextRequest, { params }: Props) =
         id: true,
         enrolledProgram: true,
         courseEnrollments: {
-          select: { programSlug: true, curriculumVersion: true, isPrimary: true },
+          select: { organizationId: true, programSlug: true, curriculumVersion: true, isPrimary: true },
           orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
         },
-        courseProgress: {
-          where: { status: 'COMPLETED' },
-          select: { programSlug: true, courseSlug: true, courseId: true },
-        },
-        courseraCourseProgress: {
-          where: { isCompleted: true, isRemovedFromProgram: false },
-          select: { programSlug: true, courseraCourseId: true, courseraCourseSlug: true },
-        },
+        ...missionProgressSelect,
       },
     })));
     if (!member) {
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
 
-    const assignment = resolveSkillMissionAssignment({
-      enrolledProgram: member.enrolledProgram,
-      enrollments: member.courseEnrollments,
-    });
+    const { enrolledProgram, enrollments } = currentOrganizationEnrollments(member);
+    const assignment = resolveSkillMissionAssignment({ enrolledProgram, enrollments });
     if (!assignment) {
       return NextResponse.json({ summary: null });
     }
-
-    const completedCourseSlugs = Array.from(new Set([
-      ...member.courseProgress
-        .filter((row) => programSlugsEquivalent(row.programSlug, assignment.programSlug))
-        .map((row) => row.courseSlug),
-      ...member.courseraCourseProgress
-        .filter((row) => programSlugsEquivalent(row.programSlug, assignment.programSlug) && row.courseraCourseSlug)
-        .map((row) => row.courseraCourseSlug!),
-    ]));
-    const completedCourseraCourseIds = Array.from(new Set([
-      ...member.courseProgress
-        .filter((row) => programSlugsEquivalent(row.programSlug, assignment.programSlug) && row.courseId)
-        .map((row) => normalizeCourseraCourseId(row.courseId)),
-      ...member.courseraCourseProgress
-        .filter((row) => programSlugsEquivalent(row.programSlug, assignment.programSlug))
-        .map((row) => normalizeCourseraCourseId(row.courseraCourseId)),
-    ].filter(Boolean)));
 
     const summary = await loadSkillMissionSummary({
       userId: member.id,
       programSlug: assignment.programSlug,
       curriculumVersion: assignment.curriculumVersion,
-      completedCourseSlugs,
-      completedCourseraCourseIds,
+      ...missionCompletionEvidence(assignment.programSlug, member),
     });
 
     return NextResponse.json({ summary });

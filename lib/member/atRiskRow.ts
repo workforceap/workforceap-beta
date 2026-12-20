@@ -20,6 +20,8 @@ export type AtRiskLevel = RiskLevel;
 export type AtRiskAlertStatus = 'open' | 'acknowledged' | 'resolved' | 'escalated';
 
 export interface PendingHitlOutreach {
+  queueId: string;
+  alertId: string;
   queuedAt: string;
   proposedKind: 'stuck' | 'come_back';
   verdict: 'making_progress' | 'sync_unverified' | 'true_inactivity';

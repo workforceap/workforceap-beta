@@ -14,7 +14,7 @@ vi.mock('next/server', () => ({
 vi.mock('@/lib/db/prisma', () => ({
   prisma: {
     $transaction: vi.fn(async (arg: any) => { const { prisma } = await import('@/lib/db/prisma'); return typeof arg === 'function' ? arg(prisma) : Promise.all(arg); }),
-    memberEvent: { create: vi.fn().mockResolvedValue({}) },
+    memberEvent: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({}) },
     user: { findMany: vi.fn() },
     // Shared 7-day nudge cooldown (lib/cron/nudgeThrottle.ts): empty log ⇒
     // every candidate stays eligible, matching these tests' expectations.
@@ -23,6 +23,11 @@ vi.mock('@/lib/db/prisma', () => ({
       create: vi.fn().mockResolvedValue({}),
     },
   },
+}));
+
+vi.mock('@/lib/member/trueInactivityClassifier', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/member/trueInactivityClassifier')>(),
+  classifyMemberTrueInactivity: vi.fn(async () => ({ verdict: 'true_inactivity' })),
 }));
 
 vi.mock('@/lib/email', () => ({
@@ -50,6 +55,7 @@ vi.mock('@/lib/cron/cronExecution', () => ({
   setCronRecordsProcessed: vi.fn(),
 }));
 
+import { classifyMemberTrueInactivity } from '@/lib/member/trueInactivityClassifier';
 import { GET } from '@/app/api/cron/inactive-nudge/route';
 import { GET as inactivityGet } from '@/app/api/cron/inactivity-nudge/route';
 import { prisma } from '@/lib/db/prisma';
@@ -64,6 +70,41 @@ describe('GET /api/cron/inactive-nudge', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
+
+  it.each([['inactive-nudge', GET], ['inactivity-nudge', inactivityGet]] as const)(
+    '%s suppresses live Coursera activity and unverified progress without sending or logging a nudge',
+    async (name, route) => {
+      vi.mocked(prisma.user.findMany).mockResolvedValue([
+        { id: 'active', organizationId: 'org-1', email: 'active@example.invalid' },
+        { id: 'unverified', organizationId: 'org-2', email: 'unverified@example.invalid' },
+      ] as never);
+      vi.mocked(classifyMemberTrueInactivity)
+        .mockResolvedValueOnce({ verdict: 'making_progress' } as never)
+        .mockResolvedValueOnce({ verdict: 'sync_unverified' } as never);
+      const response = await route(new Request(`http://localhost/api/cron/${name}`) as never);
+      expect(response.status).toBe(200);
+      expect((await response.json()).verificationSkips).toMatchObject({ making_progress: 1, sync_unverified: 1 });
+      expect(classifyMemberTrueInactivity).toHaveBeenCalledWith('active', expect.objectContaining({ organizationId: 'org-1', skipCache: true }));
+      expect(classifyMemberTrueInactivity).toHaveBeenCalledWith('unverified', expect.objectContaining({ organizationId: 'org-2', skipCache: true }));
+      expect(sendInactiveNudgeEmail).not.toHaveBeenCalled();
+      expect(createNotification).not.toHaveBeenCalled();
+      expect(prisma.memberNudgeLog.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([['inactive-nudge', GET], ['inactivity-nudge', inactivityGet]] as const)(
+    '%s honors a counselor decision that arrived while checking live activity',
+    async (name, route) => {
+      vi.mocked(prisma.user.findMany).mockResolvedValue([{ id: 'queued', organizationId: 'org-1' }] as never);
+      vi.mocked(prisma.memberEvent.findFirst).mockResolvedValueOnce({ id: 'decision' } as never);
+      await route(new Request(`http://localhost/api/cron/${name}`) as never);
+      expect(prisma.memberEvent.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ userId: 'queued', entityType: 'hitl_outreach', createdAt: { gte: expect.any(Date) } }),
+      }));
+      expect(sendInactiveNudgeEmail).not.toHaveBeenCalled();
+      expect(prisma.memberNudgeLog.create).not.toHaveBeenCalled();
+    },
+  );
 
   it('sends nudges to inactive eligible members and excludes recently active', async () => {
     (prisma.user.findMany as any).mockResolvedValue([
@@ -83,12 +124,19 @@ describe('GET /api/cron/inactive-nudge', () => {
 
     const findManyArgs = (prisma.user.findMany as any).mock.calls[0][0];
     expect(findManyArgs.where.notificationsReminders).toBe(true);
+    expect(findManyArgs.where.OR).toEqual([
+      { courseraEnrollmentApproved: true },
+      { enrolledProgram: null, courseEnrollments: { none: {} } },
+    ]);
+    const cutoff = findManyArgs.where.AND[1].memberEvents.none.createdAt.gte;
+    expect(Math.round((Date.now() - cutoff.getTime()) / 86_400_000)).toBe(14);
     expect(findManyArgs.where.deletedAt).toBeNull();
     // Re-engagement mail is for members only (not staff/partner/employer or
     // role-less accounts), by the one member definition (WAP-182 item 3) —
     // a bare `user_roles` member row is the baseline every account carries.
     expect(findManyArgs.where).toMatchObject(MEMBER_ONLY_WHERE);
     expect(findManyArgs.where.AND).toEqual([
+      { memberEvents: { none: { entityType: 'hitl_outreach', createdAt: { gte: expect.any(Date) } } } },
       {
         memberEvents: {
           none: {
@@ -275,8 +323,10 @@ describe('inactivity email acceptance', () => {
             { enrolledProgram: { not: null } },
           ],
           notificationsReminders: true,
+          courseraEnrollmentApproved: true,
           ...MEMBER_ONLY_WHERE,
           AND: [
+            { memberEvents: { none: { entityType: 'hitl_outreach', createdAt: { gte: expect.any(Date) } } } },
             {
               memberEvents: {
                 none: {
@@ -320,7 +370,7 @@ describe('inactivity email acceptance', () => {
             },
           ],
         },
-        select: { id: true, email: true, fullName: true, enrolledProgram: true, enrolledAt: true },
+        select: { id: true, organizationId: true, email: true, fullName: true, enrolledProgram: true, enrolledAt: true },
         take: CRON_NUDGE_CANDIDATE_CAP,
         orderBy: { enrolledAt: 'asc' },
       });

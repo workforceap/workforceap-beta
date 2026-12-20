@@ -5,6 +5,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   background: var(--wa-surface);
   border: 1px solid var(--wa-border);
+  border-top: 3px solid var(--wa-accent-fill);
   border-radius: var(--wa-radius);
   overflow: hidden;
   box-shadow: var(--wa-shadow);
@@ -126,17 +127,31 @@
 .jobSummary {
   font-size: var(--wa-type-meta);
   color: var(--wa-muted);
-  margin-top: 2px;
+  margin-top: 3px;
+  line-height: 1.4;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 360px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  max-width: 460px;
+}
+.summaryCode {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--wa-surface-2);
+  border: 1px solid var(--wa-border);
+  font-size: var(--wa-type-meta);
+  color: var(--wa-text);
 }
 .actionCell {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 .nextActionLink {
   display: inline-flex;
@@ -158,6 +173,7 @@
   margin-top: 20px;
   background: var(--wa-surface);
   border: 1px solid var(--wa-border);
+  border-left: 3px solid var(--wa-info);
   border-radius: var(--wa-radius);
   padding: 16px 20px;
   box-shadow: var(--wa-shadow);

@@ -74,6 +74,8 @@ export default function PlacementsPage() {
   const tCommon = useTranslations('common');
   const tEmpty = useTranslations('empty');
   const [placements, setPlacements] = useState<Placement[]>([]);
+  const [page, setPage] = useState(1);
+  const COUNSELOR_PLACEMENTS_PAGE_SIZE = 20;
   // A failed list read is its own state: it must never render as "No placements yet".
   const [loadError, setLoadError] = useState(false);
   const [memberOptions, setMemberOptions] = useState<MemberOption[]>([]);
@@ -374,10 +376,20 @@ export default function PlacementsPage() {
             <div style={{ marginTop: '1.25rem' }}>
               <DataTable<Placement>
                 columns={columns}
-                rows={placements}
+                rows={placements.slice(
+                  (Math.min(page, Math.max(1, Math.ceil(placements.length / COUNSELOR_PLACEMENTS_PAGE_SIZE))) - 1) * COUNSELOR_PLACEMENTS_PAGE_SIZE,
+                  Math.min(page, Math.max(1, Math.ceil(placements.length / COUNSELOR_PLACEMENTS_PAGE_SIZE))) * COUNSELOR_PLACEMENTS_PAGE_SIZE,
+                )}
                 rowKey={(p) => p.id}
                 minWidth={720}
                 mobile="cards"
+                pagination={{
+                  page: Math.min(page, Math.max(1, Math.ceil(placements.length / COUNSELOR_PLACEMENTS_PAGE_SIZE))),
+                  pageSize: COUNSELOR_PLACEMENTS_PAGE_SIZE,
+                  totalItems: placements.length,
+                  onChange: setPage,
+                  label: 'Counselor placements pagination',
+                }}
                 cardRender={(p) => (
                   <div className="wa-kit-card wa-kit-card--sm">
                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>

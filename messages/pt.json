@@ -4857,7 +4857,7 @@
         "invalid_request": "Não foi possível ler sua resposta. Tente novamente.",
         "attempt_cap": "Limite diário de tentativas atingido para esta missão. Faça uma pausa e volte amanhã.",
         "coach_unavailable": "Nosso coach não está disponível agora. Sua resposta não foi avaliada. Tente novamente em alguns minutos.",
-        "save_failed": "Não foi possível salvar seu resultado. Sua missão ainda não está marcada como aprovada. Tente novamente.",
+        "save_failed": "Não foi possível confirmar seu resultado. Confira o status da missão antes de tentar novamente.",
         "server_error": "Algo deu errado do nosso lado. Sua resposta não foi avaliada. Tente novamente."
       }
     },

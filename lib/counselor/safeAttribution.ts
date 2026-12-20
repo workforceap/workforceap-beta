@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db/prisma';
-import { crossTenantOK, withTenantScope } from '@/lib/tenant/withTenantScope';
+import { crossTenantOK } from '@/lib/tenant/withTenantScope';
 
 export const TEAM_COUNSELOR_ATTRIBUTION = 'our WorkforceAP counselor team';
 
@@ -97,36 +97,22 @@ export function resolveAttributionFromFacts(facts: {
  */
 export async function resolveSafeCounselorAttribution(
   memberId: string,
-  opts: { explicitActorUserId?: string } = {},
+  opts: { explicitActorUserId?: string; organizationId?: string } = {},
 ): Promise<CounselorAttribution> {
   const member = await crossTenantOK(() => prisma.user.findUnique({
-    where: { id: memberId },
+    where: { id: memberId, deletedAt: null, ...(opts.organizationId ? { organizationId: opts.organizationId } : {}) },
     select: { id: true, organizationId: true },
   }));
   if (!member) return teamCounselorAttribution();
 
-  // If a human counselor/admin explicitly clicked Approve/Send in the HITL UI,
-  // verify they are active in the same org and attribute to them.
-  if (opts.explicitActorUserId) {
-    const actor = await withTenantScope(member.organizationId, (db) => db.user.findFirst({
-      where: {
-        id: opts.explicitActorUserId,
-        organizationId: member.organizationId,
-        deletedAt: null,
-      },
-      select: { id: true, fullName: true },
-    }));
-    if (actor?.fullName?.trim()) {
-      return namedCounselorAttribution(actor.fullName, actor.id);
-    }
-  }
-
   const assignment = await prisma.counselorAssignment.findFirst({
     where: {
       memberId,
+      member: { organizationId: member.organizationId, deletedAt: null },
       active: true,
       counselor: {
         active: true,
+        ...(opts.explicitActorUserId ? { userId: opts.explicitActorUserId } : {}),
         user: {
           organizationId: member.organizationId,
           deletedAt: null,

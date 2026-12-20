@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
 import { getUser } from '@/lib/auth/server';
 import { isAdmin } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
@@ -49,9 +50,10 @@ export const POST = withApiGuc(async (request: NextRequest, { params }: Props) =
       where: { id: memberId, deletedAt: null, organizationId: orgId },
       select: {
         id: true,
+        organizationId: true,
         enrolledProgram: true,
         courseEnrollments: {
-          select: { programSlug: true, curriculumVersion: true, isPrimary: true },
+          select: { organizationId: true, programSlug: true, curriculumVersion: true, isPrimary: true },
           orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
         },
       },
@@ -60,9 +62,10 @@ export const POST = withApiGuc(async (request: NextRequest, { params }: Props) =
       return NextResponse.json({ error: 'Member not found' }, { status: 404 });
     }
 
+    const { enrolledProgram, enrollments } = currentOrganizationEnrollments(member);
     const assignment = resolveSkillMissionAssignment({
-      enrolledProgram: member.enrolledProgram,
-      enrollments: member.courseEnrollments,
+      enrolledProgram,
+      enrollments,
       requestedProgramSlug: parsed.data.programSlug,
     });
     if (!assignment || !programSlugsEquivalent(assignment.programSlug, parsed.data.programSlug)) {

@@ -1,3 +1,6 @@
+'use client';
+
+import { useState } from 'react';
 import { Token, type TokenColor } from '@astryxdesign/core/Token';
 import {
   DesignSurface,
@@ -55,6 +58,11 @@ export function PlacementSurveysKit({
   responseRate,
   stillEmployedRate,
 }: PlacementSurveysKitProps) {
+  const SURVEYS_PAGE_SIZE = 20;
+  const [page, setPage] = useState(1);
+  const safePage = Math.min(page, Math.max(1, Math.ceil(rows.length / SURVEYS_PAGE_SIZE)));
+  const pagedRows = rows.slice((safePage - 1) * SURVEYS_PAGE_SIZE, safePage * SURVEYS_PAGE_SIZE);
+
   const kpis: KpiItem[] = [
     { label: 'Sent', value: sent },
     { label: 'Completed', value: completed },
@@ -114,10 +122,17 @@ export function PlacementSurveysKit({
 
       <DataTable<PlacementSurveyRow>
         columns={columns}
-        rows={rows}
+        rows={pagedRows}
         rowKey={(row) => row.id}
         minWidth={560}
         mobile="cards"
+        pagination={{
+          page: safePage,
+          pageSize: SURVEYS_PAGE_SIZE,
+          totalItems: rows.length,
+          onChange: setPage,
+          label: 'Placement surveys pagination',
+        }}
         cardRender={(row) => (
           <div className="wa-kit-card wa-kit-card--sm">
             <div

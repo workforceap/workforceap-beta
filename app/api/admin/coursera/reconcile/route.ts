@@ -78,6 +78,9 @@ async function loadMembers(orgId: string, limit: number, offset: number) {
       where, orderBy: { id: 'asc' }, skip: offset, take: limit,
       select: {
         id: true, fullName: true, email: true, enrolledProgram: true, courseraEnrollmentApproved: true,
+        // Only use the count to distinguish true legacy accounts from transfers.
+        // Never read another organization's enrollment details into this report.
+        _count: { select: { courseEnrollments: true } },
         courseEnrollments: {
           where: { organizationId: orgId },
           select: { programSlug: true, curriculumVersion: true, isPrimary: true },
@@ -210,7 +213,9 @@ async function handle(request: NextRequest) {
     const roster = await readRoster(orgId, request);
     const { matches, conflicts } = await matchRoster(orgId, roster.users, members);
     const rows = members.map((user) => assessIntegrationHealth({
-      user,
+      user: user.courseEnrollments.length === 0 && user._count.courseEnrollments > 0
+        ? { ...user, enrolledProgram: null }
+        : user,
       membership: matches.get(user.id) ?? null,
       identityConflict: conflicts.has(user.id),
       coverage: roster.coverage,

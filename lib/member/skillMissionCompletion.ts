@@ -1,3 +1,4 @@
+import { matchesLearnerTrack } from '@/lib/coursera/scopedLearnerProgress';
 import 'server-only';
 
 import { prisma } from '@/lib/db/prisma';
@@ -5,6 +6,7 @@ import { getDiscoveredProgram } from '@/lib/content/programs';
 import { normalizeCourseraCourseId } from '@/lib/content/programCurriculumManifest';
 import { isProgramLevelCourseraId } from '@/lib/content/coursera/learningPaths';
 import { programSlugReadCandidates } from '@/lib/content/programSlug';
+import { latestProviderCourses } from '@/lib/member/missionCourseUnlock';
 import { fetchLearnerProgressFromB4B } from '@/lib/coursera/learnerProgress';
 import {
   courseraCourseIdReadCandidates,
@@ -36,14 +38,15 @@ async function checkB4BCompletedWithTimeout(args: {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const b4b = await Promise.race([
-      fetchLearnerProgressFromB4B(args.userEmail, { programId: courseraProgramId }),
+      fetchLearnerProgressFromB4B(args.userEmail, { programId: courseraProgramId, programSlug: args.programSlug }),
       new Promise<null>((resolve) => {
         timer = setTimeout(() => resolve(null), args.timeoutMs);
       }),
     ]);
     if (!b4b) return false;
     for (const [contentId, entry] of b4b.entries()) {
-      if (targetIds.has(normalizeCourseraCourseId(contentId)) && entry.isCompleted === true) {
+      if (matchesLearnerTrack(args.programSlug, entry) && entry.programId === courseraProgramId
+          && targetIds.has(normalizeCourseraCourseId(contentId)) && entry.isCompleted === true) {
         return true;
       }
     }
@@ -65,6 +68,7 @@ async function checkB4BCompletedWithTimeout(args: {
  */
 export async function isSkillMissionCourseUnlocked(args: {
   userId: string;
+  organizationId: string | null;
   programSlug: string;
   resolvedMission: Pick<ResolvedSkillMission, 'unlockSlugs' | 'unlockCourseraCourseIds'>;
   userEmail?: string | null;
@@ -72,14 +76,15 @@ export async function isSkillMissionCourseUnlocked(args: {
   b4bTimeoutMs?: number;
 }): Promise<boolean> {
   const programCandidates = programSlugReadCandidates(args.programSlug);
-  const idCandidates = courseraCourseIdReadCandidates(args.resolvedMission.unlockCourseraCourseIds);
+  const idCandidates = courseraCourseIdReadCandidates(normalizeIds(args.resolvedMission.unlockCourseraCourseIds));
 
-  // 1. Canonical CourseProgress by unlockSlugs (fast path, preserves existing query shape)
+  // A reused slug must not override a conflicting provider ID.
   const bySlug = await prisma.$transaction((tx) => tx.courseProgress.findFirst({
     where: {
       userId: args.userId,
       programSlug: { in: programCandidates },
       courseSlug: { in: args.resolvedMission.unlockSlugs },
+      OR: [{ courseId: null }, { courseId: '' }],
       status: 'COMPLETED',
     },
     select: { id: true },
@@ -100,35 +105,28 @@ export async function isSkillMissionCourseUnlocked(args: {
     if (byCourseId) return true;
   }
 
-  // 3. Raw CourseraCourseProgress (catches synced Coursera completions not yet promoted to CourseProgress)
-  const hasCourseraTable = typeof prisma.courseraCourseProgress?.findFirst === 'function';
-  if (hasCourseraTable && (idCandidates.length > 0 || args.resolvedMission.unlockSlugs.length > 0)) {
-    const orFilters: Array<Record<string, unknown>> = [];
-    if (idCandidates.length > 0) {
-      orFilters.push({ courseraCourseId: { in: idCandidates } });
-    }
-    if (args.resolvedMission.unlockSlugs.length > 0) {
-      orFilters.push({ courseraCourseSlug: { in: args.resolvedMission.unlockSlugs } });
-    }
-    const rawCoursera = await prisma.$transaction((tx) =>
-      typeof tx.courseraCourseProgress?.findFirst === 'function'
-        ? tx.courseraCourseProgress.findFirst({
-            where: {
-              userId: args.userId,
-              programSlug: { in: programCandidates },
-              isCompleted: true,
-              isRemovedFromProgram: false,
-              OR: orFilters,
-            },
-            select: { id: true },
-          })
-        : Promise.resolve(null),
-    );
-    if (rawCoursera) return true;
+  // Keep removals and partial rows in the read: the newest snapshot wins.
+  if (args.organizationId && idCandidates.length > 0) {
+    const raw = await prisma.$transaction((tx) => tx.courseraCourseProgress.findMany({
+      where: {
+        userId: args.userId,
+        organizationId: args.organizationId,
+        programSlug: { in: programCandidates },
+        courseraCourseId: { in: idCandidates },
+      },
+      orderBy: [{ lastSyncedAt: 'desc' }, { id: 'desc' }],
+      select: {
+        programSlug: true, collectionId: true, courseraCourseId: true,
+        isCompleted: true, isRemovedFromProgram: true,
+      },
+    }));
+    const latest = latestProviderCourses(args.programSlug, raw);
+    if ([...latest.values()].some((row) => row.isCompleted && !row.isRemovedFromProgram)) return true;
+    if (latest.size) return false;
   }
 
   // 4. Optional cached/best-effort B4B fallback with strict timeout (never blocks slow routes)
-  if (args.allowB4BFallback && args.userEmail?.trim() && args.resolvedMission.unlockCourseraCourseIds.length > 0) {
+  if (args.organizationId && args.allowB4BFallback && args.userEmail?.trim() && args.resolvedMission.unlockCourseraCourseIds.length > 0) {
     return checkB4BCompletedWithTimeout({
       userEmail: args.userEmail.trim(),
       programSlug: args.programSlug,

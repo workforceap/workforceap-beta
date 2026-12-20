@@ -24,9 +24,13 @@ export interface AtRiskScore {
   recommendedAction: string;
 }
 
+export const VERIFIED_INACTIVITY_FACTOR = {
+  name: 'NO_LOGIN_14_DAYS', weight: 40, description: 'No login in 14 days',
+} as const;
+
 const FACTORS = {
   NO_LOGIN_7_DAYS: { weight: 25, description: 'No login in 7 days' },
-  NO_LOGIN_14_DAYS: { weight: 40, description: 'No login in 14 days' },
+  NO_LOGIN_14_DAYS: VERIFIED_INACTIVITY_FACTOR,
   NO_COURSE_ACTIVITY_7_DAYS: { weight: 15, description: 'No course activity in 7+ days' },
   NO_COURSE_ACTIVITY_14_DAYS: { weight: 25, description: 'No course activity in 14+ days' },
   NO_COURSE_ACTIVITY_30_DAYS: { weight: 35, description: 'No course activity in 30+ days' },
@@ -146,7 +150,7 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
 
   if (daysSinceLogin >= 14) {
     score += FACTORS.NO_LOGIN_14_DAYS.weight;
-    factors.push({ ...FACTORS.NO_LOGIN_14_DAYS, name: 'NO_LOGIN_14_DAYS' });
+    factors.push({ ...FACTORS.NO_LOGIN_14_DAYS });
   } else if (daysSinceLogin >= 7) {
     score += FACTORS.NO_LOGIN_7_DAYS.weight;
     factors.push({ ...FACTORS.NO_LOGIN_7_DAYS, name: 'NO_LOGIN_7_DAYS' });

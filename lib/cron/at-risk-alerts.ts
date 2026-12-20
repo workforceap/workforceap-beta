@@ -241,7 +241,7 @@ export async function runMemberRetentionNudges(pacer: BulkEmailCronPacer): Promi
     // signals before queueing HITL outreach or sending any automated check-in.
     let trueInactivity;
     try {
-      trueInactivity = await classifyMemberTrueInactivity(member.id);
+      trueInactivity = await classifyMemberTrueInactivity(member.id, { organizationId: member.organizationId });
     } catch (err) {
       console.error(`[retention-nudges] true inactivity check failed for ${member.id}:`, err);
       return { suppressedSyncUnverified: true };
@@ -261,40 +261,13 @@ export async function runMemberRetentionNudges(pacer: BulkEmailCronPacer): Promi
       try {
         const queued = await queueHitlOutreachCandidate({
           userId: member.id,
+          organizationId: member.organizationId,
           proposedKind: choice.kind,
           classification: trueInactivity,
           source: 'at_risk_alerts',
           tier: choice.tier === 'red' ? 'red' : 'yellow',
         });
         if (queued.queued) {
-          // Ensure an open/acknowledged AtRiskAlert exists so the queued HITL
-          // outreach row is actually visible on /counselor/at-risk.
-          try {
-            const existingAlert = await prisma.atRiskAlert.findFirst?.({
-              where: {
-                userId: member.id,
-                status: { in: ['open', 'acknowledged'] },
-              },
-              select: { id: true },
-            });
-            if (!existingAlert && prisma.atRiskAlert.create) {
-              await prisma.atRiskAlert.create({
-                data: {
-                  userId: member.id,
-                  score: choice.tier === 'red' ? THRESHOLDS.CRITICAL : THRESHOLDS.HIGH,
-                  factors: trueInactivity.reasons.map((description) => ({
-                    name: 'TRUE_INACTIVITY_VERIFIED',
-                    weight: choice.tier === 'red' ? THRESHOLDS.CRITICAL : THRESHOLDS.HIGH,
-                    description,
-                  })) as any,
-                  status: 'open',
-                },
-              });
-            }
-          } catch (alertErr) {
-            console.error(`[retention-nudges] ensure alert failed for ${member.id}:`, alertErr);
-          }
-
           const assignment = member.counselorAssignments[0]?.counselor;
           if (assignment?.userId && assignment.user?.organizationId === member.organizationId) {
             queuedByCounselorUserId.set(

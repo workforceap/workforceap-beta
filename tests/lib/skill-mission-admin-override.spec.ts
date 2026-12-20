@@ -57,6 +57,7 @@ describe('admin skill-checkpoint override (recordMissionResult)', () => {
       eventName: 'skill_mission_passed',
       entityType: 'skill_checkpoint',
       entityId: KEY,
+      metadata: { adminOverride: true },
     });
     // The lock is taken before the verdict is read, so two overrides cannot both see "no pass".
     expect(vi.mocked(prisma.$executeRaw).mock.invocationCallOrder[0]).toBeLessThan(

@@ -34,6 +34,7 @@ import MobileBottomNav from '@/components/MobileBottomNav';
 import MemberPortalTopNav from './MemberPortalTopNav';
 import MemberBottomTabs from './MemberBottomTabs';
 import GlobalSearch from './GlobalSearch';
+import PortalQuickJump from './PortalQuickJump';
 import type { PortalSwitcherRole } from '@/lib/auth/portalRoleSwitcher';
 import type { TourKey } from '@/lib/tours/registry';
 import type { MemberShellIdentity } from '@/lib/member/memberIdentity';
@@ -620,6 +621,9 @@ export default function WorkspaceShell({
           >
             <Menu size={22} strokeWidth={2} aria-hidden />
           </button>
+          <span className="workspace-header-brand-mark" aria-hidden>
+            <ShieldHalf size={15} />
+          </span>
           <div className="workspace-shell-brand-block">
             <Link href={firstHref} prefetch={false} className="workspace-shell-brand">
               WorkforceAP
@@ -685,6 +689,15 @@ export default function WorkspaceShell({
           ) : null}
           {/* Global search for admin now lives in the command rail (see
               workspace-sidebar-search below), matching the admin-full mockup. */}
+          {/* Quick jump (⌘K / Ctrl+K) on Member desktop header (since Member's left rail starts compact at 72px) */}
+          {portalRole === 'member' && !previewMode && !readOnlyAudit ? (
+            <PortalQuickJump
+              portalRole="member"
+              navItems={navItems}
+              translateLabel={translateLabel}
+              variant="header"
+            />
+          ) : null}
           <PortalHeaderActions
             badges={badges}
             hidePublicSite={Boolean(marketingSiteHref)}
@@ -776,24 +789,21 @@ export default function WorkspaceShell({
         >
           <div className="workspace-sidebar-inner">
             <div className="workspace-sidebar-toolbar">
-              {portalRole === 'admin' ? (
-                /* Branded admin command-rail header (matches admin-full mockup:
-                   shield tile + product + "Admin · {org}"). Collapses to just
-                   the mark when the rail is collapsed. */
-                <div className="workspace-sidebar-brand" title={`Admin · ${contextLabel}`}>
-                  <span className="workspace-sidebar-brand-mark" aria-hidden>
-                    <ShieldHalf size={16} />
-                  </span>
-                  {!isCollapsedDesktop ? (
-                    <span className="workspace-sidebar-brand-text">
-                      <span className="workspace-sidebar-brand-name">WorkforceAP</span>
-                      <span className="workspace-sidebar-brand-sub">{translateLabel(workspaceLabel)}</span>
+              <div className="workspace-sidebar-brand" title={`WorkforceAP · ${contextLabel}`}>
+                <span className="workspace-sidebar-brand-mark" aria-hidden>
+                  <ShieldHalf size={16} />
+                </span>
+                {!isCollapsedDesktop ? (
+                  <span className="workspace-sidebar-brand-text">
+                    <span className="workspace-sidebar-brand-name">WorkforceAP</span>
+                    <span className="workspace-sidebar-brand-sub">
+                      {mounted && !wide && hasTabs && activeTab
+                        ? translateLabel(NAV_TAB_META[activeTab].label)
+                        : translateLabel(workspaceLabel)}
                     </span>
-                  ) : null}
-                </div>
-              ) : (
-                <div className="workspace-sidebar-label">{mounted && !wide && hasTabs && activeTab ? translateLabel(NAV_TAB_META[activeTab].label) : translateLabel(workspaceLabel)}</div>
-              )}
+                  </span>
+                ) : null}
+              </div>
               {wide || !mounted ? (
                 <button
                   type="button"
@@ -815,11 +825,20 @@ export default function WorkspaceShell({
                 </button>
               )}
             </div>
-            {/* In-rail admin search — matches the mockup's "Search admin…" placement.
-                Hidden when the desktop rail is collapsed. */}
+            {/* In-rail search / quick-jump across Admin, Counselor, Partner, and Employer rails. */}
             {portalRole === 'admin' && !isCollapsedDesktop ? (
               <div className="workspace-sidebar-search">
                 <GlobalSearch />
+              </div>
+            ) : portalRole !== 'admin' && portalRole !== 'member' && !previewMode && !readOnlyAudit ? (
+              <div className="workspace-sidebar-search" style={isCollapsedDesktop ? { display: 'none' } : undefined}>
+                <PortalQuickJump
+                  portalRole={portalRole}
+                  navItems={navItems}
+                  translateLabel={translateLabel}
+                  hideTrigger={isCollapsedDesktop}
+                  variant="rail"
+                />
               </div>
             ) : null}
             <nav id="workspace-sidebar-nav" tabIndex={-1} aria-label={`${translateLabel(workspaceLabel)} navigation`} className="workspace-sidebar-nav">

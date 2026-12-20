@@ -61,6 +61,12 @@ describe('persisted risk selection contract', () => {
     expect(query.sql).toContain('COUNT(*)::int FROM members');
     expect(query.sql).toContain('u.deleted_at IS NULL');
     expect(query.sql).toContain('MAX(e.created_at)');
+    expect(query.sql).toContain("e.metadata->>'adminOverride' IS DISTINCT FROM 'true'");
+    expect(query.values).toEqual(expect.arrayContaining([
+      'weekly_recap_generated', 'course_kickoff_email_sent', 'message_sla_escalated',
+      'certification_celebration_sent', 'application_approved', 'counselor_inbox_zero_contacted',
+    ]));
+    expect(query.values).not.toContain('weekly_recap_viewed');
     expect(query.sql).not.toContain('COALESCE(last_event');
     expect(query.sql).not.toContain('stale_training');
     expect(query.sql).not.toContain('coursera_enrollment_approved');
@@ -89,7 +95,12 @@ describe('persisted risk selection contract', () => {
 
   it('retains explicit platform scope without accidental tenant widening', async () => {
     await loadPersistedAtRiskMembers({ platform: true }, { limit: 100 });
-    expect(riskQueries()[0].sql).not.toContain('organization_id');
+    const sql = riskQueries()[0].sql;
+    // A platform-wide view still joins evidence only to its owner's organization.
+    for (const alias of ['ce', 'ccp', 'cbp']) {
+      expect(sql).toContain(`${alias}.organization_id = u.organization_id`);
+    }
+    expect(sql.replace(/(?:ce|ccp|cbp)\.organization_id = u\.organization_id/g, '')).not.toContain('organization_id');
   });
 
   it('only includes resolved cases when explicitly requesting history', async () => {

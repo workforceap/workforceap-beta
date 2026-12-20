@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { Lock, CheckCircle2, RotateCcw, Flame, Target } from 'lucide-react';
 import { ProgressBar, cx } from '@/components/portal/kit';
+import { KitTablePager } from '@/components/portal/kit/KitTableShell';
 import SkillMissionChallenge from './SkillMissionChallenge';
 import styles from './SkillMissionPanel.module.css';
 
@@ -249,6 +250,9 @@ export default function SkillMissionPanel({
   const t = useTranslations('skillMissions');
   const baseId = useId();
   const [activeMission, setActiveMission] = useState<SkillMissionSummaryItem | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'actionable' | 'passed' | 'locked'>('all');
+  const [page, setPage] = useState(1);
+  const MISSIONS_PAGE_SIZE = 6;
   const titleRefs = useRef(new Map<string, HTMLElement>());
   // After a mission closes its card can change state (ready -> passed), which
   // removes the button that opened it. Keep the mission key and the summary at
@@ -278,6 +282,20 @@ export default function SkillMissionPanel({
   const progressId = `${baseId}-progress`;
   const listId = `${baseId}-list`;
 
+  const actionableCount = summary.readyCount + summary.retryCount;
+  const lockedCount = summary.missions.filter((m) => m.status === 'locked').length;
+  const filteredMissions = summary.missions.filter((m) => {
+    if (statusFilter === 'actionable') return m.status === 'ready' || m.status === 'needs_retry';
+    if (statusFilter === 'passed') return m.status === 'passed';
+    if (statusFilter === 'locked') return m.status === 'locked';
+    return true;
+  });
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filteredMissions.length / MISSIONS_PAGE_SIZE)));
+  const pagedMissions = filteredMissions.slice(
+    (safePage - 1) * MISSIONS_PAGE_SIZE,
+    safePage * MISSIONS_PAGE_SIZE,
+  );
+
   return (
     <>
       <section className={styles.panel} aria-label={hideTitle ? undefined : t('title')}>
@@ -295,7 +313,13 @@ export default function SkillMissionPanel({
                 {t('panel.progressTitle')}
               </SectionHeading>
               <p className="wa-kit-card-sub">
-                {t('panel.progressSummary', { passed: summary.passedCount, total: summary.totalMissions })}
+                {hideTitle && summary.programTitle ? (
+                  <>
+                    <span>{summary.programTitle}</span>
+                    {' · '}
+                  </>
+                ) : null}
+                <span>{t('panel.progressSummary', { passed: summary.passedCount, total: summary.totalMissions })}</span>
               </p>
             </div>
             <span className="wa-kit-card-count">
@@ -333,12 +357,52 @@ export default function SkillMissionPanel({
           ) : null}
         </section>
 
-        <section className={styles.listSection} aria-labelledby={listId}>
-          <SectionHeading id={listId} className="wa-kit-card-title">
-            {t('panel.listHeading')}
-          </SectionHeading>
+        <section className={styles.listSection} aria-labelledby={listId} data-kit-list="">
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+            <SectionHeading id={listId} className="wa-kit-card-title">
+              {t('panel.listHeading')}
+            </SectionHeading>
+            {summary.missions.length > MISSIONS_PAGE_SIZE ? (
+              <div role="group" aria-label="Filter skill missions by status" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {([
+                  { key: 'all', label: `All · ${summary.missions.length}` },
+                  { key: 'actionable', label: `Ready · ${actionableCount}` },
+                  { key: 'passed', label: `Passed · ${summary.passedCount}` },
+                  { key: 'locked', label: `Locked · ${lockedCount}` },
+                ] as const).map((pill) => {
+                  const active = statusFilter === pill.key;
+                  return (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setStatusFilter(pill.key);
+                        setPage(1);
+                      }}
+                      className="wa-kit-focus"
+                      style={{
+                        minHeight: 38,
+                        padding: '0 12px',
+                        borderRadius: 999,
+                        fontSize: 13,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        fontVariantNumeric: 'tabular-nums',
+                        border: `1px solid ${active ? 'var(--wa-accent-fill)' : 'var(--wa-border)'}`,
+                        background: active ? 'var(--wa-accent-fill)' : 'var(--wa-surface)',
+                        color: active ? 'var(--wa-on-accent-control)' : 'var(--wa-text)',
+                      }}
+                    >
+                      {pill.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
           <ul className={styles.list}>
-            {summary.missions.map((mission, index) => {
+            {pagedMissions.map((mission, index) => {
               const titleId = `${baseId}-m${index}`;
               const cardProps: CardProps = {
                 mission,
@@ -364,6 +428,15 @@ export default function SkillMissionPanel({
               );
             })}
           </ul>
+          <KitTablePager
+            pagination={{
+              page: safePage,
+              pageSize: MISSIONS_PAGE_SIZE,
+              totalItems: filteredMissions.length,
+              onChange: setPage,
+              label: 'Skill missions pagination',
+            }}
+          />
         </section>
       </section>
 

@@ -22,6 +22,7 @@ import {
 import { formatPortalDate } from '@/lib/formatDate';
 import AiResultRenderer from '@/components/portal/AiResultRenderer';
 import { colorVar, type KitColor } from '@/components/portal/kit';
+import { KitTablePager } from '@/components/portal/kit/KitTableShell';
 
 const TOOL_ICONS: Record<string, LucideIcon> = {
   job_match_scorer: Target,
@@ -80,13 +81,17 @@ const FILTER_OPTIONS = [
 export default function AIHistoryList({ results, initialFilter = '' }: { results: Result[]; initialFilter?: string }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<string>(initialFilter);
+  const [page, setPage] = useState(1);
+  const HISTORY_PAGE_SIZE = 10;
 
   const filtered = filter
     ? results.filter((r) => r.toolType === filter)
     : results;
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / HISTORY_PAGE_SIZE)));
+  const pagedResults = filtered.slice((safePage - 1) * HISTORY_PAGE_SIZE, safePage * HISTORY_PAGE_SIZE);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+    <div data-kit-list="" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
       {/* Filter row */}
       <div className="wa-kit-card wa-kit-card--sm" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
         <label htmlFor="ai-history-filter" className="wa-kit-field-label" style={{ fontSize: '0.8125rem' }}>
@@ -95,7 +100,7 @@ export default function AIHistoryList({ results, initialFilter = '' }: { results
         <select
           id="ai-history-filter"
           value={filter}
-          onChange={(e) => { setFilter(e.target.value); setExpandedId(null); }}
+          onChange={(e) => { setFilter(e.target.value); setExpandedId(null); setPage(1); }}
           className="wa-kit-focus"
           style={{
             padding: '0.4rem 0.75rem',
@@ -115,7 +120,7 @@ export default function AIHistoryList({ results, initialFilter = '' }: { results
         {filter && (
           <button
             type="button"
-            onClick={() => { setFilter(''); setExpandedId(null); }}
+            onClick={() => { setFilter(''); setExpandedId(null); setPage(1); }}
             className="wa-kit-focus"
             style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--wa-accent)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
           >
@@ -133,7 +138,8 @@ export default function AIHistoryList({ results, initialFilter = '' }: { results
           <p style={{ color: 'var(--wa-muted)', margin: 0 }}>No results for this filter.</p>
         </div>
       ) : (
-        filtered.map((r) => {
+        <>
+        {pagedResults.map((r) => {
           const isExpanded = expandedId === r.id;
           const Icon = TOOL_ICONS[r.toolType] ?? Sparkles;
           const accent = colorVar(TOOL_ACCENT[r.toolType] ?? 'accent');
@@ -220,7 +226,20 @@ export default function AIHistoryList({ results, initialFilter = '' }: { results
               )}
             </div>
           );
-        })
+        })}
+        <KitTablePager
+          pagination={{
+            page: safePage,
+            pageSize: HISTORY_PAGE_SIZE,
+            totalItems: filtered.length,
+            onChange: (next) => {
+              setPage(next);
+              setExpandedId(null);
+            },
+            label: 'AI history pagination',
+          }}
+        />
+        </>
       )}
     </div>
   );

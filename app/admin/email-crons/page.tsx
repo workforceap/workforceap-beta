@@ -166,34 +166,38 @@ export default async function AdminEmailCronsPage({
       .sort()
       .at(-1) ?? null;
 
+    const AI_PROVIDER_LABELS: Record<string, string> = {
+      anthropic: 'Anthropic Claude · Primary (Sonnet 5.5 Ready)',
+      groq: 'Groq · Fast Failover 1',
+      gemini: 'Google Gemini · Failover 2',
+      elevenlabs: 'ElevenLabs · Voice & Coaching',
+    };
     const aiProviders: AIProviderHealthRow[] = getAIProviderHealth().map((item) => ({
-      provider: item.provider,
+      provider: AI_PROVIDER_LABELS[item.provider] ?? item.provider,
       configured: item.configured,
       circuitState: item.configured ? item.circuitState : 'unavailable',
       lastErrorSummary: item.detail ?? null,
     }));
 
     return (
-      <DesignSurface surface="dense">
-        <EmailCronsKit
-          jobs={rows}
-          totalJobs={cronData.length}
-          enabled={enabledCount}
-          failing={failing}
-          lastRun={timeAgo(lastRunIso)}
-          manageable
-          aiProviders={aiProviders}
-          headerAction={<EmailCronActivateAll total={cronData.length} enabled={enabledCount} />}
-          notice={
-            cronSecretMissing ? (
-              <p role="alert" className="wa-kit-card wa-mb-5" style={{ color: 'var(--wa-danger)' }}>
-                CRON_SECRET is not configured, so scheduled and manual runs fail with 401. Add a 32+ character
-                CRON_SECRET in Vercel project settings and redeploy.
-              </p>
-            ) : undefined
-          }
-        />
-      </DesignSurface>
+      <EmailCronsKit
+        jobs={rows}
+        totalJobs={cronData.length}
+        enabled={enabledCount}
+        failing={failing}
+        lastRun={timeAgo(lastRunIso)}
+        manageable
+        aiProviders={aiProviders}
+        headerAction={<EmailCronActivateAll total={cronData.length} enabled={enabledCount} />}
+        notice={
+          cronSecretMissing ? (
+            <p role="alert" className="wa-kit-card wa-mb-5" style={{ color: 'var(--wa-danger)' }}>
+              CRON_SECRET is not configured, so scheduled and manual runs fail with 401. Add a 32+ character
+              CRON_SECRET in Vercel project settings and redeploy.
+            </p>
+          ) : undefined
+        }
+      />
     );
   }
 

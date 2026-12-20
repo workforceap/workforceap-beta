@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/ai/anthropicChat', () => ({ claudeChat: vi.fn() }));
-vi.mock('@/lib/ai/saveResult', () => ({ saveAIToolResult: vi.fn() }));
-vi.mock('@/lib/db/prisma', () => ({ prisma: { aIToolResult: { deleteMany: vi.fn() } } }));
+vi.mock('@/lib/events/track', async (original) => ({ ...await original<typeof import('@/lib/events/track')>(), trackEvent: vi.fn(async () => {}) }));
+vi.mock('@/lib/db/prisma', () => ({ prisma: { aIToolResult: { create: vi.fn() } } }));
 
 import { claudeChat } from '@/lib/ai/anthropicChat';
+import { trackEvent } from '@/lib/events/track';
 import { saveAIToolResult } from '@/lib/ai/saveResult';
 import { prisma } from '@/lib/db/prisma';
 import {
-  discardMissionArtifact,
   evaluateSkillMission,
   MissionEvalUnavailableError,
   saveMissionArtifact,
@@ -54,7 +54,7 @@ describe('evaluateSkillMission', () => {
     const result = await evaluateSkillMission(request());
     expect(result).toMatchObject({ verdict: 'passed', starStory: 'A STAR story.', resumeBullet: 'Fixed a fault.' });
     expect(result).not.toHaveProperty('aiToolResultId');
-    expect(saveAIToolResult).not.toHaveBeenCalled();
+    expect(prisma.aIToolResult.create).not.toHaveBeenCalled();
   });
 
   it('forces a non-pass when the server-graded quiz is below the threshold', async () => {
@@ -79,7 +79,7 @@ describe('evaluateSkillMission', () => {
     vi.mocked(claudeChat).mockResolvedValue('not json at all');
     await expect(evaluateSkillMission(request())).rejects.toBeInstanceOf(MissionEvalUnavailableError);
     expect(claudeChat).toHaveBeenCalledTimes(2);
-    expect(saveAIToolResult).not.toHaveBeenCalled();
+    expect(prisma.aIToolResult.create).not.toHaveBeenCalled();
   });
 
   it('throws the same retryable error when the model returns nothing', async () => {
@@ -99,7 +99,13 @@ describe('evaluateSkillMission', () => {
   });
 });
 
-describe('saveMissionArtifact and discardMissionArtifact', () => {
+describe('saveMissionArtifact', () => {
+  const tx = {
+    $executeRaw: vi.fn(),
+    aIToolResult: { create: vi.fn() },
+    memberEvent: { create: vi.fn() },
+  };
+  const client = tx as unknown as Parameters<typeof saveMissionArtifact>[1];
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -114,27 +120,35 @@ describe('saveMissionArtifact and discardMissionArtifact', () => {
     resumeBullet: 'Fixed a fault.',
   };
 
-  it('saves the story and bullet to the member and returns the row id', async () => {
-    vi.mocked(saveAIToolResult).mockResolvedValue('row-1');
-    await expect(saveMissionArtifact(artifact)).resolves.toBe('row-1');
-    expect(saveAIToolResult).toHaveBeenCalledWith(
-      'user-1',
-      'skill_mission',
-      'Course 1 | program-1 | Analysis, Communication, Troubleshooting',
-      'STAR Story:\nA STAR story.\n\nResume Bullet:\nFixed a fault.',
-    );
+  it('saves the story, bullet and both events on the verdict transaction only', async () => {
+    tx.aIToolResult.create.mockResolvedValue({ id: 'row-1' });
+    await expect(saveMissionArtifact(artifact, client)).resolves.toBe('row-1');
+    expect(tx.aIToolResult.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        userId: 'user-1', toolType: 'skill_mission',
+        inputSummary: 'Course 1 | program-1 | Analysis, Communication, Troubleshooting',
+        output: 'STAR Story:\nA STAR story.\n\nResume Bullet:\nFixed a fault.',
+      }),
+    }));
+    expect(tx.memberEvent.create.mock.calls.map(([query]) => query.data.eventName))
+      .toEqual(['ai_tool_submitted', 'ai_tool_run_completed']);
+    expect(prisma.aIToolResult.create).not.toHaveBeenCalled();
+    expect(trackEvent).not.toHaveBeenCalled();
   });
 
-  it('returns null instead of throwing when the save fails', async () => {
-    vi.mocked(saveAIToolResult).mockRejectedValue(new Error('db down'));
-    await expect(saveMissionArtifact(artifact)).resolves.toBeNull();
+  it('rolls back the optional artifact on a save failure without dropping the pass', async () => {
+    tx.aIToolResult.create.mockRejectedValueOnce(new Error('db down'));
+    await expect(saveMissionArtifact(artifact, client)).resolves.toBeNull();
+    expect(tx.$executeRaw.mock.calls.map(([sql]) => sql[0])).toEqual([
+      'SAVEPOINT mission_artifact', 'ROLLBACK TO SAVEPOINT mission_artifact', 'RELEASE SAVEPOINT mission_artifact',
+    ]);
+    expect(tx.memberEvent.create).not.toHaveBeenCalled();
   });
 
-  it('deletes only that member\'s row, and never throws', async () => {
-    vi.mocked(prisma.aIToolResult.deleteMany).mockResolvedValue({ count: 1 } as never);
-    await discardMissionArtifact('user-1', 'row-1');
-    expect(prisma.aIToolResult.deleteMany).toHaveBeenCalledWith({ where: { id: 'row-1', userId: 'user-1' } });
-    vi.mocked(prisma.aIToolResult.deleteMany).mockRejectedValue(new Error('db down'));
-    await expect(discardMissionArtifact('user-1', 'row-1')).resolves.toBeUndefined();
+  it('leaves ordinary tool saves on the global client with best-effort events', async () => {
+    vi.mocked(prisma.aIToolResult.create).mockResolvedValueOnce({ id: 'row-2' } as never);
+    await expect(saveAIToolResult('user-1', 'skill_mission', 'summary', 'output')).resolves.toBe('row-2');
+    expect(trackEvent).toHaveBeenCalledTimes(2);
+    expect(tx.memberEvent.create).not.toHaveBeenCalled();
   });
 });

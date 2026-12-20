@@ -4,6 +4,7 @@ import { headers } from 'next/headers';
 import { buildPageMetadataAsync } from '@/app/seo';
 import { getUser } from '@/lib/auth/server';
 import { getMemberResumeLoadResult } from '@/lib/member/getMemberResumePlainText';
+import { prisma } from '@/lib/db/prisma';
 import { withDbRetry } from '@/lib/db/withDbRetry';
 import { scoreStructural } from '@/lib/ai/resumeScore';
 import {
@@ -53,10 +54,19 @@ export default async function CareerStudioPage({
     ? (requestedAgent as VoiceStudioAgentKey)
     : undefined;
 
-  const resumeStudio: ResumeStudioData =
+  const [resumeStudio, savedOutputsCount] = await Promise.all([
     initialTab === 'studio'
-      ? await loadResumeStudioData(user.id, readOnlyAudit)
-      : { hasResume: false, loadStatus: 'not-loaded' };
+      ? loadResumeStudioData(user.id, readOnlyAudit)
+      : Promise.resolve<ResumeStudioData>({ hasResume: false, loadStatus: 'not-loaded' }),
+    (async () => {
+      if (readOnlyAudit || typeof prisma.aIToolResult?.count !== 'function') return 0;
+      try {
+        return await prisma.aIToolResult.count({ where: { userId: user.id } });
+      } catch {
+        return 0;
+      }
+    })(),
+  ]);
 
   return (
     <>
@@ -66,7 +76,12 @@ export default async function CareerStudioPage({
       {resumeStudio.loadStatus === 'unavailable' && (
         <span hidden data-portal-error-state="career-studio-resume-load" />
       )}
-      <VoiceStudioKit initialTab={initialTab} initialAgent={initialAgent} resumeStudio={resumeStudio} />
+      <VoiceStudioKit
+        initialTab={initialTab}
+        initialAgent={initialAgent}
+        resumeStudio={resumeStudio}
+        savedOutputsCount={savedOutputsCount}
+      />
     </>
   );
 }

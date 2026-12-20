@@ -65,6 +65,7 @@ describe('Counselor Command Center KPI strip & data-testid contracts', () => {
         status: 'open',
         alertCreatedAt: oldOpen,
         pendingHitlOutreach: {
+          alertId: 'alert-A', queueId: 'decision-A',
           queuedAt: oldOpen,
           proposedKind: 'stuck',
           verdict: 'true_inactivity',
@@ -76,6 +77,7 @@ describe('Counselor Command Center KPI strip & data-testid contracts', () => {
         status: 'open',
         alertCreatedAt: freshOpen,
         pendingHitlOutreach: {
+          alertId: 'alert-B', queueId: 'decision-B',
           queuedAt: freshOpen,
           proposedKind: 'come_back',
           verdict: 'making_progress',
@@ -87,6 +89,7 @@ describe('Counselor Command Center KPI strip & data-testid contracts', () => {
         status: 'acknowledged',
         alertCreatedAt: freshOpen,
         pendingHitlOutreach: {
+          alertId: 'alert-C', queueId: 'decision-C',
           queuedAt: freshOpen,
           proposedKind: 'stuck',
           verdict: 'sync_unverified',
@@ -168,6 +171,7 @@ describe('AI Counselor Co-Pilot Outreach Drawer', () => {
 
     const memberA = makeMember('Alpha', {
       pendingHitlOutreach: {
+        alertId: 'alert-Alpha', queueId: 'decision-Alpha',
         queuedAt: '2026-09-10T00:00:00Z',
         proposedKind: 'stuck',
         verdict: 'true_inactivity',
@@ -221,7 +225,7 @@ describe('AI Counselor Co-Pilot Outreach Drawer', () => {
 
     // Snooze 7d triggers HITL callback
     fireEvent.click(within(drawer).getByRole('button', { name: 'Snooze 7d' }));
-    await waitFor(() => expect(onHitlAction).toHaveBeenCalledWith('alert-Alpha', 'snooze_outreach'));
+    await waitFor(() => expect(onHitlAction).toHaveBeenCalledWith('alert-Alpha', 'snooze_outreach', 'decision-Alpha'));
 
     // Switching row clears Alpha's draft so it cannot leak onto Beta
     fireEvent.click(screen.getByText('Beta@example.test'));

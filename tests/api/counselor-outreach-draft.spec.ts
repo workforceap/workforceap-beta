@@ -74,6 +74,7 @@ describe('POST /api/counselor/outreach-draft', () => {
     mocks.assertStaffCanAccessMemberRecord.mockResolvedValue(true);
     mocks.auditLog.mockResolvedValue(undefined);
     mocks.userFindFirst.mockResolvedValue({
+      organizationId: 'org-1',
       id: 'member-1',
       fullName: 'Maya Lin',
       email: 'maya@example.com',
@@ -147,6 +148,24 @@ describe('POST /api/counselor/outreach-draft', () => {
       }) as never,
     );
     expect(res.status).toBe(404);
+  });
+
+  it('keeps a previous organization program out of the outreach draft', async () => {
+    const programSlug = 'digital-literacy-empowerment-class';
+    mocks.userFindFirst.mockResolvedValueOnce({
+      id: 'member-1', organizationId: 'org-1', enrolledProgram: programSlug,
+      courseEnrollments: [{ organizationId: 'old', programSlug, isPrimary: true, curriculumVersion: 'legacy-v1' }],
+      courseProgress: [{ programSlug, courseSlug: 'private-course', lastActivityAt: new Date() }],
+      courseraCourseProgress: [],
+    });
+    const { POST } = await import('@/app/api/counselor/outreach-draft/route');
+    const res = await POST(new Request('http://localhost/draft', {
+      method: 'POST', body: JSON.stringify({ memberId: 'member-1' }),
+    }) as never);
+    expect(res.status).toBe(404);
+    expect(mocks.loadMemberProgramTrainingView).not.toHaveBeenCalled();
+    expect(mocks.loadSkillMissionSummary).not.toHaveBeenCalled();
+    expect(mocks.claudeChat).not.toHaveBeenCalled();
   });
 
   it('selects modes cleanly from verified signals', async () => {

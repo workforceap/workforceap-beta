@@ -28,7 +28,7 @@ const read = (params = '') => GET(new NextRequest('https://wap.example/api/admin
 const email = 'learner@example.org';
 const portal = {
   id: 'student-a', fullName: 'Taylor', email, enrolledProgram: null, courseEnrollments: [],
-  courseraEnrollmentApproved: false, courseProgress: [],
+  courseraEnrollmentApproved: false, courseProgress: [], _count: { courseEnrollments: 0 },
   courseraCourseProgress: [{
     courseraCourseId: 'Course~ABC', collectionId: null, programSlug: 'unassigned',
     completionTime: new Date('2026-12-16T17:00:00Z'), lastActivityTime: null,
@@ -57,6 +57,17 @@ describe('Integration Health Center', () => {
     expect(body.rows[0].status).toBe('missing-assignment');
     expect(body.rows[0].completed).toBe(1);
     expect(res.headers.get('cache-control')).toContain('no-store');
+  });
+
+  it('suppresses a previous organization’s program after transfer but preserves genuine legacy accounts', async () => {
+    const ref = { ...portal, enrolledProgram: 'cybersecurity-professional-certificate-google' };
+    mocks.find.mockResolvedValueOnce([{ ...ref, _count: { courseEnrollments: 1 } }])
+      .mockResolvedValueOnce([ref]);
+    const transferred = (await (await read()).json()).rows[0];
+    expect(transferred).toMatchObject({ assignment: 'missing', status: 'missing-assignment', program: null });
+    expect(transferred).not.toHaveProperty('_count');
+    const legacy = (await (await read()).json()).rows[0];
+    expect(legacy).toMatchObject({ assignment: 'legacy', status: 'unverified', program: expect.any(String) });
   });
 
   it('rejects unauthenticated, unscoped and non-admin requests before data access', async () => {

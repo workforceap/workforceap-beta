@@ -10,6 +10,7 @@ import { loadValidatedProgramCourses } from '@/lib/coursera/programCourseList';
 import { reconcileProgramProgress } from '@/lib/coursera/progressReconciliation';
 import { scoreScaledToDisplayPercent } from '@/lib/coursera/courseGradeDisplay';
 import { prisma } from '@/lib/db/prisma';
+import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
 import { resolveTrainingProgressAssignment } from '@/lib/member/trainingProgress';
 import { STALE_TRAINING_ACTIVITY_DAYS } from '@/lib/member/trainingStaleness';
 
@@ -80,6 +81,7 @@ export async function loadMemberProgramTrainingView(args: {
       courseEnrollments: {
         orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
         select: {
+          organizationId: true,
           programSlug: true,
           curriculumVersion: true,
           isPrimary: true,
@@ -88,10 +90,10 @@ export async function loadMemberProgramTrainingView(args: {
     },
   });
 
-  const assignment = resolveTrainingProgressAssignment(
-    args.programSlug,
-    userRow?.courseEnrollments ?? [],
-  );
+  if (!userRow) return null;
+  const current = currentOrganizationEnrollments({ ...userRow, enrolledProgram: args.programSlug });
+  if (current.foreignOnly) return null;
+  const assignment = resolveTrainingProgressAssignment(current.enrolledProgram, current.enrollments);
   if (!assignment.programSlug || !assignment.curriculumVersion) return null;
 
   const program = getProgramBySlug(assignment.programSlug);
@@ -101,7 +103,7 @@ export async function loadMemberProgramTrainingView(args: {
   // Resolve the user's organization once so the regulated syllabus/course DB
   // can define Y. The shared Coursera B4B umbrella is only used to validate
   // already-bound ids; it can never replace this per-program list.
-  const validatedCourseList = userRow?.organizationId
+  const validatedCourseList = userRow.organizationId
     ? await loadValidatedProgramCourses({
         organizationId: userRow.organizationId,
         programSlug: program.slug,

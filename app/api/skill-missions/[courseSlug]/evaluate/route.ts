@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
 import { getUser } from '@/lib/auth/server';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { prisma } from '@/lib/db/prisma';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
 import {
-  discardMissionArtifact,
   evaluateSkillMission,
   MissionEvalUnavailableError,
   saveMissionArtifact,
 } from '@/lib/ai/skillMissionEval';
 import {
   commitMissionVerdict,
+  releaseMissionAttempt,
   reserveMissionAttempt,
 } from '@/lib/member/skillMissions';
 import {
@@ -24,6 +25,8 @@ import {
 import { isSkillMissionCourseUnlocked } from '@/lib/member/skillMissionCompletion';
 import type { MissionEvalErrorCode, MissionEvalResponse, MissionResult } from '@/lib/ai/skillMissionEval';
 
+// The provisional mission lease outlives this execution budget.
+export const maxDuration = 300;
 const MAX_ATTEMPTS_PER_DAY = 5;
 
 const MIN_RESPONSE_CHARS = 20;
@@ -59,6 +62,7 @@ export const POST = withApiGuc(
     request: NextRequest,
     context: { params: Promise<{ courseSlug: string }> }
   ) => {
+    let pendingAttempt: Parameters<typeof releaseMissionAttempt>[0] | null = null;
     try {
       // 1. Auth
       const user = await getUser();
@@ -97,16 +101,18 @@ export const POST = withApiGuc(
       const dbUser = await prisma.$transaction((tx) => tx.user.findUnique({
         where: { id: user.id },
         select: {
+          organizationId: true,
           enrolledProgram: true,
           courseEnrollments: {
-            select: { programSlug: true, curriculumVersion: true, isPrimary: true },
+            select: { organizationId: true, programSlug: true, curriculumVersion: true, isPrimary: true },
             orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
           },
         },
       }));
+      const { enrolledProgram, enrollments } = currentOrganizationEnrollments(dbUser);
       const assignment = resolveSkillMissionAssignment({
-        enrolledProgram: dbUser?.enrolledProgram,
-        enrollments: dbUser?.courseEnrollments ?? [],
+        enrolledProgram,
+        enrollments,
         requestedProgramSlug: requestedMission.programSlug,
       });
       if (!assignment) {
@@ -147,6 +153,7 @@ export const POST = withApiGuc(
         userId: user.id,
         programSlug,
         resolvedMission,
+        organizationId: dbUser?.organizationId ?? null,
         userEmail: user.email ?? null,
         allowB4BFallback: true,
         b4bTimeoutMs: 1200,
@@ -162,7 +169,7 @@ export const POST = withApiGuc(
       }, 0);
 
       // 8. Claim an attempt. Under a per-mission lock this enforces the daily
-      //    cap (AI-failed attempts count too) and writes the submission event.
+      //    cap, including in-flight calls, and writes the submission event.
       //    It also says whether the mission is already passed: a passed member
       //    can practise again and get feedback, but never a second pass.
       const reservation = await reserveMissionAttempt({
@@ -174,6 +181,9 @@ export const POST = withApiGuc(
         maxAttempts: MAX_ATTEMPTS_PER_DAY,
         sinceHours: 24,
       });
+      if (reservation.kind === 'unavailable') {
+        return fail('Mission grading is temporarily unavailable. Please try again later.', 503, 'coach_unavailable');
+      }
       if (reservation.kind === 'cap_reached') {
         return fail(
           'Daily attempt limit reached for this mission. Take a break and come back tomorrow.',
@@ -181,9 +191,10 @@ export const POST = withApiGuc(
           'attempt_cap'
         );
       }
+      pendingAttempt = { userId: user.id, missionKey, submissionId: reservation.submissionId };
 
       // 9. Run AI evaluation (throws MissionEvalUnavailableError on AI failure
-      //    — nothing is persisted in that case and the mission stays unpassed)
+      //    - finally releases the reservation if no usable result is returned)
       let evalResult: MissionResult;
       try {
         evalResult = await evaluateSkillMission({
@@ -210,22 +221,10 @@ export const POST = withApiGuc(
         throw evalErr;
       }
 
-      // 10. Store the verdict. A pass is only reported once it is stored: if
-      //     the write fails the member gets a retryable error and the mission
-      //     stays unpassed. A non-pass that fails to store still returns its
-      //     coaching, since it claims nothing the saved state contradicts.
-      const practiceOnly = reservation.alreadyPassed;
-      const aiToolResultId = evalResult.verdict === 'passed' && !practiceOnly
-        ? await saveMissionArtifact({
-            userId: user.id,
-            courseTitle: missionDef.courseTitle,
-            programSlug,
-            skillLabels: missionDef.skillLabels,
-            starStory: evalResult.starStory,
-            resumeBullet: evalResult.resumeBullet,
-          })
-        : null;
-      let committed: Awaited<ReturnType<typeof commitMissionVerdict>> | null = null;
+      // 10. Never return a grade without a durable charge, even for
+      //     non-passing feedback or practice. An uncertain commit must not
+      //     claim a pass failed or remove an artifact that may have committed.
+      let committed: Awaited<ReturnType<typeof commitMissionVerdict>>;
       try {
         committed = await commitMissionVerdict({
           userId: user.id,
@@ -234,20 +233,25 @@ export const POST = withApiGuc(
           curriculumVersion,
           assignedCourseSlug: resolvedMission.assignedCourseSlug,
           result: evalResult,
-          aiToolResultId,
+          submissionId: reservation.submissionId,
+          aiToolResultId: null,
+          saveArtifact: (tx) => saveMissionArtifact({
+            userId: user.id,
+            courseTitle: missionDef.courseTitle,
+            programSlug,
+            skillLabels: missionDef.skillLabels,
+            starStory: evalResult.starStory,
+            resumeBullet: evalResult.resumeBullet,
+          }, tx),
         });
       } catch (recordErr) {
         console.error('[skill-missions/evaluate] commitMissionVerdict failed:', recordErr instanceof Error ? recordErr.message : recordErr);
-        if (aiToolResultId) await discardMissionArtifact(user.id, aiToolResultId);
-        if (evalResult.verdict === 'passed' && !practiceOnly) {
-          return fail('We could not save your result. Your mission is not marked passed yet. Please try again.', 503, 'save_failed');
-        }
+        return fail('We could not confirm your result. Reload your mission before trying again.', 503, 'save_failed');
       }
-      // Already passed, or a parallel request stored the pass first: the stored
-      // pass stands. Return this attempt's feedback as practice and keep only
-      // the first Resume Studio copy.
-      const storedPass = committed?.kind === 'already_passed' ? committed : null;
-      if (storedPass && aiToolResultId) await discardMissionArtifact(user.id, aiToolResultId);
+      if (committed.kind === 'expired') {
+        return fail('This attempt expired. Please try again.', 503, 'save_failed');
+      }
+      pendingAttempt = null;
 
       // 11. Return the evaluation result
       const response: MissionEvalResponse = {
@@ -258,13 +262,24 @@ export const POST = withApiGuc(
         resumeBullet: evalResult.resumeBullet,
         skillsUnlocked: evalResult.skillsUnlocked,
         quizCorrectCount,
-        aiToolResultId: storedPass ? storedPass.aiToolResultId : aiToolResultId,
-        ...(storedPass || practiceOnly ? { alreadyPassed: true } : {}),
+        aiToolResultId: committed.aiToolResultId,
+        ...(committed.kind === 'already_passed' ? { alreadyPassed: true } : {}),
       };
       return NextResponse.json(response);
     } catch (err) {
       console.error('[skill-missions/evaluate] unhandled error:', err instanceof Error ? err.message : err);
       return fail('Something went wrong on our side. Your response was not graded. Please try again.', 500, 'server_error');
+    } finally {
+      if (pendingAttempt) {
+        try {
+          await releaseMissionAttempt(pendingAttempt);
+        } catch (releaseErr) {
+          // Fail closed if storage is unavailable: never refund another call or
+          // hide the original retryable error. A later call still pays the AI
+          // rate limit, independent of this per-mission reservation.
+          console.error('[skill-missions/evaluate] releaseMissionAttempt failed:', releaseErr instanceof Error ? releaseErr.message : releaseErr);
+        }
+      }
     }
   }
 );
