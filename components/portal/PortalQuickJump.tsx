@@ -55,6 +55,7 @@ const ROLE_SHORTCUTS: Record<Exclude<PortalRole, 'admin'>, RoleShortcutSpec[]> =
     { id: 'e-matches', label: 'AI-Matched Candidates', sublabel: 'Browse candidates ranked by program & skill fit', badge: 'AI Match', href: '/employer/matches' },
     { id: 'e-jobs', label: 'Manage Open Roles', sublabel: 'Edit active postings and view applicant volume', badge: 'Roles', href: '/employer/jobs' },
   ],
+  group: [],
 };
 
 export default function PortalQuickJump({
