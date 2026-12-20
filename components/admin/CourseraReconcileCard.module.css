@@ -144,6 +144,18 @@
   font-weight: 600;
 }
 
+.reasonFilter {
+  display: block;
+  width: min(100%, 42rem);
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--wa-border);
+  border-radius: var(--wa-radius-sm);
+  background: var(--wa-surface);
+  color: var(--wa-text);
+  text-overflow: ellipsis;
+}
+
 @media (min-width: 1024px) {
   .identity {
     max-width: 16rem;
