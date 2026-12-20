@@ -77,7 +77,10 @@ describe('at-risk curriculum assignment', () => {
 
     expect(mocks.fetchLearnerProgressFromB4B).toHaveBeenCalledWith(
       'member@example.com',
-      { programId: 'coursera-management-track' },
+      {
+        programId: 'coursera-management-track',
+        programSlug: 'data-analytics-professional-certificate-google',
+      },
     );
     expect(mocks.loadMemberProgramTrainingView).toHaveBeenCalledWith(
       expect.objectContaining({

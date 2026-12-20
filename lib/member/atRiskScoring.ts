@@ -124,6 +124,7 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
       user.email?.trim()
         ? await fetchLearnerProgressFromB4B(user.email, {
             programId: courseraProgramId,
+            programSlug: activeProgramSlug,
           }).catch(() => new Map())
         : new Map();
 
@@ -460,6 +461,7 @@ export async function buildMemberClassificationInput(
     const b4bProgress = user.email?.trim()
       ? await fetchLearnerProgressFromB4B(user.email, {
           programId: courseraProgramId,
+          programSlug: activeProgramSlug,
         }).catch(() => new Map())
       : new Map();
     const trainingView = await loadMemberProgramTrainingView({
