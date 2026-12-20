@@ -7,6 +7,7 @@ import DataTable from '@/components/portal/ui/DataTable';
 import { isAppLocale, type AppLocale } from '@/lib/i18n/config';
 import { formatDate } from '@/lib/i18n/date';
 import { StatusTag } from '@/components/portal/kit';
+import { KitTablePager } from '@/components/portal/kit/KitTableShell';
 import { badgeVariantToKitTone } from '@/lib/ui/statusToneAdapters';
 import type { BadgeVariant } from '@/components/portal/StatusBadge';
 import {
@@ -55,11 +56,12 @@ function downloadCsv(rows: CourseraProvisioningRow[]) {
 }
 
 const controlStyle = {
+  minHeight: '42px',
   padding: '0.5rem 0.75rem',
-  borderRadius: '0.5rem',
-  border: '1px solid var(--outline-variant)',
-  background: 'var(--surface-container-high)',
-  color: 'inherit',
+  borderRadius: 'var(--wa-radius-sm)',
+  border: '1px solid var(--wa-border)',
+  background: 'var(--wa-surface)',
+  color: 'var(--wa-text)',
   fontSize: '0.85rem',
 } as const;
 
@@ -82,6 +84,8 @@ export default function CourseraProvisioningQueueTable({
   const [stateFilter, setStateFilter] = useState<'all' | CourseraProvisioningState>('all');
   const [attentionFilter, setAttentionFilter] = useState<AttentionFilter>('all');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const PROVISIONING_PAGE_SIZE = 25;
 
   const filteredRows = useMemo(() => {
     let list = rows;
@@ -103,24 +107,33 @@ export default function CourseraProvisioningQueueTable({
   }, [rows, programFilter, stateFilter, attentionFilter, search]);
 
   const hasFilters = programFilter !== 'all' || stateFilter !== 'all' || attentionFilter !== 'all' || search !== '';
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filteredRows.length / PROVISIONING_PAGE_SIZE)));
+  const pageStart = (safePage - 1) * PROVISIONING_PAGE_SIZE;
+  const pagedRows = filteredRows.slice(pageStart, pageStart + PROVISIONING_PAGE_SIZE);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       <div
-        className="content-card"
-        style={{ padding: '0.75rem 1rem', display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}
+        className="wa-kit-card wa-kit-card--sm"
+        style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}
       >
         <input
           type="text"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
           placeholder="Search by name or email…"
           aria-label="Search by name or email"
           style={{ ...controlStyle, flex: 1, minWidth: '12rem' }}
         />
         <select
           value={programFilter}
-          onChange={(e) => setProgramFilter(e.target.value)}
+          onChange={(e) => {
+            setProgramFilter(e.target.value);
+            setPage(1);
+          }}
           aria-label="Filter by program"
           style={controlStyle}
         >
@@ -133,7 +146,10 @@ export default function CourseraProvisioningQueueTable({
         </select>
         <select
           value={stateFilter}
-          onChange={(e) => setStateFilter(e.target.value as 'all' | CourseraProvisioningState)}
+          onChange={(e) => {
+            setStateFilter(e.target.value as 'all' | CourseraProvisioningState);
+            setPage(1);
+          }}
           aria-label="Filter by Coursera state"
           style={controlStyle}
         >
@@ -146,7 +162,10 @@ export default function CourseraProvisioningQueueTable({
         </select>
         <select
           value={attentionFilter}
-          onChange={(e) => setAttentionFilter(e.target.value as AttentionFilter)}
+          onChange={(e) => {
+            setAttentionFilter(e.target.value as AttentionFilter);
+            setPage(1);
+          }}
           aria-label="Filter by attention"
           style={controlStyle}
         >
@@ -164,12 +183,15 @@ export default function CourseraProvisioningQueueTable({
       </div>
 
       <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--color-on-surface-variant)' }}>
-        Showing {filteredRows.length} of {rows.length} member{rows.length === 1 ? '' : 's'} · snapshot{' '}
-        {new Date(generatedAt).toLocaleString()} · rows needing attention sort first.
+        {filteredRows.length > PROVISIONING_PAGE_SIZE
+          ? `Showing ${pageStart + 1}–${Math.min(pageStart + PROVISIONING_PAGE_SIZE, filteredRows.length)} of ${filteredRows.length} (${rows.length} total)`
+          : `Showing ${filteredRows.length} of ${rows.length} member${rows.length === 1 ? '' : 's'}`}{' '}
+        · snapshot {new Date(generatedAt).toLocaleString()} · rows needing attention sort first.
       </p>
 
+      <div data-kit-list="">
       <DataTable
-        rows={filteredRows}
+        rows={pagedRows}
         rowKey={(row) => row.memberId}
         variant="admin"
         density="compact"
@@ -325,6 +347,16 @@ export default function CourseraProvisioningQueueTable({
           },
         ]}
       />
+      <KitTablePager
+        pagination={{
+          page: safePage,
+          pageSize: PROVISIONING_PAGE_SIZE,
+          totalItems: filteredRows.length,
+          onChange: setPage,
+          label: 'Coursera provisioning pagination',
+        }}
+      />
+      </div>
     </div>
   );
 }

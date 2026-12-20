@@ -471,96 +471,8 @@ export function MemberHomeKit({
             ) : null}
           </div>
 
-          {/* ───────── Main column: what to do ───────── */}
+          {/* ───────── Main column: career track hero -> this week -> path to getting hired -> readiness ───────── */}
           <div className="wa-kit-home-grid__main">
-            {/* This week: one card, ordered task rows. Today's action first, then
-                only the rows that apply to this member. */}
-            <section className="wa-kit-card wa-kit-card--flush" aria-labelledby="member-this-week-heading">
-              <div className="wa-kit-card__head wa-kit-card__head--ruled">
-                <h2 id="member-this-week-heading" className="wa-kit-card-title">{t('home.thisWeek')}</h2>
-                {stepCount > 0 ? <span className="wa-kit-card-count">{t('home.stepCount', { count: stepCount })}</span> : null}
-              </div>
-              {stepCount > 0 ? (
-                <ol className="wa-kit-task-list" aria-label={t('home.stepsLabel')}>
-                  {/* Today's next-best action. Navigation does not complete a
-                      persisted suggestion; completion is recorded separately. */}
-                  <MemberDoThisNextCard action={doThisNext} variant="row" rowState={rowStateFor('today')} previewOnly={previewOnly} />
-
-                  {/* Post-offer rows, each only when it applies: confirm an accepted
-                      offer (writes a member-reported placement and alerts the
-                      counselor), then the First 90 Days check-in (a trouble report
-                      escalates to the counselor). Both call their own server actions. */}
-                  {jobOffers.length > 0 ? (
-                    <ErrorBoundary>
-                      <PlacementConfirmationStrip offers={jobOffers} variant="row" rowState={rowStateFor('offer')} previewOnly={previewOnly} />
-                    </ErrorBoundary>
-                  ) : null}
-                  {first90 ? (
-                    <ErrorBoundary>
-                      <First90DaysCard {...first90} variant="row" rowState={rowStateFor('first90')} previewOnly={previewOnly} />
-                    </ErrorBoundary>
-                  ) : null}
-
-                  {/* The WIOA preassessment while it is pending. Members were not
-                      finding it (ops 10/8/26), so it is a row, not a footer link. */}
-                  {showPreassessment ? (
-                    <MemberTaskLinkRow
-                      href={preassessmentHref}
-                      state={rowStateFor('preassessment')}
-                      testId="member-preassessment-row"
-                      title={t('home.preassessmentTitle')}
-                      sub={t('home.preassessmentSub')}
-                      cta={t('home.start')}
-                    />
-                  ) : null}
-
-                  {remainingUpNext.length > 0 || recommendedTool ? (
-                    <li className={styles.moreStepsDisclosure}>
-                      <details>
-                        <summary className="wa-kit-focus">{tDisclosure('moreThisWeek')}</summary>
-                        <ol aria-label={t('home.stepsLabel')}>
-                          {remainingUpNext.map((action) => (
-                            <MemberTaskLinkRow
-                              key={action.id}
-                              href={resolveMemberProgramHref(action.href)}
-                              state={rowStateFor(`up-${action.id}`)}
-                              title={action.title}
-                              sub={action.body}
-                              cta={action.cta}
-                            />
-                          ))}
-                          {recommendedTool ? (
-                            <MemberTaskLinkRow
-                              href={recommendedTool.href}
-                              state={rowStateFor('tool')}
-                              testId="recommended-tool"
-                              dataAttrs={{ 'data-tool': recommendedTool.slug }}
-                              title={tTools('tryNext', { title: recommendedTool.title })}
-                              sub={recommendedTool.body}
-                              cta={recommendedTool.cta}
-                            />
-                          ) : null}
-                        </ol>
-                      </details>
-                    </li>
-                  ) : null}
-                </ol>
-              ) : (
-                <p className={styles.noSteps}>{t('home.noSteps')}</p>
-              )}
-            </section>
-
-            {/* Keep the resume-to-consultation handoff visible with its saved
-                evidence, while its confirmation guidance remains disclosed. */}
-            <MemberHandoffSummary
-              evidence={handoff}
-              messagesHref={advisor?.messagingHref}
-              resumeStudioHref={resumeStudioHref}
-              resumeReturnAction={resumeReturnAction}
-              resumeDraftOwnerToken={resumeDraftOwnerToken}
-              showResumeAction={doThisNext?.href.split('?')[0] !== resumeStudioHref.split('?')[0]}
-            />
-
             {!programTitle && ungatedDigitalBasicsHref ? (
               <div className={cx('wa-kit-card', styles.basicsCard)}>
                 <p className={styles.basicsEyebrow}>{t('home.basicsEyebrow')}</p>
@@ -575,8 +487,9 @@ export function MemberHomeKit({
               </div>
             ) : null}
 
-            {/* Certification path: segmented module progress. */}
-            <section className="wa-kit-card wa-kit-cert-path" aria-labelledby="member-cert-path-heading">
+            {/* Certification path hero: WorkforceAP Career Track momentum & module progress. */}
+            <section className={cx('wa-kit-card wa-kit-cert-path', styles.certHero)} aria-labelledby="member-cert-path-heading">
+              <p className={styles.certEyebrow}>Workforce Advancement Project · Career Track</p>
               <div className="wa-kit-card__head">
                 <h2 id="member-cert-path-heading" className="wa-kit-card-title">{t('home.certPathTitle')}</h2>
                 <a href={programHref} className="wa-kit-card-link wa-kit-focus">{t('home.openPlan')}</a>
@@ -591,7 +504,7 @@ export function MemberHomeKit({
                 </div>
               ) : null}
               <div className={styles.certTop}>
-                <ProgressRing pct={pct} size={76} tone={pct >= 100 ? 'ok' : undefined} label={t('home.courseCompletion')} />
+                <ProgressRing pct={pct} size={84} tone={pct >= 100 ? 'ok' : undefined} label={t('home.courseCompletion')} />
                 <div className={styles.certCopy}>
                   <div className={styles.certTitleRow}>
                     <h3 className={styles.certTitle}>{programTitle ?? t('home.noProgramEnrolled')}</h3>
@@ -688,7 +601,89 @@ export function MemberHomeKit({
                     </>
                   )}
                 </Link>
+                {programTitle ? (
+                  <Link href={missionsHref} className={cx('wa-kit-cta wa-kit-cta--ghost wa-kit-focus', styles.certSecondaryCta)}>
+                    <Target size={14} aria-hidden /> Explore missions
+                  </Link>
+                ) : null}
               </div>
+            </section>
+
+            {/* This week: one card, ordered task rows. Today's action first, then
+                only the rows that apply to this member. */}
+            <section className="wa-kit-card wa-kit-card--flush" aria-labelledby="member-this-week-heading">
+              <div className="wa-kit-card__head wa-kit-card__head--ruled">
+                <h2 id="member-this-week-heading" className="wa-kit-card-title">{t('home.thisWeek')}</h2>
+                {stepCount > 0 ? <span className="wa-kit-card-count">{t('home.stepCount', { count: stepCount })}</span> : null}
+              </div>
+              {stepCount > 0 ? (
+                <ol className="wa-kit-task-list" aria-label={t('home.stepsLabel')}>
+                  {/* Today's next-best action. Navigation does not complete a
+                      persisted suggestion; completion is recorded separately. */}
+                  <MemberDoThisNextCard action={doThisNext} variant="row" rowState={rowStateFor('today')} previewOnly={previewOnly} />
+
+                  {/* Post-offer rows, each only when it applies: confirm an accepted
+                      offer (writes a member-reported placement and alerts the
+                      counselor), then the First 90 Days check-in (a trouble report
+                      escalates to the counselor). Both call their own server actions. */}
+                  {jobOffers.length > 0 ? (
+                    <ErrorBoundary>
+                      <PlacementConfirmationStrip offers={jobOffers} variant="row" rowState={rowStateFor('offer')} previewOnly={previewOnly} />
+                    </ErrorBoundary>
+                  ) : null}
+                  {first90 ? (
+                    <ErrorBoundary>
+                      <First90DaysCard {...first90} variant="row" rowState={rowStateFor('first90')} previewOnly={previewOnly} />
+                    </ErrorBoundary>
+                  ) : null}
+
+                  {/* The WIOA preassessment while it is pending. Members were not
+                      finding it (ops 10/8/26), so it is a row, not a footer link. */}
+                  {showPreassessment ? (
+                    <MemberTaskLinkRow
+                      href={preassessmentHref}
+                      state={rowStateFor('preassessment')}
+                      testId="member-preassessment-row"
+                      title={t('home.preassessmentTitle')}
+                      sub={t('home.preassessmentSub')}
+                      cta={t('home.start')}
+                    />
+                  ) : null}
+
+                  {remainingUpNext.length > 0 || recommendedTool ? (
+                    <li className={styles.moreStepsDisclosure}>
+                      <details>
+                        <summary className="wa-kit-focus">{tDisclosure('moreThisWeek')}</summary>
+                        <ol aria-label={t('home.stepsLabel')}>
+                          {remainingUpNext.map((action) => (
+                            <MemberTaskLinkRow
+                              key={action.id}
+                              href={resolveMemberProgramHref(action.href)}
+                              state={rowStateFor(`up-${action.id}`)}
+                              title={action.title}
+                              sub={action.body}
+                              cta={action.cta}
+                            />
+                          ))}
+                          {recommendedTool ? (
+                            <MemberTaskLinkRow
+                              href={recommendedTool.href}
+                              state={rowStateFor('tool')}
+                              testId="recommended-tool"
+                              dataAttrs={{ 'data-tool': recommendedTool.slug }}
+                              title={tTools('tryNext', { title: recommendedTool.title })}
+                              sub={recommendedTool.body}
+                              cta={recommendedTool.cta}
+                            />
+                          ) : null}
+                        </ol>
+                      </details>
+                    </li>
+                  ) : null}
+                </ol>
+              ) : (
+                <p className={styles.noSteps}>{t('home.noSteps')}</p>
+              )}
             </section>
 
             {/* Closed-loop Next Best Action journey: Course -> Skill Mission -> AI Resume Studio -> Interview Ready */}
@@ -712,7 +707,7 @@ export function MemberHomeKit({
                     {
                       key: 'mission',
                       label: 'Skill Mission',
-                      detail: 'Practice real workplace scenarios with AI coaching hints.',
+                      detail: 'Hands-on workplace scenarios with AI coaching hints.',
                       state: pct >= 100 || moduleDone > 0 ? 'current' : 'todo',
                       href: missionsHref,
                       ctaLabel: 'Open missions',
@@ -720,67 +715,56 @@ export function MemberHomeKit({
                     {
                       key: 'ai-tool',
                       label: recommendedTool?.title ?? 'AI Resume Studio',
-                      detail: recommendedTool?.body ?? 'Turn completed courses into tailored resume bullets.',
+                      detail: recommendedTool?.body ?? 'Turn completed courses into employer-ready resume bullets.',
                       state: 'todo',
                       href: recommendedTool?.href ?? resumeStudioHref,
                       ctaLabel: recommendedTool?.cta ?? 'Build resume',
                     },
                     {
                       key: 'job-ready',
-                      label: 'Interview Ready',
-                      detail: 'Review readiness milestones and advisor check-ins.',
+                      label: 'Interview & Placement Ready',
+                      detail: 'Verify readiness milestones with your WorkforceAP advisor.',
                       state: 'todo',
                       href: progressHref,
                       ctaLabel: 'View readiness',
                     },
                   ];
                   return (
-                    <LearningLoopStrip
-                      heading="Your closed-loop career journey"
-                      steps={loopSteps}
-                      testId="home-learning-loop"
-                    />
+                    <>
+                      <LearningLoopStrip
+                        heading="Your 4-step path to getting hired"
+                        steps={loopSteps}
+                        testId="home-learning-loop"
+                      />
+                      <div className={styles.loopFooter}>
+                        <span className={styles.loopFooterNote}>
+                          <Wand2 size={14} aria-hidden="true" className={styles.dualIconInfo} />
+                          {advisor?.firstName
+                            ? `AI Career Co-Pilot ready · Message ${advisor.firstName} anytime in Counselor Chat.`
+                            : 'AI Career Co-Pilot ready · Message your WorkforceAP counselor anytime.'}
+                        </span>
+                        <div className={styles.loopFooterLinks}>
+                          <Link href={toolkitHref} className={cx('wa-kit-focus', styles.dualLink)}>
+                            Open AI Tools <ArrowRight size={13} aria-hidden="true" />
+                          </Link>
+                        </div>
+                      </div>
+                    </>
                   );
                 })()}
               </section>
             ) : null}
 
-            {/* Hairline-split summary: Skill Missions + AI Career Co-Pilot & Counselor */}
-            {programTitle ? (
-              <section className={cx('wa-kit-card', styles.dualSummary)} aria-label="Skill missions and career support">
-                <div className={styles.dualCell}>
-                  <div className={styles.dualHead}>
-                    <Target size={16} aria-hidden="true" className={styles.dualIconGold} />
-                    <h2 className={styles.dualTitle}>Skill Missions</h2>
-                  </div>
-                  <p className={styles.dualBody}>
-                    Hands-on scenarios unlock as courses complete. Pre-submission AI coaching hints help you sharpen evidence before grading.
-                  </p>
-                  <Link href={missionsHref} className={cx('wa-kit-focus', styles.dualLink)}>
-                    Explore missions <ArrowRight size={14} aria-hidden="true" />
-                  </Link>
-                </div>
-                <div className={cx(styles.dualCell, styles.dualCellDivided)}>
-                  <div className={styles.dualHead}>
-                    <Wand2 size={16} aria-hidden="true" className={styles.dualIconInfo} />
-                    <h2 className={styles.dualTitle}>AI Career Co-Pilot &amp; Counselor</h2>
-                  </div>
-                  <p className={styles.dualBody}>
-                    {advisor?.firstName
-                      ? `AI Interview Coach ready · Message ${advisor.firstName} directly anytime in Counselor Chat.`
-                      : 'AI Interview Coach ready · Message your WorkforceAP counselor directly anytime.'}
-                  </p>
-                  <div className={styles.dualActions}>
-                    <Link href={toolkitHref} className={cx('wa-kit-focus', styles.dualLink)}>
-                      Open AI Tools <ArrowRight size={14} aria-hidden="true" />
-                    </Link>
-                    <Link href={advisor?.messagingHref ?? '/dashboard/messages'} className={cx('wa-kit-focus', styles.dualLinkMuted)}>
-                      Message counselor <ArrowRight size={14} aria-hidden="true" />
-                    </Link>
-                  </div>
-                </div>
-              </section>
-            ) : null}
+            {/* Keep the resume-to-consultation handoff visible as a compact 3-column
+                readiness strip with saved evidence and disclosed confirmation guidance. */}
+            <MemberHandoffSummary
+              evidence={handoff}
+              messagesHref={advisor?.messagingHref}
+              resumeStudioHref={resumeStudioHref}
+              resumeReturnAction={resumeReturnAction}
+              resumeDraftOwnerToken={resumeDraftOwnerToken}
+              showResumeAction={doThisNext?.href.split('?')[0] !== resumeStudioHref.split('?')[0]}
+            />
 
             {/* One quiet row of links. Points, the streak and the ledger live on the
                 Points page now (the only route that shows them to a signed-in member);
@@ -812,7 +796,12 @@ export function MemberHomeKit({
             <MemberAdvisorCard advisor={advisor} />
 
             <details className={cx('wa-kit-card', styles.studyGoalsDisclosure)}>
-              <summary className="wa-kit-focus">{tDisclosure('studyAndGoals')}</summary>
+              <summary className="wa-kit-focus">
+                <span className={styles.studyGoalsBadge} aria-hidden="true">
+                  <Medal size={16} />
+                </span>
+                {tDisclosure('studyAndGoals')}
+              </summary>
               <div className={styles.studyGoalsContent}>
             <section className={cx('wa-kit-card', styles.railCard)} aria-labelledby="member-study-heading">
               <div className="wa-kit-card__head">

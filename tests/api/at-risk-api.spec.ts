@@ -60,6 +60,7 @@ vi.mock('@/lib/counselor/staffMemberAccess', () => ({
 
 vi.mock('@/lib/member/persistedAtRisk', () => ({ loadPersistedAtRiskMembers: vi.fn() }));
 
+vi.mock('@/lib/counselor/hitlOutreachQueue', () => ({ executeHitlOutreachAction: vi.fn() }));
 vi.mock('@/lib/audit', () => ({ auditLog: vi.fn(() => Promise.resolve()) }));
 
 // ─── Imports after mocks ───
@@ -70,6 +71,7 @@ import { getUser } from '@/lib/auth/server';
 import { isAdmin, isCounselor, requireAdminOrCounselor } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
 import { assertStaffCanAccessMemberRecord } from '@/lib/counselor/staffMemberAccess';
+import { executeHitlOutreachAction } from '@/lib/counselor/hitlOutreachQueue';
 import { auditLog } from '@/lib/audit';
 
 // ─── Helpers ───
@@ -147,6 +149,32 @@ describe('PATCH /api/admin/members/at-risk', () => {
       body: JSON.stringify(body),
     });
   }
+
+  it('does not run a decision for an unassigned counselor or without a specific pending queue item', async () => {
+    vi.mocked(requireAdminOrCounselor).mockResolvedValue({ ok: true, userId: 'counselor-2' });
+    vi.mocked(assertStaffCanAccessMemberRecord).mockResolvedValue(false);
+    const body = { alertId: 'alert-1', hitlAction: 'approve_stall_email' };
+    expect((await patchAtRiskMembers(patchRequest(body))).status).toBe(400);
+    expect((await patchAtRiskMembers(patchRequest({ ...body, queueId: 'decision-1' }))).status).toBe(404);
+    expect(executeHitlOutreachAction).not.toHaveBeenCalled();
+  });
+
+  it('audits intent before dispatch and records the blocked decision', async () => {
+    vi.mocked(requireAdminOrCounselor).mockResolvedValue({ ok: true, userId: 'counselor-1' });
+    vi.mocked(executeHitlOutreachAction).mockResolvedValue({
+      ok: true, action: 'approve_stall_email', outcome: 'blocked_sync_unverified',
+      verdict: 'sync_unverified', emailSent: false, message: 'Blocked',
+    });
+    const body = { alertId: 'alert-1', hitlAction: 'approve_stall_email', queueId: 'decision-1' };
+    expect((await patchAtRiskMembers(patchRequest(body))).status).toBe(200);
+    expect(vi.mocked(auditLog).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(executeHitlOutreachAction).mock.invocationCallOrder[0],
+    );
+    expect(auditLog).toHaveBeenLastCalledWith(expect.objectContaining({
+      targetId: 'member-1', actorUserId: 'counselor-1',
+      metadata: expect.objectContaining({ ...body, outcome: 'blocked_sync_unverified', emailSent: false }),
+    }));
+  });
 
   it('lets the assigned counselor acknowledge and records the member in the audit log', async () => {
     vi.mocked(requireAdminOrCounselor).mockResolvedValue({ ok: true, userId: 'counselor-1' } as any);

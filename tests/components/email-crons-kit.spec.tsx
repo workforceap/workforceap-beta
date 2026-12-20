@@ -122,4 +122,31 @@ describe('EmailCronsKit 10-second cockpit', () => {
     expect(screen.getByText('Open')).toBeInTheDocument();
     expect(screen.getByText('Unavailable')).toBeInTheDocument();
   });
+
+  it('paginates large cron registries at 10 jobs per page and surfaces warnings/failures on page 1', () => {
+    const manyJobs: EmailCronRow[] = Array.from({ length: 24 }, (_, idx) => ({
+      id: `job-${idx + 1}`,
+      job: `Scheduled Job ${idx + 1}`,
+      schedule: 'Daily 6AM',
+      lastRun: idx < 5 ? '2h ago' : '—',
+      status: idx === 22 ? 'Failed' : idx === 23 ? 'Warning' : 'Success',
+      enabled: true,
+    }));
+
+    render(
+      <EmailCronsKit
+        jobs={manyJobs}
+        totalJobs={24}
+        enabled={24}
+        failing={1}
+        lastRun="5m ago"
+      />,
+    );
+
+    expect(screen.getByText('Showing 1–10 of 24 (24 total)')).toBeInTheDocument();
+    // Warning (job 24) and Failed (job 23) sort onto Page 1 instead of hiding on Page 3
+    expect(screen.getAllByText('Scheduled Job 23').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Scheduled Job 24').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Scheduled Job 20')).toBeNull();
+  });
 });

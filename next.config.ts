@@ -92,6 +92,9 @@ const pdfExtractionTracingIncludes = Object.fromEntries(
 );
 
 const nextConfig: NextConfig = {
+  ...(process.env.LOCAL_PREVIEW === '1'
+    ? { allowedDevOrigins: ['game-station.tail734f2a.ts.net', '100.91.104.67'] }
+    : {}),
   experimental: {
     optimizePackageImports: ['lucide-react', 'recharts', 'react-markdown', 'remark-gfm', '@elevenlabs/client'],
     /** Lightning CSS pipeline for smaller critical/global CSS chunks. */

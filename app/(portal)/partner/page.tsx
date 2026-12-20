@@ -460,14 +460,26 @@ export default async function PartnerDashboardPage({
             meta={t('referralsProgressOutcomes', { partnerName: ctx.partner.name })}
           />
 
-          {/* `tour-referral-link`: step 1 of the partner guided tour (lib/tours/registry.ts). */}
+          {/* `tour-referral-link`: step 1 of the partner guided tour (lib/tours/registry.ts).
+              Only expose active referral share tools once staff approves the partner account. */}
           <div data-tour="tour-referral-link">
-            <PartnerReferralShare
-              url={referralApplyUrl}
-              referralCode={refParam}
-              landingUrl={buildPartnerShareLinks({ referralCode: partnerRow.referralCode, slug: partnerRow.slug ?? ctx.partner.slug, name: ctx.partner.name }).landingUrl}
-              shareToolsHref="/partner/guide#share-tools"
-            />
+            {isPendingApproval ? (
+              <div className="wa-kit-card" style={{ borderLeft: '3px solid var(--wa-gold)' }}>
+                <p style={{ margin: 0, fontSize: 'var(--wa-type-body)', fontWeight: 700, color: 'var(--wa-text)' }}>
+                  Referral link &amp; QR tools unlock upon partner activation
+                </p>
+                <p style={{ margin: '4px 0 0', fontSize: 'var(--wa-type-meta)', color: 'var(--wa-muted)' }}>
+                  As soon as WorkforceAP staff activates {ctx.partner.name}, your unique referral URL, QR code, and flyer link appear right here.
+                </p>
+              </div>
+            ) : (
+              <PartnerReferralShare
+                url={referralApplyUrl}
+                referralCode={refParam}
+                landingUrl={buildPartnerShareLinks({ referralCode: partnerRow.referralCode, slug: partnerRow.slug ?? ctx.partner.slug, name: ctx.partner.name }).landingUrl}
+                shareToolsHref="/partner/guide#share-tools"
+              />
+            )}
           </div>
 
           <PartnerKpiGrid

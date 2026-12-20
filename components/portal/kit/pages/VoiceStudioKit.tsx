@@ -233,6 +233,8 @@ export interface VoiceStudioKitProps {
   initialAgent?: VoiceStudioAgentKey;
   /** Optional route overrides for credential-free fixture destinations. */
   destinationHrefs?: Partial<Record<ToolHrefKey, string>>;
+  /** Count of saved AI outputs in `/dashboard/ai-tools/history`. */
+  savedOutputsCount?: number;
 }
 
 export function VoiceStudioKit({
@@ -242,6 +244,7 @@ export function VoiceStudioKit({
   sessionPayload = { role: 'a general professional role', interviewType: 'behavioral' },
   initialAgent,
   destinationHrefs,
+  savedOutputsCount = 0,
 }: VoiceStudioKitProps) {
   const t = useTranslations('aiToolsDiscovery');
   const ti = useTranslations('memberWorkspace.interviews');
@@ -369,6 +372,15 @@ export function VoiceStudioKit({
       >
         <PageOpener
           title="AI Career Tools"
+          action={
+            <KitLinkButton
+              href="/dashboard/ai-tools/history"
+              label={savedOutputsCount > 0 ? `Saved AI outputs (${savedOutputsCount})` : 'Saved AI outputs'}
+              variant="secondary"
+              size="sm"
+              icon={<Clock size={14} aria-hidden="true" />}
+            />
+          }
         />
         <div className="wa-page-tabs">
           <SegmentedControl
@@ -1675,13 +1687,45 @@ function ToolkitToolTag({ tag }: { tag: ToolTag }) {
 }
 
 function ToolkitPanel({ toolHrefs }: { toolHrefs: ToolHrefMap }) {
+  const [toolQuery, setToolQuery] = useState('');
   // Computed (not hardcoded) so the count can never drift from what's
   // actually rendered below as tools are added or removed from a step.
   const toolCount = TOOLKIT_STEPS.reduce((n, step) => n + step.tools.length, 0);
+  const q = toolQuery.trim().toLowerCase();
+  const filteredSteps = q
+    ? TOOLKIT_STEPS.map((step) => ({
+        ...step,
+        tools: step.tools.filter((tool) =>
+          `${tool.title} ${tool.body} ${step.label} ${step.title}`.toLowerCase().includes(q),
+        ),
+      })).filter((step) => step.tools.length > 0)
+    : TOOLKIT_STEPS;
+
   return (
     <section className="wa-kit-toolkit" aria-label="All career tools">
       <header className="wa-kit-toolkit__intro">
-        <p className="wa-kit-toolkit__lede">{toolCount} tools in three stages.</p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <p className="wa-kit-toolkit__lede" style={{ margin: 0 }}>{toolCount} tools in three stages.</p>
+          <input
+            type="search"
+            value={toolQuery}
+            onChange={(e) => setToolQuery(e.target.value)}
+            aria-label="Filter career tools"
+            placeholder="Filter tools by name or goal…"
+            className="wa-kit-focus"
+            style={{
+              minHeight: 40,
+              width: '100%',
+              maxWidth: 280,
+              padding: '0 12px',
+              borderRadius: 'var(--wa-radius-sm)',
+              border: '1px solid var(--wa-border)',
+              background: 'var(--wa-surface)',
+              color: 'var(--wa-text)',
+              fontSize: 'var(--wa-type-meta)',
+            }}
+          />
+        </div>
         <nav aria-label="Job-search path">
           <ol className="wa-kit-toolkit-path">
             {TOOLKIT_STEPS.map((step) => (
@@ -1702,7 +1746,7 @@ function ToolkitPanel({ toolHrefs }: { toolHrefs: ToolHrefMap }) {
       </header>
 
       <div className="wa-kit-toolkit-stages">
-        {TOOLKIT_STEPS.map((step) => (
+        {filteredSteps.map((step) => (
           <section
             key={step.n}
             id={`toolkit-stage-${step.n}`}

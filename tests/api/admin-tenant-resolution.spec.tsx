@@ -93,7 +93,11 @@ const scoped = (fn: ReturnType<typeof vi.fn>, ...keys: string[]) => (orgId?: str
 };
 const sqlScope = (orgId?: string) => {
   expect(db.$queryRaw).toHaveBeenCalled();
-  const sql = JSON.stringify(db.$queryRaw.mock.calls);
+  // Matching a member's enrollment or provider record to their own
+  // organization is required even when the actor can see all organizations.
+  // Ignore only those joins when checking the actor's tenant filter.
+  const sql = JSON.stringify(db.$queryRaw.mock.calls)
+    .replace(/(?:ce|ccp|cbp)\.organization_id = u\.organization_id/g, '');
   if (orgId) {
     expect(sql).toContain('organization_id');
     expect(sql).toContain(orgId);

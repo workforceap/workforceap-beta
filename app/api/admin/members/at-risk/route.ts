@@ -77,20 +77,25 @@ async function _PATCH(req: Request) {
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
       }
-      const { alertId, status, hitlAction } = body as {
+      const { alertId, status, hitlAction, queueId } = body as {
         alertId?: unknown;
         status?: unknown;
         hitlAction?: unknown;
+        queueId?: unknown;
       };
       if (typeof alertId !== 'string' || !alertId) {
         return NextResponse.json({ error: 'Invalid alertId or status' }, { status: 400 });
       }
       const isHitl = typeof hitlAction === 'string' && HITL_ACTIONS.includes(hitlAction as HitlOutreachAction);
       const isStatus = typeof status === 'string' && ['acknowledged', 'resolved', 'escalated'].includes(status);
+      if (isHitl && (typeof queueId !== 'string' || !queueId || isStatus)) {
+        return NextResponse.json({ error: 'Expected a pending outreach decision' }, { status: 400 });
+      }
       if (!isHitl && !isStatus) {
         return NextResponse.json({ error: 'Invalid alertId or status' }, { status: 400 });
       }
   
+      if (!superAdmin && !patchOrgId) return NextResponse.json({ error: 'Alert not found' }, { status: 404 });
       const existing = await prisma.atRiskAlert.findFirst({
         where: { id: alertId, ...(patchOrgId ? { user: { organizationId: patchOrgId } } : {}) },
         select: { id: true, userId: true },
@@ -104,42 +109,29 @@ async function _PATCH(req: Request) {
         return NextResponse.json({ error: 'Alert not found' }, { status: 404 });
       }
 
-      if (isHitl) {
-        const hitlResult = await executeHitlOutreachAction({
-          actorUserId: auth.userId,
-          memberId: existing.userId,
-          action: hitlAction as HitlOutreachAction,
-          alertId,
-        });
-        if (!hitlResult.ok) {
-          return NextResponse.json({ error: hitlResult.error }, { status: hitlResult.status });
-        }
-        // Only mark alert acknowledged when an email was sent or outreach was handled.
-        if (hitlResult.emailSent || hitlResult.outcome === 'snoozed') {
-          await prisma.$transaction((tx) => tx.atRiskAlert.update({
-            where: { id: alertId },
-            data: { status: 'acknowledged', acknowledgedAt: new Date(), counselorId: auth.userId },
-          })).catch(() => {});
-        } else if (hitlResult.outcome === 'dismissed') {
-          await prisma.$transaction((tx) => tx.atRiskAlert.update({
-            where: { id: alertId },
-            data: { status: 'resolved', resolvedAt: new Date() },
-          })).catch(() => {});
-        }
-        void auditLog({
-          actorUserId: auth.userId,
+      if (isHitl && typeof queueId === 'string') {
+        const audit = {
+          actorUserId: auth.userId, targetType: 'user', targetId: existing.userId,
           action: `counselor_hitl_outreach_${hitlAction}`,
-          targetType: 'user',
-          targetId: existing.userId,
+        };
+        const metadata = { alertId, queueId, hitlAction };
+        // Record intent before any external effect. A delivery failure or
+        // timeout must not leave the decision unaudited or open to replay.
+        await auditLog({ ...audit, metadata: { ...metadata, outcome: 'requested' } });
+        const result = await executeHitlOutreachAction({
+          actorUserId: auth.userId, memberId: existing.userId, organizationId: patchOrgId,
+          action: hitlAction as HitlOutreachAction, alertId, queueId,
+        });
+        await auditLog({
+          ...audit,
           metadata: {
-            alertId,
-            hitlAction,
-            outcome: hitlResult.outcome,
-            verdict: hitlResult.verdict ?? null,
-            emailSent: hitlResult.emailSent,
+            ...metadata, outcome: result.ok ? result.outcome : 'rejected_or_failed',
+            verdict: result.ok ? result.verdict ?? null : null,
+            emailSent: result.ok && result.emailSent,
           },
-        }).catch(() => {});
-        return NextResponse.json({ success: true, hitl: hitlResult });
+        });
+        if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+        return NextResponse.json({ success: true, hitl: result });
       }
 
       const alert = await prisma.$transaction((tx) => tx.atRiskAlert.update({

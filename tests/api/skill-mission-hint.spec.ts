@@ -68,6 +68,7 @@ describe('POST /api/skill-missions/[courseSlug]/hint', () => {
     mocks.checkAIToolRateLimit.mockResolvedValue({ success: true });
     mocks.getSubjectOrganizationId.mockResolvedValue('org-1');
     mocks.userFindUnique.mockResolvedValue({
+      organizationId: 'org-1',
       enrolledProgram: 'google-data-analytics',
       courseEnrollments: [],
     });
@@ -104,6 +105,19 @@ describe('POST /api/skill-missions/[courseSlug]/hint', () => {
     );
   });
 
+  it('declines a hint when the learner moved after the organization lookup', async () => {
+    mocks.userFindUnique.mockResolvedValueOnce({
+      organizationId: 'org-2', enrolledProgram: 'google-data-analytics', courseEnrollments: [],
+    });
+    const { POST } = await import('@/app/api/skill-missions/[courseSlug]/hint/route');
+    const res = await POST(new Request('http://localhost/hint', {
+      method: 'POST', body: JSON.stringify({ missionKey: MISSION_KEY, scenarioDraft: 'My draft' }),
+    }) as never, { params: Promise.resolve({ courseSlug: 'foundations-data' }) });
+    expect(res.status).toBe(403);
+    expect(mocks.isSkillMissionCourseUnlocked).not.toHaveBeenCalled();
+    expect(mocks.claudeChat).not.toHaveBeenCalled();
+  });
+
   it('rejects locked/incomplete course mission with 403', async () => {
     mocks.isSkillMissionCourseUnlocked.mockResolvedValue(false);
     const { POST } = await import('@/app/api/skill-missions/[courseSlug]/hint/route');
@@ -116,6 +130,9 @@ describe('POST /api/skill-missions/[courseSlug]/hint', () => {
       { params: Promise.resolve({ courseSlug: 'foundations-data' }) },
     );
     expect(res.status).toBe(403);
+    expect(mocks.isSkillMissionCourseUnlocked).toHaveBeenCalledWith(expect.objectContaining({
+      organizationId: 'org-1', b4bTimeoutMs: 800,
+    }));
     expect(mocks.claudeChat).not.toHaveBeenCalled();
   });
 

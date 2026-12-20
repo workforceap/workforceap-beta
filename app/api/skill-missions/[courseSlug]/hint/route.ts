@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
 import { getUser } from '@/lib/auth/server';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { prisma } from '@/lib/db/prisma';
@@ -81,19 +82,19 @@ export const POST = withApiGuc(
       const dbUser = await withTenantScope(orgId, (db) => db.user.findUnique({
         where: { id: user.id },
         select: {
+          organizationId: true,
           enrolledProgram: true,
           courseEnrollments: {
-            select: { programSlug: true, curriculumVersion: true, isPrimary: true },
+            select: { organizationId: true, programSlug: true, curriculumVersion: true, isPrimary: true },
             orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
           },
         },
       }));
 
-      const assignment = resolveSkillMissionAssignment({
-        enrolledProgram: dbUser?.enrolledProgram,
-        enrollments: dbUser?.courseEnrollments ?? [],
-        requestedProgramSlug: requestedMission.programSlug,
-      });
+      const { enrolledProgram, enrollments } = currentOrganizationEnrollments(dbUser);
+      const assignment = dbUser?.organizationId === orgId
+        ? resolveSkillMissionAssignment({ enrolledProgram, enrollments, requestedProgramSlug: requestedMission.programSlug })
+        : null;
       if (!assignment) {
         return NextResponse.json(
           { ok: false, error: 'You must be enrolled in a program to request a coaching hint.', code: 'not_enrolled' },
@@ -127,6 +128,7 @@ export const POST = withApiGuc(
 
       const unlocked = await isSkillMissionCourseUnlocked({
         userId: user.id,
+        organizationId: orgId,
         programSlug,
         resolvedMission,
         userEmail: user.email ?? null,

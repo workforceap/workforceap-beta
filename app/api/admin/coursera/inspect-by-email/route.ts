@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getUser } from '@/lib/auth/server';
@@ -134,7 +135,9 @@ function epochToIso(value: number | null | undefined): string | null {
   } catch {
     return null;
   }
-}export const GET = withApiGuc(async (request: NextRequest) => {
+}
+
+export const GET = withApiGuc(async (request: NextRequest) => {
   try {
     const user = await getUser();
     if (!user) {
@@ -183,6 +186,7 @@ function epochToIso(value: number | null | undefined): string | null {
           email: true,
           fullName: true,
           organizationId: true,
+          enrolledProgram: true,
           profile: { select: { role: true } },
           userRoles: { include: { role: { select: { name: true } } } },
           // Multi-program: pull all the user's enrollments (primary first) for
@@ -191,6 +195,7 @@ function epochToIso(value: number | null | undefined): string | null {
           // a future PR will surface the full enrollment list.
           courseEnrollments: {
             select: {
+              organizationId: true,
               programSlug: true,
               isPrimary: true,
               enrolledAt: true,
@@ -236,6 +241,10 @@ function epochToIso(value: number | null | undefined): string | null {
       ? wapUser.userRoles.map((ur) => ur.role.name).filter(Boolean)
       : [];
     const isMember = (wapEnrollments.length > 0) || memberProgramProgressCount > 0;
+    // Imported progress is not proof that a counselor assigned this program.
+    const hasAssignment = wapUser && (wapUser.courseEnrollments.length
+      ? wapUser.courseEnrollments.some((row) => row.organizationId === orgId)
+      : Boolean(wapUser.enrolledProgram));
 
     // ────────────── Identity mappings ──────────────
     // Only return identity mappings for users in the caller's organization.
@@ -272,7 +281,8 @@ function epochToIso(value: number | null | undefined): string | null {
             created_at AS "createdAt",
             last_seen_at AS "lastSeenAt"
           FROM coursera_identity_mappings
-          WHERE user_id IN (SELECT id FROM users WHERE organization_id = ${orgId} AND deleted_at IS NULL)
+          WHERE organization_id = ${orgId}
+            AND user_id IN (SELECT id FROM users WHERE organization_id = ${orgId} AND deleted_at IS NULL)
             AND (
               LOWER(coursera_email) = ${email}
               OR (${wapUser?.id ?? null}::text IS NOT NULL AND user_id = ${wapUser?.id ?? null}::text)
@@ -372,31 +382,16 @@ function epochToIso(value: number | null | undefined): string | null {
     let unprocessedCount = 0;
 
     if (wapUser || isSuper) {
-      const userIdFilter = wapUser?.id ?? null;
       const orgFilter = isSuper ? null : orgId;
-
-      // Pre-compute org-scoped user IDs for xAPI queries
-      let orgUserIds: string[] | undefined;
-      if (orgFilter) {
-        const orgUsers = await prisma.$transaction((tx) => tx.user.findMany({
-          where: { organizationId: orgFilter, deletedAt: null },
-          select: { id: true },
-        }));
-        orgUserIds = orgUsers.map((u) => u.id);
-      }
+      const where: Prisma.XapiStatementWhereInput = {
+        actorEmail: { equals: email, mode: 'insensitive' },
+        ...(isSuper ? {} : { organizationId: orgId, userId: wapUser!.id }),
+      };
 
       [statementAgg, statementLatest] = await Promise.all([
-        prisma.$transaction((tx) => tx.xapiStatement.count({
-          where: {
-            actorEmail: { equals: email, mode: 'insensitive' },
-            ...(orgUserIds ? { userId: { in: orgUserIds } } : {}),
-          },
-        })),
+        prisma.$transaction((tx) => tx.xapiStatement.count({ where })),
         prisma.$transaction((tx) => tx.xapiStatement.findFirst({
-          where: {
-            actorEmail: { equals: email, mode: 'insensitive' },
-            ...(orgUserIds ? { userId: { in: orgUserIds } } : {}),
-          },
+          where,
           orderBy: { createdAt: 'desc' },
           select: { createdAt: true },
         })),
@@ -406,8 +401,8 @@ function epochToIso(value: number | null | undefined): string | null {
         SELECT COUNT(*)::bigint AS count
         FROM coursera_xapi_events
         WHERE LOWER(actor_email) = ${email}
-          AND completion_status IS DISTINCT FROM 'matched'
-          ${orgFilter ? prisma.$queryRaw`AND user_id IN (SELECT id FROM users WHERE organization_id = ${orgFilter} AND deleted_at IS NULL)` : prisma.$queryRaw``}
+          AND completion_status IN ('received', 'unresolved_course', 'unmatched', 'error')
+          ${orgFilter !== null ? Prisma.sql`AND organization_id = ${orgFilter}` : Prisma.empty}
       `;
       unprocessedCount = Number(unprocessedRows[0]?.count ?? 0);
     }
@@ -427,9 +422,11 @@ function epochToIso(value: number | null | undefined): string | null {
       diagnosis.push(
         `User is an org admin; member-side data is not expected unless they are also enrolled in a program.`,
       );
-    } else if (!isMember) {
+    } else if (!hasAssignment) {
       diagnosis.push(
-        `User exists in WAP as role "${profileRole ?? 'member'}" but has no CourseEnrollment / MemberProgramProgress rows yet.`,
+        isMember
+          ? 'WorkforceAP has learning progress but no current program assignment. Verify the roster and funding before assigning a program.'
+          : 'WorkforceAP has no current program assignment for this account.',
       );
     }
 
@@ -442,11 +439,6 @@ function epochToIso(value: number | null | undefined): string | null {
       diagnosis.push(
         `Coursera knows this email (externalId=${rosterMatch.externalId ?? rosterMatch.id ?? '?'}; ${programs.length} program membership(s)).`,
       );
-      if (wapUser && !isMember) {
-        diagnosis.push(
-          `User exists in Coursera roster but has no WAP CourseEnrollment rows. Their /dashboard/training will show 0% - they need a WAP enrollment (or this is intentional for staff).`,
-        );
-      }
       if (!wapUser) {
         diagnosis.push(
           `Coursera knows this learner but no WAP user exists. Click "Add to WorkforceAP" to provision the WAP account and bind the mapping.`,
@@ -462,7 +454,7 @@ function epochToIso(value: number | null | undefined): string | null {
           `Coursera roster does NOT include ${email}. They have not been added on the Coursera For Business side yet.`,
         );
       }
-      if (mappingRows.length > 0) {
+      if (!rosterCapHit && mappingRows.length > 0) {
         diagnosis.push(
           `Identity mapping exists but Coursera roster does not include this email - the mapping is dead until the learner is added to Coursera.`,
         );
@@ -483,22 +475,23 @@ function epochToIso(value: number | null | undefined): string | null {
       );
     }
 
-    if (statementAgg > 0) {
+    if (statementAgg > 0 || unprocessedCount > 0) {
       diagnosis.push(
-        `xAPI: ${statementAgg} statement(s) received locally; ${unprocessedCount} have not been matched.`,
+        `xAPI: ${statementAgg} local statement(s); ${unprocessedCount} event(s) pending or requiring review.`,
       );
     }
 
     if (
       wapUser &&
       isMember &&
+      hasAssignment &&
       rosterMatch &&
       enrollmentReports.length > 0 &&
       profileRole !== 'super_admin' &&
       profileRole !== 'admin'
     ) {
       diagnosis.push(
-        `User is fully reconciled. Coursera + WAP + xAPI all agree.`,
+        'WorkforceAP has a program assignment and Coursera returned course activity. Compare the program and course IDs before confirming credit.',
       );
     }
 

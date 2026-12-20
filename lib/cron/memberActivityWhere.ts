@@ -3,11 +3,14 @@ import { SYSTEM_ONLY_MEMBER_EVENT_NAMES } from '@/lib/member/systemMemberEvents'
 
 export function noRecentMemberOrTrainingActivityAnd(cutoff: Date): Prisma.UserWhereInput[] {
   return [
+    { memberEvents: { none: recentCounselorOutreach() } },
     {
       memberEvents: {
         none: {
           createdAt: { gte: cutoff },
-          eventName: { notIn: [...SYSTEM_ONLY_MEMBER_EVENT_NAMES] },
+          // A pass/retry can come from staff. Defer these two event types to
+          // the mandatory classifier, which checks the override metadata.
+          eventName: { notIn: [...SYSTEM_ONLY_MEMBER_EVENT_NAMES, 'skill_mission_passed', 'skill_mission_needs_retry'] },
         },
       },
     },
@@ -45,4 +48,8 @@ export function noRecentMemberOrTrainingActivityAnd(cutoff: Date): Prisma.UserWh
       },
     },
   ];
+}
+
+export function recentCounselorOutreach() {
+  return { entityType: 'hitl_outreach', createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) } };
 }

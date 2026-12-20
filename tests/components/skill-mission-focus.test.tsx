@@ -32,6 +32,21 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('challenge dialog focus between steps', () => {
+  it('restores a draft only for its learner and mission in the same tab', async () => {
+    const open = (draftOwnerId: string) => renderChallenge(
+      <SkillMissionChallenge mission={{ ...mission, draftOwnerId }} initialPhase={2} onClose={vi.fn()} onComplete={vi.fn()} />,
+    );
+    const first = open('learner-A');
+    await userEvent.type(await screen.findByRole('textbox'), 'First draft');
+    first.unmount();
+    const second = open('learner-B');
+    expect(await screen.findByRole('textbox')).toHaveValue('');
+    second.unmount();
+    open('learner-A');
+    expect(await screen.findByRole('textbox')).toHaveValue('First draft');
+    await userEvent.clear(screen.getByRole('textbox'));
+  });
+
   it('lands on Close when it opens, then on the heading of each new step', async () => {
     renderChallenge(<SkillMissionChallenge mission={mission} onClose={vi.fn()} onComplete={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Close mission' })).toHaveFocus());
@@ -119,6 +134,29 @@ describe('challenge dialog focus between steps', () => {
     await userEvent.click(screen.getByRole('button', { name: /Ask questions/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent(messages.common.connectionError);
     expect(screen.getByRole('button', { name: /Ask questions/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('allows another quiz check when a server error carries an access code', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ code: 'not_enrolled' }), { status: 500 }));
+    renderChallenge(<SkillMissionChallenge mission={mission} initialPhase={1} onClose={vi.fn()} onComplete={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /Ask questions/ }));
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Ask questions/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it.each([{ ok: false, code: 'not_enrolled' }, { ok: true, verdict: 'passed' }])('does not clear drafts or block retries on contradictory 500 responses: %j', async (body) => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(body), { status: 500 }));
+    const view = renderChallenge(<SkillMissionChallenge mission={{ ...mission, draftOwnerId: 'error-test' }} initialPhase={2} onClose={vi.fn()} onComplete={vi.fn()} />);
+    const draft = 'I reviewed the logs and documented a diagnostic sequence.';
+    await userEvent.type(screen.getByRole('textbox'), draft);
+    const submit = screen.getByRole('button', { name: 'Submit for coaching' });
+    await userEvent.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent(messages.skillMissions.challenge.fallbackError);
+    expect(submit).toBeEnabled();
+    view.unmount();
+    renderChallenge(<SkillMissionChallenge mission={{ ...mission, draftOwnerId: 'error-test' }} initialPhase={2} onClose={vi.fn()} onComplete={vi.fn()} />);
+    expect(await screen.findByRole('textbox')).toHaveValue(draft);
+    await userEvent.clear(screen.getByRole('textbox'));
   });
 
   it('lands on the message when a submission fails, so Submit is one Tab away', async () => {

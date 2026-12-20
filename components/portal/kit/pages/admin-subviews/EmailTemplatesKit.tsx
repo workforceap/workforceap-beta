@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import { Mail } from 'lucide-react';
 import { Card } from '@astryxdesign/core/Card';
 import { Token } from '@astryxdesign/core/Token';
@@ -8,6 +9,7 @@ import {
   PageOpener,
   KpiStrip,
   DataTable,
+  FormField,
   type KpiItem,
   type Column,
 } from '@/components/portal/kit';
@@ -63,6 +65,24 @@ const DEFAULT_TEMPLATES: EmailTemplateRow[] = [
 ];
 
 export function EmailTemplatesKit({ templates = DEFAULT_TEMPLATES }: EmailTemplatesKitProps) {
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const TEMPLATES_PAGE_SIZE = 15;
+
+  const filteredTemplates = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return templates;
+    return templates.filter((t) =>
+      `${t.name} ${t.key} ${t.subject}`.toLowerCase().includes(q),
+    );
+  }, [templates, search]);
+
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filteredTemplates.length / TEMPLATES_PAGE_SIZE)));
+  const pagedTemplates = filteredTemplates.slice(
+    (safePage - 1) * TEMPLATES_PAGE_SIZE,
+    safePage * TEMPLATES_PAGE_SIZE,
+  );
+
   const total = templates.length;
   const active = templates.filter((t) => t.active).length;
   const inactive = total - active;
@@ -158,12 +178,34 @@ export function EmailTemplatesKit({ templates = DEFAULT_TEMPLATES }: EmailTempla
         <KpiStrip items={kpis} />
       </div>
 
+      {templates.length > 5 ? (
+        <div className="wa-mb-4" style={{ maxWidth: 28 * 16 }}>
+          <FormField
+            label="Search templates"
+            type="search"
+            placeholder="Name, key, or subject…"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPage(1);
+            }}
+          />
+        </div>
+      ) : null}
+
       <DataTable<EmailTemplateRow>
         columns={columns}
-        rows={templates}
+        rows={pagedTemplates}
         rowKey={(row) => row.id}
         minWidth={760}
         mobile="cards"
+        pagination={{
+          page: safePage,
+          pageSize: TEMPLATES_PAGE_SIZE,
+          totalItems: filteredTemplates.length,
+          onChange: setPage,
+          label: 'Email templates pagination',
+        }}
         cardRender={(row) => (
           <Card padding={3}>
             <div

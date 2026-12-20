@@ -23,8 +23,8 @@ function renderHome(props: Parameters<typeof MemberHomeKit>[0]) {
 }
 
 describe('MemberHomeKit reimagined brand layout', () => {
-  it('renders tabular module readout, live sync freshness, 4-step journey, and dual support summary', () => {
-    renderHome({
+  it('promotes the Career Track hero above This week and renders the unified 4-step path to getting hired', () => {
+    const { container } = renderHome({
       firstName: 'Olubodun',
       programTitle: 'Networking and Cybersecurity Professional Certificate (Net+, Sec+)',
       programStatus: 'In progress',
@@ -41,19 +41,20 @@ describe('MemberHomeKit reimagined brand layout', () => {
       },
     });
 
+    const mainChildren = Array.from(container.querySelectorAll('.wa-kit-home-grid__main > section'));
+    expect(mainChildren[0]?.classList.contains('wa-kit-cert-path')).toBe(true);
+    expect(screen.getByText(/Workforce Advancement Project · Career Track/)).toBeInTheDocument();
     expect(screen.getByText(/13 of 18 courses complete · Module 14 of 18/)).toBeInTheDocument();
     expect(screen.getByTestId('home-coursera-sync')).toHaveTextContent('Synced with Coursera 12m ago');
     expect(screen.getByTestId('home-learning-loop')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Skill Missions' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /AI Career Co-Pilot & Counselor/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Your 4-step path to getting hired' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Explore missions/ })).toHaveAttribute('href', '/dashboard/missions');
     expect(screen.getByRole('link', { name: /Open AI Tools/ })).toHaveAttribute('href', '/dashboard/ai-tools');
-    expect(screen.getByText(/Message Jordan directly anytime in Counselor Chat/)).toBeInTheDocument();
+    expect(screen.getByText(/Message Jordan anytime in Counselor Chat/)).toBeInTheDocument();
   });
 
-  it('omits closed-loop journey and dual summary when no program is enrolled', () => {
+  it('omits closed-loop journey when no program is enrolled', () => {
     renderHome({ firstName: 'NewMember' });
     expect(screen.queryByTestId('home-learning-loop')).toBeNull();
-    expect(screen.queryByRole('heading', { name: /AI Career Co-Pilot & Counselor/ })).toBeNull();
   });
 });

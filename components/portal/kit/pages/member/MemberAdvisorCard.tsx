@@ -24,7 +24,20 @@ export default function MemberAdvisorCard({ advisor }: { advisor: AssignedCounse
       className="wa-kit-card wa-kit-people-card"
       aria-labelledby="member-advisor-heading"
       data-testid="member-advisor-card"
+      style={{ borderTop: '3px solid var(--wa-accent-fill)' }}
     >
+      <p
+        style={{
+          margin: '0 0 10px',
+          fontSize: 'var(--wa-type-meta)',
+          fontWeight: 800,
+          letterSpacing: '0.06em',
+          textTransform: 'uppercase',
+          color: 'var(--wa-accent-text)',
+        }}
+      >
+        WorkforceAP Advisor
+      </p>
       <div className="wa-kit-people-card__head">
         {advisor.avatar ? (
           <Avatar initials={initials || '?'} size={48} src={advisor.avatar} />
@@ -40,7 +53,7 @@ export default function MemberAdvisorCard({ advisor }: { advisor: AssignedCounse
       </div>
       <Link
         href={advisor.messagingHref}
-        className="wa-kit-cta wa-kit-cta--ghost wa-kit-cta--block wa-kit-focus hover:wa-opacity-90"
+        className="wa-kit-cta wa-kit-cta--block wa-kit-focus hover:wa-opacity-90"
         style={{ marginTop: 16 }}
       >
         <MessageSquare size={18} aria-hidden />

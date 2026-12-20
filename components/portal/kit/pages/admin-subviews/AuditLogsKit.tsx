@@ -1,10 +1,12 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import {
   DesignSurface,
   PageOpener,
   KpiStrip,
   DataTable,
+  FormField,
   type KpiItem,
   type Column,
 } from '@/components/portal/kit';
@@ -99,6 +101,21 @@ export function AuditLogsKit({
   eventsThisWeek = 0,
   distinctActors = 0,
 }: AuditLogsKitProps) {
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const AUDIT_PAGE_SIZE = 15;
+
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((r) =>
+      `${r.actor} ${r.actorEmail} ${r.action} ${r.target}`.toLowerCase().includes(q),
+    );
+  }, [rows, search]);
+
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filteredRows.length / AUDIT_PAGE_SIZE)));
+  const pagedRows = filteredRows.slice((safePage - 1) * AUDIT_PAGE_SIZE, safePage * AUDIT_PAGE_SIZE);
+
   const kpis: KpiItem[] = [
     { label: 'Events today', value: eventsToday.toLocaleString() },
     { label: 'This week', value: eventsThisWeek.toLocaleString() },
@@ -156,12 +173,34 @@ export function AuditLogsKit({
         <KpiStrip items={kpis} />
       </div>
 
+      {rows.length > 5 ? (
+        <div className="wa-mb-4" style={{ maxWidth: 28 * 16 }}>
+          <FormField
+            label="Search activity logs"
+            type="search"
+            placeholder="Account, event, or target…"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPage(1);
+            }}
+          />
+        </div>
+      ) : null}
+
       <DataTable<AuditRow>
         columns={columns}
-        rows={rows}
+        rows={pagedRows}
         rowKey={(row) => row.id}
         minWidth={720}
         mobile="cards"
+        pagination={{
+          page: safePage,
+          pageSize: AUDIT_PAGE_SIZE,
+          totalItems: filteredRows.length,
+          onChange: setPage,
+          label: 'Activity logs pagination',
+        }}
         cardRender={(row) => (
           <Card>
             <div

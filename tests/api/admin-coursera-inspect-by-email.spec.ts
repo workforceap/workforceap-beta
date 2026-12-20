@@ -6,6 +6,7 @@
  * still read xAPI by email with no org filter — pin that rather than
  * "fixing" it. Roster fetch failures stay 200 with diagnosis.
  */
+import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -177,6 +178,7 @@ describe('GET /api/admin/coursera/inspect-by-email', () => {
       }),
     );
     expect(h.xapiCount).not.toHaveBeenCalled();
+    expect(h.unprocessedRaw).not.toHaveBeenCalled();
     expect(h.findManyUsers).not.toHaveBeenCalled();
     expect(body.wap.userId).toBeNull();
     expect(body.xapiActivity).toEqual({
@@ -185,6 +187,30 @@ describe('GET /api/admin/coursera/inspect-by-email', () => {
       unprocessedCount: 0,
     });
     expect(body.diagnosis.some((line: string) => line.includes('No WAP user'))).toBe(true);
+  });
+
+  it('scopes activity to its recorded org and reports progress without a program assignment', async () => {
+    h.findFirst.mockResolvedValue({
+      id: 'member', email: EMAIL, organizationId: ORG_ID, profile: { role: 'member' },
+      userRoles: [], courseEnrollments: [], enrolledProgram: null,
+    });
+    h.progressFindMany.mockResolvedValue([{ courseId: 'course-1', status: 'COMPLETED' }]);
+    h.listAllUsers.mockResolvedValue({ elements: [{ email: EMAIL }], pagesFetched: 1 });
+    h.getEnrollmentReports.mockResolvedValue({ elements: [{ contentId: 'course-1' }] });
+    h.unprocessedRaw.mockResolvedValue([{ count: BigInt(2) }]);
+    const response = await GET(request() as never);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.xapiActivity.unprocessedCount).toBe(2);
+    expect(body.diagnosis.join(' ')).toMatch(/no current program assignment/i);
+    expect(body.diagnosis.join(' ')).not.toMatch(/fully reconciled/i);
+    const where = { actorEmail: { equals: EMAIL, mode: 'insensitive' }, organizationId: ORG_ID, userId: 'member' };
+    expect(h.xapiCount).toHaveBeenCalledWith({ where });
+    expect(h.xapiLatest).toHaveBeenCalledWith(expect.objectContaining({ where }));
+    const [strings, ...params] = h.unprocessedRaw.mock.calls[0]!;
+    const query = Prisma.sql(strings, ...params);
+    expect(query.text).toMatch(/AND organization_id = \$2/);
+    expect(query.values).toEqual([EMAIL, ORG_ID]);
   });
 
   it('lets a super-admin read xAPI by email with no org filter when no in-org user exists', async () => {
@@ -201,6 +227,10 @@ describe('GET /api/admin/coursera/inspect-by-email', () => {
     expect(await res.json()).toMatchObject({
       xapiActivity: { statementCount: 3, unprocessedCount: 0 },
     });
+    const [strings, ...params] = h.unprocessedRaw.mock.calls[0]!;
+    const query = Prisma.sql(strings, ...params);
+    expect(query.values).toEqual([EMAIL]);
+    expect(query.text).not.toContain('organization_id');
   });
 
   it('stays 200 when the Coursera roster throws', async () => {

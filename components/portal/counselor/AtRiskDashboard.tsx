@@ -39,6 +39,7 @@ import {
   textColorVar,
   type KitColor,
   type KitTone} from '@/components/portal/kit';
+import { KitTablePager } from '@/components/portal/kit/KitTableShell';
 import AtRiskDetailModal from './AtRiskDetailModal';
 import styles from './AtRiskDashboard.module.css';
 import { programDisplayTitle } from '@/lib/content/programTitle';
@@ -213,7 +214,7 @@ export interface AtRiskDashboardViewProps {
   /** Persist a bulk-acknowledge over the given (already-open-filtered) alert ids. */
   onBulkAcknowledge: (alertIds: string[]) => Promise<{ failed: number; total: number }>;
   /** Optional HITL outreach action handler (Approve stall / Send momentum / Snooze / Dismiss). */
-  onHitlAction?: (alertId: string, action: HitlOutreachUiAction) => Promise<{ message: string; outcome: string }>;
+  onHitlAction?: (alertId: string, action: HitlOutreachUiAction, queueId: string) => Promise<{ message: string; outcome: string }>;
 }
 
 export function AtRiskDashboardView({
@@ -294,6 +295,8 @@ export function AtRiskDashboardView({
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [queuePage, setQueuePage] = useState(1);
+  const AT_RISK_PAGE_SIZE = 15;
 
   const programOptions = useMemo(() => {
     const set = new Set<string>();
@@ -367,7 +370,7 @@ export function AtRiskDashboardView({
     let makingProgress = 0;
     let syncUnverified = 0;
     for (const m of localMembers) {
-      if (m.pendingHitlOutreach) needHitl++;
+      if (m.pendingHitlOutreach || m.status === 'open') needHitl++;
       if (m.status === 'open') {
         const createdTs = Date.parse(m.alertCreatedAt);
         const ageExceeded = Number.isFinite(createdTs) && now - createdTs >= SLA_MS;
@@ -568,32 +571,42 @@ export function AtRiskDashboardView({
     }
   }
 
-  async function runHitlAction(alertId: string, action: HitlOutreachUiAction) {
+  async function runHitlAction(alertId: string, action: HitlOutreachUiAction, queueId: string) {
     if (!onHitlAction) return;
+    // Only the server knows whether a failed action can be retried. Discard
+    // this queue ID before refreshing; never replay the PATCH automatically.
+    const reloadDecision = async () => {
+      setLocalMembers((rows) => rows.map((row) =>
+        row.alertId === alertId && row.pendingHitlOutreach?.queueId === queueId
+          ? { ...row, pendingHitlOutreach: null }
+          : row,
+      ));
+      await onRefresh?.();
+    };
     setActingIds((prev) => new Set(prev).add(alertId));
     setActionError(null);
     setActionNotice(null);
     try {
-      const res = await onHitlAction(alertId, action);
+      const res = await onHitlAction(alertId, action, queueId);
       setActionNotice(res.message);
+      if (res.outcome === 'blocked_sync_unverified') {
+        await reloadDecision();
+        return;
+      }
       setLocalMembers((prev) =>
         prev.map((m) => {
           if (m.alertId !== alertId) return m;
-          const nextStatus =
-            res.outcome === 'dismissed'
-              ? 'resolved'
-              : res.outcome === 'blocked_sync_unverified'
-                ? m.status
-                : 'acknowledged';
+          const nextStatus = res.outcome === 'dismissed' ? 'resolved' : 'acknowledged';
           return {
             ...m,
             status: nextStatus,
-            pendingHitlOutreach: res.outcome === 'blocked_sync_unverified' ? m.pendingHitlOutreach : null,
+            pendingHitlOutreach: null,
           };
         }),
       );
     } catch (err) {
       setActionError(requestFailureMessage(err, { connection: tCommon('connectionError'), fallback: 'Failed to process outreach action' }, 'at-risk-hitl'));
+      await reloadDecision();
     } finally {
       setActingIds((prev) => {
         const next = new Set(prev);
@@ -699,6 +712,13 @@ export function AtRiskDashboardView({
   return (
     <DesignSurface surface="dense">
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div className={styles.subviewContextBar}>
+          <span className={styles.subviewEyebrow}>Today Workspace · At-Risk &amp; AI Co-Pilot Triage</span>
+          <a href="/counselor/today" className={styles.subviewBackLink}>
+            &larr; Today overview
+          </a>
+        </div>
+
         {/* Flat hairline 4-KPI strip (dense staff, tabular-nums, zero nested card soup) */}
         <section className={styles.kpiStrip} aria-label="Caseload command KPIs">
           <div className={styles.kpiCell}>
@@ -817,7 +837,7 @@ export function AtRiskDashboardView({
                 type="checkbox"
                 checked={unacknowledgedOnly}
                 onChange={(e) => setUnacknowledgedOnly(e.target.checked)}
-                style={{ cursor: 'pointer', width: 15, height: 15 }}
+                className={styles.inlineCheckbox}
               />
               Only unacknowledged
             </label>
@@ -959,7 +979,7 @@ export function AtRiskDashboardView({
                     aria-label="Select all visible"
                     checked={allSelectedOnPage}
                     onChange={toggleSelectAll}
-                    style={{ cursor: 'pointer', width: 15, height: 15, accentColor: 'var(--wa-accent)' }}
+                    className={styles.inlineCheckbox}
                   />
                   Select all visible
                 </label>
@@ -1017,26 +1037,42 @@ export function AtRiskDashboardView({
           />
         ) : (
           <div className={styles.splitWorkspace}>
-            <div className={styles.queueColumn} aria-label="Signal-verified caseload queue">
-              {filteredMembers.map((row) => (
-                <RiskRow
-                  locale={locale}
-                  returnTo={returnTo}
-                  key={row.alertId}
-                  row={row}
-                  selected={selectedIds.has(row.alertId)}
-                  isActiveInDrawer={activeMember?.alertId === row.alertId}
-                  onToggleSelect={() => toggleSelectOne(row.alertId)}
-                  onFocusRow={() => selectActiveMember(row.alertId)}
-                  onOpenDetail={() => setDetailMember(row)}
-                  onAcknowledge={() => updateStatus(row.alertId, 'acknowledged')}
-                  onResolve={() => updateStatus(row.alertId, 'resolved')}
-                  onHitlAction={onHitlAction ? (action) => runHitlAction(row.alertId, action) : undefined}
-                  onDraftWithAi={() => void requestCopilotDraft(row, 'auto')}
-                  draftLoading={draftLoading && activeMember?.alertId === row.alertId}
-                  acting={actingIds.has(row.alertId)}
-                />
-              ))}
+            <div data-kit-list="" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', minWidth: 0 }}>
+              <div className={styles.queueColumn} aria-label="Signal-verified caseload queue">
+                {filteredMembers
+                  .slice(
+                    (Math.min(queuePage, Math.max(1, Math.ceil(filteredMembers.length / AT_RISK_PAGE_SIZE))) - 1) * AT_RISK_PAGE_SIZE,
+                    Math.min(queuePage, Math.max(1, Math.ceil(filteredMembers.length / AT_RISK_PAGE_SIZE))) * AT_RISK_PAGE_SIZE,
+                  )
+                  .map((row) => (
+                  <RiskRow
+                    locale={locale}
+                    returnTo={returnTo}
+                    key={row.alertId}
+                    row={row}
+                    selected={selectedIds.has(row.alertId)}
+                    isActiveInDrawer={activeMember?.alertId === row.alertId}
+                    onToggleSelect={() => toggleSelectOne(row.alertId)}
+                    onFocusRow={() => selectActiveMember(row.alertId)}
+                    onOpenDetail={() => setDetailMember(row)}
+                    onAcknowledge={() => updateStatus(row.alertId, 'acknowledged')}
+                    onResolve={() => updateStatus(row.alertId, 'resolved')}
+                    onHitlAction={onHitlAction && row.pendingHitlOutreach ? (action) => runHitlAction(row.alertId, action, row.pendingHitlOutreach!.queueId) : undefined}
+                    onDraftWithAi={() => void requestCopilotDraft(row, 'auto')}
+                    draftLoading={draftLoading && activeMember?.alertId === row.alertId}
+                    acting={actingIds.has(row.alertId)}
+                  />
+                ))}
+              </div>
+              <KitTablePager
+                pagination={{
+                  page: Math.min(queuePage, Math.max(1, Math.ceil(filteredMembers.length / AT_RISK_PAGE_SIZE))),
+                  pageSize: AT_RISK_PAGE_SIZE,
+                  totalItems: filteredMembers.length,
+                  onChange: setQueuePage,
+                  label: 'At-risk cases pagination',
+                }}
+              />
             </div>
 
             {activeMember ? (
@@ -1199,7 +1235,7 @@ export function AtRiskDashboardView({
                       type="button"
                       className={`btn btn-muted btn-sm wa-kit-focus ${styles.actionBtn}`}
                       disabled={actingIds.has(activeMember.alertId)}
-                      onClick={() => void runHitlAction(activeMember.alertId, 'snooze_outreach')}
+                      onClick={() => void runHitlAction(activeMember.alertId, 'snooze_outreach', activeMember.pendingHitlOutreach!.queueId)}
                       title="Snooze outreach for 7 days without emailing the learner"
                     >
                       Snooze 7d
@@ -1311,7 +1347,7 @@ export default function AtRiskDashboard({ initialMembers, initialError = null }:
   );
 
   const handleHitlAction = useCallback(
-    async (alertId: string, action: HitlOutreachUiAction): Promise<{ message: string; outcome: string }> => {
+    async (alertId: string, action: HitlOutreachUiAction, queueId: string): Promise<{ message: string; outcome: string }> => {
       let res: Response;
       try {
         res = await fetchWithTimeout(
@@ -1319,7 +1355,7 @@ export default function AtRiskDashboard({ initialMembers, initialError = null }:
           {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ alertId, hitlAction: action }),
+            body: JSON.stringify({ alertId, hitlAction: action, queueId }),
           },
           AT_RISK_REQUEST_TIMEOUT_MS,
         );
@@ -1635,7 +1671,11 @@ function RiskRow({
                 fontWeight: 600,
               }}
             >
-              Outreach review pending ({row.pendingHitlOutreach.daysSinceAnyActivity}d verified idle) — choose Approve Stall Email, Send Momentum Check-In, Snooze, or Dismiss.
+              {row.pendingHitlOutreach.verdict === 'sync_unverified'
+                ? 'Activity could not be verified. No email was sent. Approve again to recheck activity before sending.'
+                : row.pendingHitlOutreach.verdict === 'making_progress'
+                  ? 'Recent activity found. No email was sent. Review the case before sending a check-in.'
+                  : `Outreach review pending (${row.pendingHitlOutreach.daysSinceAnyActivity}d verified idle) — choose Approve Stall Email, Send Momentum Check-In, Snooze, or Dismiss.`}
             </div>
           ) : null}
         </div>

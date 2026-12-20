@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import NextLink from 'next/link';
 import { Card } from '@astryxdesign/core/Card';
@@ -122,6 +122,13 @@ export function PlacementsKit({
   const sortedPlacements = useMemo(
     () => sortPlacementRows(placements, sortKey, sortDirection),
     [placements, sortKey, sortDirection],
+  );
+  const PLACEMENTS_PAGE_SIZE = 20;
+  const [page, setPage] = useState(1);
+  const safePage = Math.min(page, Math.max(1, Math.ceil(sortedPlacements.length / PLACEMENTS_PAGE_SIZE)));
+  const pagedPlacements = sortedPlacements.slice(
+    (safePage - 1) * PLACEMENTS_PAGE_SIZE,
+    safePage * PLACEMENTS_PAGE_SIZE,
   );
 
   const wageEmpty = avgWage === '—' || avgWage.trim() === '';
@@ -262,9 +269,16 @@ export function PlacementsKit({
 
       <DataTable<PlacementRow>
         columns={columns}
-        rows={sortedPlacements}
+        rows={pagedPlacements}
         rowKey={(row) => row.id}
         minWidth={800}
+        pagination={{
+          page: safePage,
+          pageSize: PLACEMENTS_PAGE_SIZE,
+          totalItems: sortedPlacements.length,
+          onChange: setPage,
+          label: 'Placements pagination',
+        }}
         onRowClick={(row) => {
           if (row.memberId) router.push(`/admin/members/${row.memberId}`);
         }}
