@@ -152,7 +152,7 @@ export function EmailCronRowActions({ id, name, enabled }: { id: string; name: s
             border: '1px solid var(--wa-border)',
           }}
         >
-          Dry run: <strong>{dryRun.recipientCount}</strong> recipient{dryRun.recipientCount === 1 ? '' : 's'}
+          Dry run: {dryRun.recipientCount} recipient{dryRun.recipientCount === 1 ? '' : 's'}
           {dryRun.subject ? <> · “{dryRun.subject}”</> : null}
           {dryRun.sampleRecipient ? <> · e.g. {dryRun.sampleRecipient.email}</> : null}
           {dryRun.note ? <> · {dryRun.note}</> : null}

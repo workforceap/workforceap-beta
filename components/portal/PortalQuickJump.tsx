@@ -72,7 +72,6 @@ export default function PortalQuickJump({
   variant?: 'rail' | 'header';
 }) {
   const [open, setOpen] = useState(false);
-  const router = useRouter();
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -198,39 +197,60 @@ export default function PortalQuickJump({
           </kbd>
         </button>
       ) : null}
-      <CommandPalette<QuickJumpItem>
-        isOpen={open}
-        onOpenChange={setOpen}
-        searchSource={searchSource}
-        label="Quick jump"
-        width="min(38rem, calc(100vw - 2rem))"
-        maxHeight="min(28rem, calc(100dvh - 2rem))"
-        footer={<Button label="Close" variant="ghost" onClick={() => setOpen(false)} />}
-        input={<CommandPaletteInput placeholder="Jump to any page, AI tool, mission, or queue…" />}
-        emptyBootstrapText="Select a destination or type to filter"
-        emptySearchText="No matching destination"
-        onValueChange={(id) => {
-          const href = searchSource.resolveHref(id);
-          if (!href) return;
-          setOpen(false);
-          router.push(href);
-        }}
-        renderItem={(item) => (
-          <>
-            <span style={{ flex: 1, minWidth: 0 }}>
-              <Text type="body" maxLines={1}>
-                {item.label}
-              </Text>
-              {item.auxiliaryData?.sublabel ? (
-                <Text type="supporting" size="sm" maxLines={1}>
-                  {item.auxiliaryData.sublabel}
-                </Text>
-              ) : null}
-            </span>
-            {item.auxiliaryData?.badge ? <Badge label={item.auxiliaryData.badge} /> : null}
-          </>
-        )}
-      />
+      {open ? (
+        <PortalQuickJumpPalette
+          open={open}
+          setOpen={setOpen}
+          searchSource={searchSource}
+        />
+      ) : null}
     </>
+  );
+}
+
+function PortalQuickJumpPalette({
+  open,
+  setOpen,
+  searchSource,
+}: {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  searchSource: SearchSource<QuickJumpItem> & { resolveHref(id: string): string | undefined };
+}) {
+  const router = useRouter();
+  return (
+    <CommandPalette<QuickJumpItem>
+      isOpen={open}
+      onOpenChange={setOpen}
+      searchSource={searchSource}
+      label="Quick jump"
+      width="min(38rem, calc(100vw - 2rem))"
+      maxHeight="min(28rem, calc(100dvh - 2rem))"
+      footer={<Button label="Close" variant="ghost" onClick={() => setOpen(false)} />}
+      input={<CommandPaletteInput placeholder="Jump to any page, AI tool, mission, or queue…" />}
+      emptyBootstrapText="Select a destination or type to filter"
+      emptySearchText="No matching destination"
+      onValueChange={(id) => {
+        const href = searchSource.resolveHref(id);
+        if (!href) return;
+        setOpen(false);
+        router.push(href);
+      }}
+      renderItem={(item) => (
+        <>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <Text type="body" maxLines={1}>
+              {item.label}
+            </Text>
+            {item.auxiliaryData?.sublabel ? (
+              <Text type="supporting" size="sm" maxLines={1}>
+                {item.auxiliaryData.sublabel}
+              </Text>
+            ) : null}
+          </span>
+          {item.auxiliaryData?.badge ? <Badge label={item.auxiliaryData.badge} /> : null}
+        </>
+      )}
+    />
   );
 }

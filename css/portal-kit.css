@@ -181,7 +181,9 @@ html[data-portal-role][data-theme='dark'] body {
 }
 .wa-kit-control:focus-visible {
   border-color: var(--wa-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wa-accent) 16%, transparent);
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: var(--wa-focus-ring);
 }
 .wa-page-action {
   box-sizing: border-box;
@@ -231,8 +233,9 @@ html[data-portal-role][data-theme='dark'] body {
   box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--wa-accent-fill) 42%, transparent);
 }
 .wa-kit-cta:focus-visible {
-  outline: 2px solid var(--wa-accent);
+  outline: 2px solid transparent;
   outline-offset: 2px;
+  box-shadow: var(--wa-focus-ring);
 }
 .wa-kit-cta--ghost {
   background: transparent;
