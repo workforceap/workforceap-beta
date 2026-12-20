@@ -8,6 +8,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // GitHub Actions ubuntu-latest provides 4 vCPUs; Vitest's CI=true default
+    // throttles to 50% (2 workers), leaving 2 cores idle and clipping 420s.
+    maxWorkers: process.env.CI ? 4 : undefined,
     include: [
       'tests/**/*.spec.ts',
       'tests/**/*.test.ts',
