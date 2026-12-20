@@ -1,6 +1,9 @@
 .commandCenter {
   padding: var(--wa-pad);
   color: var(--wa-text);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .header {
@@ -107,6 +110,8 @@
 .lead,
 .queueBlock {
   margin-bottom: var(--wa-pad);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .commandCenter .queueLink {
@@ -300,6 +305,10 @@
 }
 
 @media (max-width: 35rem) {
+  .commandCenter {
+    padding: var(--wa-pad-sm) 0.25rem;
+  }
+
   .section {
     padding-inline: var(--wa-pad-sm);
   }

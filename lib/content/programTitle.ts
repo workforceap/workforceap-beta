@@ -46,9 +46,17 @@ export function humanizeProgramSlug(slug: string): string {
   if (words.length === 0) return slug.trim();
   return words
     .map((word, index) => {
-      const override = SLUG_WORD_OVERRIDES[word];
-      if (override) return index === 0 ? override.charAt(0).toUpperCase() + override.slice(1) : override;
-      return word.charAt(0).toUpperCase() + word.slice(1);
+      const wrapped = word.match(/^([([{"']*)([a-z0-9+]+)([)\]}"',.:;]*)$/);
+      const prefix = wrapped ? wrapped[1] : '';
+      const core = wrapped ? wrapped[2] : word;
+      const suffix = wrapped ? wrapped[3] : '';
+      const override = SLUG_WORD_OVERRIDES[core];
+      const formatted = override
+        ? index === 0 && !prefix
+          ? override.charAt(0).toUpperCase() + override.slice(1)
+          : override
+        : core.charAt(0).toUpperCase() + core.slice(1);
+      return `${prefix}${formatted}${suffix}`;
     })
     .join(' ');
 }
