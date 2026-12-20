@@ -2,6 +2,7 @@ import 'server-only';
 
 import { CourseProgressStatus } from '@prisma/client';
 
+import { isProgramLevelCourseraId } from '@/lib/content/coursera/learningPaths';
 import { getProgramBySlug } from '@/lib/content/programs';
 import { programSlugReadCandidates } from '@/lib/content/programSlug';
 import { getLearnerProgressLastActivity, type LearnerProgressByContent } from '@/lib/coursera/learnerProgress';
@@ -36,7 +37,12 @@ export type MemberProgramTrainingView = {
   hasStartedTraining: boolean;
   /** At least one catalog course counts as fully complete (CourseProgress.COMPLETED). */
   hasCompletedFirstCourse: boolean;
-  /** Latest touch from `CourseProgress` / rollup; null if no rows exist yet. */
+  /**
+   * Latest learner study timestamp. `CourseProgress.lastActivityAt` /
+   * `completedAt` and live B4B `lastActivityAt` only — never Prisma
+   * `@updatedAt` (`lastUpdatedAt` on course or rollup rows). Nightly
+   * Coursera refresh rewrites those columns for every touched row.
+   */
   lastTrainingActivityAt: Date | null;
   /** Mean of catalog-course grades where `CourseProgress.score_scaled` is set (xAPI / B4B / CSV promote). */
   averageGradePercentDisplay: number | null;
@@ -114,37 +120,32 @@ export async function loadMemberProgramTrainingView(args: {
     : null;
   const courseList = validatedCourseList?.courses ?? program.courses;
 
-  const [rows, rollup] = await Promise.all([
-    prisma.courseProgress.findMany({
-      take: 500,
-      where: { userId: args.userId, programSlug: { in: programSlugs } },
-      select: {
-        courseSlug: true,
-        courseId: true,
-        status: true,
-        percentComplete: true,
-        scoreScaled: true,
-        lastActivityAt: true,
-        lastUpdatedAt: true,
-      },
-    }),
-    prisma.memberProgramProgress.findFirst({
-      where: { userId: args.userId, programSlug: { in: programSlugs } },
-      orderBy: { lastUpdatedAt: 'desc' },
-      select: { lastUpdatedAt: true },
-    }),
-  ]);
+  const rows = await prisma.courseProgress.findMany({
+    take: 500,
+    where: { userId: args.userId, programSlug: { in: programSlugs } },
+    select: {
+      courseSlug: true,
+      courseId: true,
+      status: true,
+      percentComplete: true,
+      scoreScaled: true,
+      lastActivityAt: true,
+      completedAt: true,
+    },
+  });
 
+  // Same rule as the admin training dashboard (audit S20): both
+  // `member_program_progress.last_updated_at` and `course_progress.last_updated_at`
+  // are Prisma `@updatedAt`, so a Coursera rollup refresh rewrites them for
+  // idle learners. At-risk scoring and HITL gating read this timestamp.
   let lastTrainingActivityAt: Date | null = null;
   for (const r of rows) {
-    const activityAt = r.lastActivityAt ?? r.lastUpdatedAt;
-    if (!lastTrainingActivityAt || activityAt > lastTrainingActivityAt) {
-      lastTrainingActivityAt = activityAt;
-    }
-  }
-  if (rollup?.lastUpdatedAt) {
-    if (!lastTrainingActivityAt || rollup.lastUpdatedAt > lastTrainingActivityAt) {
-      lastTrainingActivityAt = rollup.lastUpdatedAt;
+    if (isProgramLevelCourseraId(r.courseId)) continue;
+    for (const activityAt of [r.lastActivityAt, r.completedAt]) {
+      if (!activityAt) continue;
+      if (!lastTrainingActivityAt || activityAt > lastTrainingActivityAt) {
+        lastTrainingActivityAt = activityAt;
+      }
     }
   }
   const b4bLastActivityAt = args.b4bProgress ? getLearnerProgressLastActivity(args.b4bProgress) : null;

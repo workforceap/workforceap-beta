@@ -78,7 +78,7 @@ describe('loadMemberProgramTrainingView canonical reads', () => {
         percentComplete: 100,
         scoreScaled: null,
         lastActivityAt: new Date('2026-08-29T12:00:00.000Z'),
-        lastUpdatedAt: new Date('2026-08-29T12:00:00.000Z'),
+        completedAt: new Date('2026-08-29T12:00:00.000Z'),
       },
     ]);
   });
@@ -126,7 +126,7 @@ describe('loadMemberProgramTrainingView canonical reads', () => {
         percentComplete: 100,
         scoreScaled: null,
         lastActivityAt: new Date('2026-08-29T12:00:00.000Z'),
-        lastUpdatedAt: new Date('2026-08-29T12:00:00.000Z'),
+        completedAt: new Date('2026-08-29T12:00:00.000Z'),
       },
     ]);
 
@@ -213,5 +213,60 @@ describe('loadMemberProgramTrainingView canonical reads', () => {
     expect(result).toBeNull();
     expect(mocks.loadValidatedProgramCourses).not.toHaveBeenCalled();
     expect(mocks.findMany).not.toHaveBeenCalled();
+  });
+
+  it('does not treat Coursera rollup or course @updatedAt as learner activity', async () => {
+    const learnerTouch = new Date('2026-11-01T12:00:00.000Z');
+    const b4bTouch = new Date('2026-11-04T12:00:00.000Z');
+    mocks.findFirst.mockResolvedValue({ lastUpdatedAt: new Date('2026-12-20T06:11:00.000Z') });
+    mocks.findMany.mockResolvedValue([
+      {
+        programSlug: 'comptia-a-professional-certificate',
+        courseSlug: 'course-1',
+        courseId: 'id-1',
+        status: 'IN_PROGRESS',
+        percentComplete: 40,
+        scoreScaled: null,
+        lastActivityAt: learnerTouch,
+        completedAt: null,
+      },
+    ]);
+    const b4bProgress: LearnerProgressByContent = new Map([
+      ['id-1', {
+        contentId: 'id-1', contentType: 'Course', programId: 'P1',
+        isCompleted: false, overallProgress: 40, lastActivityAt: b4bTouch,
+      }],
+    ]);
+
+    const result = await loadMemberProgramTrainingView({
+      userId: 'idle-member',
+      programSlug: 'comptia-a-professional-certificate',
+      b4bProgress,
+    });
+
+    expect(result?.lastTrainingActivityAt?.toISOString()).toBe(b4bTouch.toISOString());
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('stays idle when only @updatedAt columns were rewritten overnight', async () => {
+    mocks.findMany.mockResolvedValue([
+      {
+        programSlug: 'comptia-a-professional-certificate',
+        courseSlug: 'course-1',
+        courseId: 'id-1',
+        status: 'IN_PROGRESS',
+        percentComplete: 40,
+        scoreScaled: null,
+        lastActivityAt: null,
+        completedAt: null,
+      },
+    ]);
+
+    const result = await loadMemberProgramTrainingView({
+      userId: 'idle-member',
+      programSlug: 'comptia-a-professional-certificate',
+    });
+
+    expect(result?.lastTrainingActivityAt).toBeNull();
   });
 });

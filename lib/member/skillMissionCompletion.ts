@@ -122,7 +122,9 @@ export async function isSkillMissionCourseUnlocked(args: {
     }));
     const latest = latestProviderCourses(args.programSlug, raw);
     if ([...latest.values()].some((row) => row.isCompleted && !row.isRemovedFromProgram)) return true;
-    if (latest.size) return false;
+    // Incomplete local snapshots are often last night's sync. Fall through to
+    // live B4B so /dashboard/program (which already unlocks from B4B) and
+    // quiz-check/evaluate agree during the gap before the next Coursera write.
   }
 
   // 4. Optional cached/best-effort B4B fallback with strict timeout (never blocks slow routes)
