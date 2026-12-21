@@ -13,9 +13,10 @@ export const maxDuration = 300;
 /**
  * GET /api/cron/stale-training-check
  *
- * Daily: members with `CourseEnrollment` but no fresh `CourseProgress` (7d)
- * get `User.staleTrainingDetectedAt` set once; cleared when progress updates
- * or program rollup hits 100% average.
+ * Daily: members with `CourseEnrollment` but no learner activity on
+ * `CourseProgress.lastActivityAt` / `completedAt` (7d) get
+ * `User.staleTrainingDetectedAt` set once; cleared when activity resumes
+ * or the program appears complete. Sync `@updatedAt` is not activity.
  */
 async function handle(_request: Request) {
   try {

@@ -37,6 +37,21 @@ const completionSpec = getValidatedProgramCompletionSpec(
 
 if (!completionSpec) throw new Error('Expected CompTIA A+ validated completion spec');
 
+const STALE_ACTIVITY = new Date('2026-01-01T00:00:00.000Z');
+const TONIGHT = new Date();
+
+function progressMax(overrides: {
+  lastActivityAt?: Date | null;
+  completedAt?: Date | null;
+  lastUpdatedAt?: Date | null;
+} = {}) {
+  return {
+    lastActivityAt: overrides.lastActivityAt ?? null,
+    completedAt: overrides.completedAt ?? null,
+    lastUpdatedAt: overrides.lastUpdatedAt ?? null,
+  };
+}
+
 describe('runStaleCourseraTrainingCheck completion truth', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -102,7 +117,7 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
       {
         userId: USER_ID,
         programSlug: CANONICAL_PROGRAM,
-        _max: { lastUpdatedAt: new Date('2026-01-01T00:00:00.000Z') },
+        _max: progressMax({ lastActivityAt: STALE_ACTIVITY }),
       },
     ]);
     mocks.userFindMany.mockResolvedValue([
@@ -155,19 +170,19 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
               {
                 userId: USER_ID,
                 programSlug: CANONICAL_PROGRAM,
-                _max: { lastUpdatedAt: new Date() },
+                _max: progressMax({ lastActivityAt: TONIGHT }),
               },
               {
                 userId: USER_ID,
                 programSlug: SECOND_PROGRAM,
-                _max: { lastUpdatedAt: new Date('2026-01-01T00:00:00.000Z') },
+                _max: progressMax({ lastActivityAt: STALE_ACTIVITY }),
               },
             ]
           : [
               {
                 userId: USER_ID,
                 programSlug: SECOND_PROGRAM,
-                _max: { lastUpdatedAt: new Date('2026-01-01T00:00:00.000Z') },
+                _max: progressMax({ lastActivityAt: STALE_ACTIVITY }),
               },
             ],
       );
@@ -217,7 +232,7 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
       [...firstPage, finalEnrollment].map((enrollment) => ({
         userId: enrollment.userId,
         programSlug: CANONICAL_PROGRAM,
-        _max: { lastUpdatedAt: new Date('2026-01-01T00:00:00.000Z') },
+        _max: progressMax({ lastActivityAt: STALE_ACTIVITY }),
       })),
     );
     mocks.userFindMany.mockResolvedValue(
@@ -250,6 +265,70 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
         orderBy: { id: 'asc' },
         cursor: { id: 'enrollment-0499' },
         skip: 1,
+      }),
+    );
+  });
+
+  it('does not clear a stale flag when only lastUpdatedAt was rewritten tonight', async () => {
+    mocks.rollupFindMany.mockResolvedValue([]);
+    mocks.progressGroupBy.mockResolvedValue([
+      {
+        userId: USER_ID,
+        programSlug: CANONICAL_PROGRAM,
+        _max: progressMax({
+          lastActivityAt: STALE_ACTIVITY,
+          lastUpdatedAt: TONIGHT,
+        }),
+      },
+    ]);
+    mocks.userFindMany.mockResolvedValue([
+      { id: USER_ID, staleTrainingDetectedAt: new Date('2026-08-01T00:00:00.000Z') },
+    ]);
+
+    const result = await runStaleCourseraTrainingCheck();
+
+    expect(result).toMatchObject({
+      cleared: 0,
+      newlyFlagged: 0,
+      unchangedStale: 1,
+      reStamped: 1,
+    });
+    expect(mocks.userUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.userUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { staleTrainingDetectedAt: expect.any(Date) },
+      }),
+    );
+    expect(mocks.progressGroupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        _max: { lastActivityAt: true, completedAt: true },
+      }),
+    );
+  });
+
+  it('flags idle members whose lastActivityAt is old even when lastUpdatedAt is tonight', async () => {
+    mocks.rollupFindMany.mockResolvedValue([]);
+    mocks.progressGroupBy.mockResolvedValue([
+      {
+        userId: USER_ID,
+        programSlug: CANONICAL_PROGRAM,
+        _max: progressMax({
+          lastActivityAt: STALE_ACTIVITY,
+          lastUpdatedAt: TONIGHT,
+        }),
+      },
+    ]);
+    mocks.userFindMany.mockResolvedValue([
+      { id: USER_ID, staleTrainingDetectedAt: null },
+    ]);
+
+    const result = await runStaleCourseraTrainingCheck();
+
+    expect(result).toMatchObject({ newlyFlagged: 1, cleared: 0, reStamped: 0 });
+    expect(mocks.userUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: { in: [USER_ID] }, staleTrainingDetectedAt: null },
+        data: { staleTrainingDetectedAt: expect.any(Date) },
       }),
     );
   });

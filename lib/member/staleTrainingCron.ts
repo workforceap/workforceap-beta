@@ -69,11 +69,16 @@ async function loadActiveCourseEnrollments() {
 }
 
 /**
- * Members with `CourseEnrollment` whose per-program `CourseProgress` has not
- * been updated in {@link STALE_DAYS} get `User.staleTrainingDetectedAt` set (once).
- * Cleared when progress is fresh or program appears complete via rollup.
- * Already-stale members get their timestamp re-stamped each run so the
- * re-sync cron sees them as still needing attention.
+ * Members with `CourseEnrollment` whose per-program `CourseProgress` has no
+ * learner activity (`lastActivityAt` / `completedAt`) in {@link STALE_DAYS}
+ * get `User.staleTrainingDetectedAt` set (once). Cleared when activity is
+ * fresh or the program appears complete via rollup. Already-stale members
+ * get their timestamp re-stamped each run so the re-sync cron sees them as
+ * still needing attention.
+ *
+ * `CourseProgress.lastUpdatedAt` is Prisma `@updatedAt`. The nightly B4B
+ * upsert rewrites it even when the learner did nothing, so it is not a
+ * freshness signal (same class as training-dashboard S20).
  *
  * Batched query version: replaces per-enrollment N+1 with 4-6 total queries.
  */
@@ -136,12 +141,12 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
     }
   }
 
-  // Batch 2: max lastUpdatedAt / lastActivityAt / completedAt per (userId, stored program value) from courseProgress,
+  // Batch 2: max lastActivityAt / completedAt per (userId, stored program value) from courseProgress,
   // plus raw CourseraCourseProgress activity so active Coursera learners are never flagged stale.
   const progressAgg = await prisma.courseProgress.groupBy({
     by: ['userId', 'programSlug'],
     where: { OR: enrolledProgramWhere },
-    _max: { lastUpdatedAt: true, lastActivityAt: true, completedAt: true },
+    _max: { lastActivityAt: true, completedAt: true },
   });
   const enrolledUserIds = [...new Set(enrollments.map((e) => e.userId))];
   const rawCourseraAgg = await prisma.courseraCourseProgress.groupBy({
@@ -170,7 +175,6 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
         continue;
       }
       const candidates = [
-        progress._max.lastUpdatedAt,
         progress._max.lastActivityAt,
         progress._max.completedAt,
       ].filter((d): d is Date => d instanceof Date && !Number.isNaN(d.getTime()));
