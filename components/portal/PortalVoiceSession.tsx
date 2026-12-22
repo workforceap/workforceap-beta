@@ -14,6 +14,7 @@ import { mayRetryElevenLabsWithoutDynamicVariables } from '@/lib/ai/elevenLabsDy
 import { RESUME_COACH_LIVE_DRAFT_MAX_CHARS } from '@/lib/ai/resumeCoachDataContract';
 import { requestVoiceSession } from '@/lib/portal/requestVoiceSession';
 import { VoiceOrb } from './kit/VoiceOrb';
+import { VOICE_PROVIDER_NOTICE, VOICE_TRANSCRIPT_SAVED_NOTICE } from '@/lib/ai/voiceDataUse';
 
 type VoiceDisconnectDetails = {
   reason?: string;
@@ -239,7 +240,7 @@ export default function PortalVoiceSession({
   titleAs = 'h3',
   fallbackAgentNotice = 'The dedicated coach for this tool is unavailable right now, so you are talking with Lilley, the WorkforceAP career coach.',
   description,
-  dataUseNotice = 'By starting, you send microphone audio, the live transcript, and this tool\'s session context to ElevenLabs, our voice provider. Do not share passwords, Social Security numbers, or financial account details.',
+  dataUseNotice: dataUseNoticeOverride,
   accent = 'var(--wa-hero-crimson)',
   accentDark = 'var(--wa-hero-crimson-dark)',
   ctaBackground = accent,
@@ -267,6 +268,8 @@ export default function PortalVoiceSession({
   checkpointEndpoint,
   checkpointIntervalMs = 30000,
 }: PortalVoiceSessionProps) {
+  const dataUseNotice = dataUseNoticeOverride
+    ?? (completionEndpoint || checkpointEndpoint || suggestionsEndpoint ? `${VOICE_PROVIDER_NOTICE} ${VOICE_TRANSCRIPT_SAVED_NOTICE}` : VOICE_PROVIDER_NOTICE);
   const [phase, setPhase] = useState<Phase>('pre');
   const [voiceError, setVoiceError] = useState('');
   const [sessionNotice, setSessionNotice] = useState('');
