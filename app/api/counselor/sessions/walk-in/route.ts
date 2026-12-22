@@ -393,8 +393,15 @@ export const POST = withApiGuc(async (request: Request) => {
       // live row claiming the Auth id belongs to a concurrent request that
       // committed — never delete app rows here, and keep its Auth login.
       // Fail closed when the claim lookup cannot run.
+      //
+      // Invite-created Auth is not uniquely minted by this request:
+      // inviteUserByEmail can return an existing unconfirmed user, and a
+      // sibling walk-in may still be inserting that id. Deleting it here
+      // strands a User the sibling is about to commit. Leftover invite Auth
+      // is adopted on the next walk-in. Only the createUser fallback minted
+      // this id in this request, so only that path may delete unused Auth.
       const claimed = await claimedActiveAppUser(authUser.id);
-      if (claimed === 'lookup_failed' || claimed || adoptedExistingAuth) {
+      if (claimed === 'lookup_failed' || claimed || adoptedExistingAuth || !createdAuthResult) {
         return NextResponse.json({ error: 'Failed to provision member account' }, { status: 500 });
       }
       try {

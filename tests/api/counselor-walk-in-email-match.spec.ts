@@ -326,7 +326,7 @@ describe('walk-in email identity matching', () => {
     expect(mocks.deleteUser).not.toHaveBeenCalled();
   });
 
-  it('releases only Auth when the provision transaction rolls back and no row claims the id', async () => {
+  it('keeps invite-created Auth when the provision transaction rolls back and no row claims the id yet', async () => {
     mocks.profileCreate.mockRejectedValueOnce(new Error('connection reset'));
 
     const response = await POST(request());
@@ -337,7 +337,22 @@ describe('walk-in email identity matching', () => {
       select: { id: true, deletedAt: true },
     });
     expect(mocks.deleteMany).not.toHaveBeenCalled();
-    expect(mocks.deleteUser).toHaveBeenCalledExactlyOnceWith('walk-in-new');
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('does not delete Auth when invite succeeds with an existing unconfirmed user and provisioning then fails', async () => {
+    mocks.invite.mockResolvedValue({
+      data: { user: { id: EXISTING_AUTH_ID, email: NORMALIZED_EMAIL } },
+      error: null,
+    });
+    mocks.profileCreate.mockRejectedValueOnce(new Error('connection reset'));
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(mocks.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ id: EXISTING_AUTH_ID, email: NORMALIZED_EMAIL }),
+    }, expect.anything());
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
   });
 
   it('fails closed after a rolled-back profile write when the claim lookup cannot run', async () => {
@@ -415,11 +430,47 @@ describe('walk-in email identity matching', () => {
     expect(mocks.deleteUser).not.toHaveBeenCalled();
   });
 
-  it('deletes only unused Auth when User.create never landed and no row claims the id', async () => {
+  it('keeps invite-created Auth when User.create never landed and no row claims the id yet', async () => {
     mocks.create.mockRejectedValueOnce(new Error('db timeout'));
 
     const response = await POST(request());
     expect(response.status).toBe(500);
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('releases unused Auth minted by createUser when the provision transaction rolls back and no row claims the id', async () => {
+    mocks.invite.mockResolvedValue({
+      data: { user: null },
+      error: { message: 'Invite not enabled', code: 'invite_not_enabled' },
+    });
+    mocks.createUser.mockResolvedValue({
+      data: { user: { id: 'walk-in-new', email: NORMALIZED_EMAIL } },
+      error: null,
+    });
+    mocks.profileCreate.mockRejectedValueOnce(new Error('connection reset'));
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(mocks.createUser).toHaveBeenCalledOnce();
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).toHaveBeenCalledExactlyOnceWith('walk-in-new');
+  });
+
+  it('releases unused Auth minted by createUser when User.create never landed and no row claims the id', async () => {
+    mocks.invite.mockResolvedValue({
+      data: { user: null },
+      error: { message: 'Invite not enabled', code: 'invite_not_enabled' },
+    });
+    mocks.createUser.mockResolvedValue({
+      data: { user: { id: 'walk-in-new', email: NORMALIZED_EMAIL } },
+      error: null,
+    });
+    mocks.create.mockRejectedValueOnce(new Error('db timeout'));
+
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(mocks.createUser).toHaveBeenCalledOnce();
     expect(mocks.deleteMany).not.toHaveBeenCalled();
     expect(mocks.deleteUser).toHaveBeenCalledExactlyOnceWith('walk-in-new');
   });
