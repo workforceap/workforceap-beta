@@ -96,13 +96,13 @@ flowchart TD
   Guard --> Migrate[Historical recovery commands then safe-migrate]
   Migrate --> Next[Prisma generation and Next build]
   Preview --> PGuard[Supabase target guard and Prisma generation]
-  PGuard --> Narrow[Three targeted demo schema bootstraps]
+  PGuard --> Narrow[Four targeted demo schema bootstraps]
   Narrow --> Next
 ```
 
 The routing authority is [vercel-build.cjs](../../scripts/vercel-build.cjs#L7) plus [package scripts](../../package.json#L8), not a generic `npm run build` assumption. The orchestrator's `--check` only checks environment routing; it does not validate a build.
 
-Production selects `build:with-migrate`: two named historical rollback-resolution commands, [safe-migrate](../../scripts/safe-migrate.cjs#L138), generation and compilation. Preview selects three narrow bootstraps: [approved curriculum](../../scripts/apply-preview-approved-curriculum-schema.cjs), [training workspace](../../scripts/apply-preview-training-workspace-schema.cjs), and [member lab](../../scripts/apply-preview-member-lab-schema.cjs). Each is tied to specific migration SQL and demo-target checks. These are not a general migration mechanism. The older prose in [STAGING_ENV.md](../STAGING_ENV.md#migration-routing) names only the original curriculum bootstrap; use the current package script for the complete list.
+Production selects `build:with-migrate`: two named historical rollback-resolution commands, [safe-migrate](../../scripts/safe-migrate.cjs#L138), generation and compilation. Preview selects four narrow bootstraps: [approved curriculum](../../scripts/apply-preview-approved-curriculum-schema.cjs), [training workspace](../../scripts/apply-preview-training-workspace-schema.cjs), [member lab](../../scripts/apply-preview-member-lab-schema.cjs), and [pending migrations](../../scripts/apply-preview-pending-migrations.cjs) (enrollment agreements, public inquiries and the application report snapshot, each applied only when wholly absent). Each is tied to specific migration SQL and demo-target checks. These are not a general migration mechanism. The older prose in [STAGING_ENV.md](../STAGING_ENV.md#migration-routing) names only the original curriculum bootstrap; use the current package script for the complete list.
 
 ## Database and rollback
 

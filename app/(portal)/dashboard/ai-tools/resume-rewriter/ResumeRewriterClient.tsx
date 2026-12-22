@@ -5,6 +5,7 @@ import { useEffect, useState, useRef } from 'react';
 import { FileText, Upload } from 'lucide-react';
 import ResumeRewriterForm from '@/components/portal/tools/ResumeRewriterForm';
 import { useResumeStudioDraft } from '@/components/portal/ResumeDraftContinuity';
+import { RESUME_REWRITER_MAX_CHARS } from '@/lib/resume/extractionQuality';
 
 type ResumeResponse = {
   hasOriginal?: boolean;
@@ -67,7 +68,7 @@ function ResumeRewriterWithPrefill({ initialData }: { initialData?: { resume: st
       })
       .then((data) => {
         if (cancelled) return;
-        const plainText = data.resumePlainText?.trim() ?? '';
+        const plainText = (data.resumePlainText?.trim() ?? '').slice(0, RESUME_REWRITER_MAX_CHARS);
         const hasOriginal = Boolean(data.hasOriginal);
         setHasOriginalOnFile(hasOriginal);
 
