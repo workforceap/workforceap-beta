@@ -368,8 +368,8 @@ export const POST = withApiGuc(async (request: Request) => {
     } catch (err) {
       console.error('[walk-in] db transaction failed', err);
       // Unique collisions: a concurrent walk-in may already own this Auth id
-      // or email. Never delete Auth in those cases except an unused invite
-      // colliding with a different member's email.
+      // or email. Never delete Auth in those cases except an unused login this
+      // request minted that collides with a different member's email.
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
         const targets = uniqueConstraintTargets(err);
         const claimed = await claimedActiveAppUser(authUser.id);
@@ -377,13 +377,15 @@ export const POST = withApiGuc(async (request: Request) => {
           return NextResponse.json({ error: 'Failed to provision member account' }, { status: 500 });
         }
         // Duplicate primary key: the other request already owns this Auth id.
-        // Duplicate email on an unclaimed Auth id is this invite colliding with
-        // a different member — drop only the unused Auth user.
+        // Duplicate email on an unclaimed Auth id collides with a different
+        // member — drop only an unused Auth user this request minted.
         if (claimed || uniqueConstraintClaimsAuthId(targets)) {
           return existingMemberResponse(claimed?.id ?? authUser.id);
         }
         if (targets.includes('email') || targets.includes('users_email_key')) {
-          if (!adoptedExistingAuth) {
+          // Same rule as below: invite success can return someone's leftover
+          // login, so only Auth minted by createUser here may be dropped.
+          if (createdAuthResult) {
             try { await supabase.auth.admin.deleteUser(authUser.id); } catch { /* ignore */ }
           }
           return existingMemberResponse();

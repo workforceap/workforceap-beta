@@ -11,14 +11,17 @@ vi.mock('@/lib/stripe/client', () => ({
 import { findExistingPayoutTransfer } from '@/lib/stripe/connect';
 
 const DESTINATION = 'acct_partner_1';
-const MATCH = { partnerId: 'partner-1', placementId: 'placement-1' };
+const PARTNER = 'partner-1';
+const MATCH = { placementId: 'placement-1', placementCreatedAt: new Date('2026-03-10T12:00:00Z') };
+// One day before the placement row existed, in Stripe's epoch seconds.
+const CREATED = { gte: Date.parse('2026-03-09T12:00:00Z') / 1000 };
 
 function transfer(id: string, overrides: { reversed?: boolean; partnerId?: string; placementId?: string } = {}) {
   return {
     id,
     reversed: overrides.reversed ?? false,
     metadata: {
-      partnerId: overrides.partnerId ?? MATCH.partnerId,
+      partnerId: overrides.partnerId ?? PARTNER,
       placementId: overrides.placementId ?? MATCH.placementId,
     },
   };
@@ -33,11 +36,11 @@ beforeEach(() => {
 });
 
 describe('findExistingPayoutTransfer', () => {
-  it('lists the destination account first, then the platform when that page is empty', async () => {
+  it('lists the destination first, then the platform, both only since the placement existed', async () => {
     mocks.transfersList.mockResolvedValue(page([]));
     await findExistingPayoutTransfer(DESTINATION, MATCH);
-    expect(mocks.transfersList).toHaveBeenNthCalledWith(1, { destination: DESTINATION, limit: 100 });
-    expect(mocks.transfersList).toHaveBeenNthCalledWith(2, { limit: 100 });
+    expect(mocks.transfersList).toHaveBeenNthCalledWith(1, { destination: DESTINATION, created: CREATED, limit: 100 });
+    expect(mocks.transfersList).toHaveBeenNthCalledWith(2, { created: CREATED, limit: 100 });
   });
 
   it('returns null when neither the destination nor the platform has a live placement transfer', async () => {
@@ -99,6 +102,7 @@ describe('findExistingPayoutTransfer', () => {
       .mockResolvedValueOnce(page([live]));
     await expect(findExistingPayoutTransfer(DESTINATION, MATCH)).resolves.toBe(live);
     expect(mocks.transfersList).toHaveBeenNthCalledWith(3, {
+      created: CREATED,
       limit: 100,
       starting_after: 'tr_other_99',
     });

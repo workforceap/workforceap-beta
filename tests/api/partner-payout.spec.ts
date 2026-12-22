@@ -182,6 +182,7 @@ describe('POST /api/partner/payout', () => {
       id: UUIDS.placement,
       userId: UUIDS.user,
       placedAt: new Date('2026-01-01'),
+      createdAt: new Date('2026-01-02'),
       startDateVerified: true,
       user: { memberEvents: [] },
     } as any);
@@ -220,6 +221,7 @@ describe('POST /api/partner/payout', () => {
       id: UUIDS.placement2,
       userId: UUIDS.user,
       placedAt: new Date('2026-01-01'),
+      createdAt: new Date('2026-01-02'),
       startDateVerified: true,
       user: { memberEvents: [] },
     } as any);
@@ -252,6 +254,7 @@ describe('POST /api/partner/payout', () => {
       id: UUIDS.placement,
       userId: UUIDS.user,
       placedAt: new Date('2026-01-01'),
+      createdAt: new Date('2026-01-02'),
       startDateVerified: true,
       user: { memberEvents: [] },
     } as any);
@@ -276,6 +279,7 @@ describe('POST /api/partner/payout double-pay protection', () => {
       id: UUIDS.placement,
       userId: UUIDS.user,
       placedAt: new Date('2026-01-01'),
+      createdAt: new Date('2026-01-02'),
       startDateVerified: true,
       user: { memberEvents },
     } as any);
@@ -313,7 +317,10 @@ describe('POST /api/partner/payout double-pay protection', () => {
     const res = await payoutPost(makeRequest());
     expect(res.status).toBe(200);
     expect(order).toEqual(['partner_payout_initiated', 'transfer', 'partner_payout_sent']);
-    expect(findExistingPayoutTransfer).toHaveBeenCalledWith('acct_active', { partnerId: UUIDS.partner, placementId: UUIDS.placement });
+    expect(findExistingPayoutTransfer).toHaveBeenCalledWith('acct_active', {
+      placementId: UUIDS.placement,
+      placementCreatedAt: new Date('2026-01-02'),
+    });
     const sent = vi.mocked(prisma.memberEvent.create).mock.calls[1][0] as any;
     expect(sent.data.metadata).toMatchObject({ transferId: 'tr_new', amountCents: 50_000 });
   });

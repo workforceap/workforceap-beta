@@ -397,7 +397,29 @@ describe('walk-in email identity matching', () => {
     expect(mocks.deleteUser).not.toHaveBeenCalled();
   });
 
-  it('deletes unused Auth on an email collision with a different member', async () => {
+  it('keeps invite-returned Auth on an email collision with a different member', async () => {
+    mocks.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+        meta: { target: ['email'] },
+      }),
+    );
+
+    const response = await POST(request());
+    expect(response.status).toBe(409);
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('deletes unused createUser Auth on an email collision with a different member', async () => {
+    mocks.invite.mockResolvedValue({
+      data: { user: null },
+      error: { message: 'Invite not enabled', code: 'invite_not_enabled' },
+    });
+    mocks.createUser.mockResolvedValue({
+      data: { user: { id: 'walk-in-new', email: NORMALIZED_EMAIL } },
+      error: null,
+    });
     mocks.create.mockRejectedValueOnce(
       new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
         code: 'P2002',

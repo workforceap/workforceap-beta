@@ -50,6 +50,8 @@ export async function createPayoutTransfer(
 
 const TRANSFER_LIST_PAGE_SIZE = 100;
 const TRANSFER_SCAN_MAX_PAGES = 50;
+/** Tolerates clock differences between our database and Stripe. */
+const TRANSFER_SCAN_MARGIN_MS = 24 * 60 * 60_000;
 
 type StripeConnect = ReturnType<typeof getStripeConnect>;
 type StripeTransfer = Awaited<ReturnType<StripeConnect['transfers']['list']>>['data'][number];
@@ -66,7 +68,7 @@ function isLivePlacementPayout(transfer: StripeTransfer, placementId: string): b
 async function findLivePlacementPayoutInTransferList(
   stripe: StripeConnect,
   placementId: string,
-  params: { destination?: string } = {},
+  params: { destination?: string; created: { gte: number } },
 ): Promise<StripeTransfer | null> {
   let startingAfter: string | undefined;
   for (let page = 0; page < TRANSFER_SCAN_MAX_PAGES; page += 1) {
@@ -95,19 +97,26 @@ async function findLivePlacementPayoutInTransferList(
  * Eligibility is one bounty per placement. Matching on `partnerId` used to
  * miss a sibling referral's Connect transfer after a lost ledger write, so
  * a later Pay on the other partner minted a second transfer.
+ *
+ * A transfer names a placement id, so it cannot predate that row. Listing only
+ * from its creation keeps the platform-wide pass from growing with every
+ * payout ever sent until the page cap blocks new ones.
  */
 export async function findExistingPayoutTransfer(
   destinationAccountId: string,
-  match: { partnerId: string; placementId: string },
+  match: { placementId: string; placementCreatedAt: Date },
 ) {
   const stripe = getStripeConnect();
+  const created = {
+    gte: Math.floor((match.placementCreatedAt.getTime() - TRANSFER_SCAN_MARGIN_MS) / 1000),
+  };
   const onDestination = await findLivePlacementPayoutInTransferList(
     stripe,
     match.placementId,
-    { destination: destinationAccountId },
+    { destination: destinationAccountId, created },
   );
   if (onDestination) return onDestination;
-  return findLivePlacementPayoutInTransferList(stripe, match.placementId);
+  return findLivePlacementPayoutInTransferList(stripe, match.placementId, { created });
 }
 
 export async function retrieveConnectAccount(accountId: string) {

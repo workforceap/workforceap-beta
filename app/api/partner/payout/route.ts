@@ -92,6 +92,7 @@ async function _POST(request: NextRequest) {
           id: true,
           userId: true,
           placedAt: true,
+          createdAt: true,
           startDateVerified: true,
           user: {
             select: {
@@ -153,7 +154,10 @@ async function _POST(request: NextRequest) {
     // backfill the row and refuse to pay again. One bounty per placement, so the
     // transfer may belong to a sibling referral partner: record who was paid and
     // how much from the transfer, never from this request.
-    const existingTransfer = await findExistingPayoutTransfer(partner.stripeConnectId, { partnerId, placementId });
+    const existingTransfer = await findExistingPayoutTransfer(partner.stripeConnectId, {
+      placementId,
+      placementCreatedAt: placement.createdAt,
+    });
     if (existingTransfer) {
       await sentEvent(existingTransfer.id, {
         partnerId: existingTransfer.metadata?.partnerId || partnerId,
