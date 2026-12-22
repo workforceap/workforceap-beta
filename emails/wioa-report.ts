@@ -20,6 +20,7 @@ export function wioaReportHtml(params: {
   periodLabel: string;
   totalActiveMembers: number;
   totalCompleters: number;
+  undatedCompleters: number;
   totalPlacements: number;
   overallAvgWage: number | null;
   programs: Array<{
@@ -34,6 +35,7 @@ export function wioaReportHtml(params: {
     periodLabel,
     totalActiveMembers,
     totalCompleters,
+    undatedCompleters,
     totalPlacements,
     overallAvgWage,
     programs,
@@ -75,6 +77,8 @@ export function wioaReportHtml(params: {
         <td style="padding: 0.75rem; border: 1px solid #e5e5e5; font-size: 1.25rem; font-weight: 700; text-align: center; color: #16a34a;">${currency(overallAvgWage)}</td>
       </tr>
     </table>
+
+    ${undatedCompleters > 0 ? `<p><strong>Not in this total:</strong> ${n(undatedCompleters)} ${undatedCompleters === 1 ? 'member has' : 'members have'} finished a program, but their records do not show when they completed every required course, so no monthly report counts them.</p>` : ''}
 
     <h2 style="font-size: 1.125rem; margin: 1.5rem 0 0.75rem;">By Program</h2>
     <table style="width: 100%; border-collapse: collapse; margin: 1rem 0;">

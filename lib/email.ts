@@ -2413,6 +2413,7 @@ export async function sendWioaReportEmail(params: {
   periodLabel: string;
   totalActiveMembers: number;
   totalCompleters: number;
+  undatedCompleters: number;
   totalPlacements: number;
   overallAvgWage: number | null;
   programs: Array<{
