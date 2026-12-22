@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
+import { ensureUserInDb } from '@/lib/auth/ensureUser';
 import { readJsonObjectBody } from '@/lib/api/readJsonBody';
+import { buildVoiceInterviewRecord } from '@/lib/ai/interviewSessionRecord';
+import { saveAIToolResult } from '@/lib/ai/saveResult';
 import { prisma } from '@/lib/db/prisma';
 import { getVoiceCoachTranscriptRecipients, sendVoiceCoachTranscriptEmail } from '@/lib/email';
 import { completeCareerOsInterviewActions } from '@/lib/workflows/completeCareerOsActions';
@@ -55,6 +58,29 @@ function hasMeaningfulUserPractice(transcript: TranscriptTurn[]) {
   
     try {
       if (meaningfulPractice) {
+        // A client that lost our response retries. One session is one history row and one email.
+        if (sessionId) {
+          const alreadySaved = await prisma.$transaction((tx) => tx.aIToolResult.findFirst({
+            where: {
+              userId: user.id,
+              toolType: 'interview_coach',
+              output: { contains: `"sessionId":${JSON.stringify(sessionId)}` },
+            },
+            select: { id: true },
+          }));
+          if (alreadySaved) return NextResponse.json({ ok: true, saved: true });
+        }
+
+        const role = body.role?.trim().slice(0, 200) || 'General practice';
+        const interviewType = body.interviewType?.trim().slice(0, 40) || 'general';
+        await ensureUserInDb(user);
+        await saveAIToolResult(
+          user.id,
+          'interview_coach',
+          `Voice interview (${interviewType}): ${role}`,
+          buildVoiceInterviewRecord({ sessionId, role, interviewType, turns: transcript }),
+        );
+
         let alreadyRecorded = false;
         if (sessionId) {
           const existing = await prisma.$transaction((tx) => tx.memberEvent.findFirst({
@@ -120,10 +146,13 @@ function hasMeaningfulUserPractice(transcript: TranscriptTurn[]) {
   
       auditLog({ actorUserId: user.id, action: 'member.voiceInterview.transcriptSaved', targetType: 'VoiceInterviewTranscript', targetId: user.id }).catch(() => {});
       logAuditEvent({ user: { id: user.id, role: 'member' }, verb: 'create', object: { type: 'VoiceInterviewTranscript', id: user.id }, result: { success: true } }).catch(() => {});
-      return NextResponse.json({ ok: true });
+      // History counts toward readiness, so only real practice is kept there.
+      return NextResponse.json(meaningfulPractice
+        ? { ok: true, saved: true }
+        : { ok: true, saved: false, reason: 'too_short' });
     } catch (error) {
       console.error('[voice-interview transcript] failed', error);
-      return NextResponse.json({ error: 'Failed to email transcript' }, { status: 500 });
+      return NextResponse.json({ error: 'Failed to save transcript' }, { status: 500 });
     }
   } catch (error) {
     console.error('/member/voice-interview/transcript:', error);

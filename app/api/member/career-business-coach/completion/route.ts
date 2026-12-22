@@ -87,7 +87,7 @@ function buildHistoryOutput(transcript: TranscriptTurn[]) {
         console.error('[career-business-coach completion] transcript email error', emailErr);
       }
   
-      return NextResponse.json({ ok: true });
+      return NextResponse.json({ ok: true, saved: true });
     } catch (error) {
       console.error('[career-business-coach completion] failed', error);
       return NextResponse.json({ error: 'Failed to save transcript' }, { status: 500 });

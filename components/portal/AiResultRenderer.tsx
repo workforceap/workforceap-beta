@@ -10,7 +10,7 @@
  *   cover_letter      → formatted letter body
  *   linkedin_headline → headline pills
  *   linkedin_about    → formatted paragraphs
- *   interview_practice / interview_coach → numbered Q&A cards
+ *   interview_practice / interview_coach → numbered Q&A cards, or the conversation of a saved session
  *   salary_negotiation / gap_analyzer / career_counselor → formatted prose
  *   job_match_scorer  → score + breakdown
  *   resume_analysis   → structured feedback list
@@ -20,6 +20,7 @@
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import ReactMarkdown from 'react-markdown';
+import { parseInterviewSessionRecord } from '@/lib/ai/interviewSessionRecord';
 import { requestFailureMessage } from '@/lib/http/requestFailureCopy';
 import remarkGfm from 'remark-gfm';
 import SkillMapperRadar from '@/components/portal/tools/SkillMapperRadar';
@@ -240,7 +241,21 @@ function LinkedInHeadlineRenderer({ raw }: { raw: string }) {
   );
 }
 
+/** Feedback and conversation of a saved interview session; null when `raw` is a question list. */
+function interviewSessionText(raw: string, strong: string): string | null {
+  const session = parseInterviewSessionRecord(raw);
+  if (!session) return null;
+  return [
+    session.feedback,
+    ...session.turns.map((turn) =>
+      `${strong}${turn.role === 'agent' ? 'Interviewer' : 'You'}:${strong} ${turn.text}`),
+  ].filter(Boolean).join('\n\n');
+}
+
 function InterviewQARenderer({ raw }: { raw: string }) {
+  const session = interviewSessionText(raw, '**');
+  if (session !== null) return <FallbackRenderer raw={session} />;
+
   let questions: InterviewQuestion[] = [];
   try {
     const jsonMatch = raw.match(/\[[\s\S]*\]/);
@@ -538,6 +553,8 @@ function cleanForExport(text: string): string {
 
 /** Serialize interview Q&A JSON array into readable numbered text */
 function serializeInterviewForExport(raw: string): string {
+  const session = interviewSessionText(raw, '');
+  if (session !== null) return cleanForExport(session);
   try {
     const jsonMatch = raw.match(/\[[\s\S]*\]/);
     const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
