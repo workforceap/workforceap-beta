@@ -148,7 +148,7 @@ describe('POST /api/member/resume-coach/parse-suggestions', () => {
     h.checkAIToolRateLimit.mockResolvedValue({ success: false });
     const res = await POST(postRequest({ transcript: TRANSCRIPT }) as never);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ suggestions: [SUGGESTION] });
+    expect(await res.json()).toEqual({ suggestions: [SUGGESTION], saved: true });
     expect(h.parseResumeCoachSuggestionsFromTranscript).toHaveBeenCalledWith(TRANSCRIPT);
     expect(h.updateCoachMemory).not.toHaveBeenCalled();
     expect(h.checkAIToolRateLimit).toHaveBeenCalledWith(`coach-memory:${USER_ID}`);
@@ -157,7 +157,7 @@ describe('POST /api/member/resume-coach/parse-suggestions', () => {
   it('saves as resume_rewriter for the caller and emails voice-coach recipients', async () => {
     const res = await POST(postRequest({ transcript: TRANSCRIPT }) as never);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ suggestions: [SUGGESTION] });
+    expect(await res.json()).toEqual({ suggestions: [SUGGESTION], saved: true });
     expect(h.saveAIToolResult).toHaveBeenCalledWith(
       USER_ID,
       'resume_rewriter',
@@ -181,11 +181,11 @@ describe('POST /api/member/resume-coach/parse-suggestions', () => {
     });
   });
 
-  it('still 200s when save throws', async () => {
+  it('still returns suggestions when save throws, but does not claim it saved', async () => {
     h.saveAIToolResult.mockRejectedValue(new Error('db down'));
     const res = await POST(postRequest({ transcript: TRANSCRIPT }) as never);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ suggestions: [SUGGESTION] });
+    expect(await res.json()).toEqual({ suggestions: [SUGGESTION], saved: false });
     expect(h.sendVoiceCoachTranscriptEmail).not.toHaveBeenCalled();
   });
 
@@ -193,7 +193,7 @@ describe('POST /api/member/resume-coach/parse-suggestions', () => {
     h.sendVoiceCoachTranscriptEmail.mockRejectedValue(new Error('smtp down'));
     const res = await POST(postRequest({ transcript: TRANSCRIPT }) as never);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ suggestions: [SUGGESTION] });
+    expect(await res.json()).toEqual({ suggestions: [SUGGESTION], saved: true });
   });
 
   it('returns 500 when the parser throws', async () => {
