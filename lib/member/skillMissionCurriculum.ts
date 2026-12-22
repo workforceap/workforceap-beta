@@ -255,10 +255,16 @@ export function resolveSkillMissionAssignment(args: {
   enrolledProgram: string | null | undefined;
   enrollments: readonly SkillMissionEnrollment[];
   requestedProgramSlug?: string | null;
+  /** Optional Coursera/local progress-backed fallback when no enrollment row exists yet. */
+  progressProgramSlug?: string | null;
 }): SkillMissionAssignment | null {
   const canonicalLegacyProgram = args.enrolledProgram
     ? canonicalizeProgramSlug(args.enrolledProgram)
     : null;
+  const canonicalProgressProgram =
+    !canonicalLegacyProgram && args.enrollments.length === 0 && args.progressProgramSlug
+      ? canonicalizeProgramSlug(args.progressProgramSlug)
+      : null;
   const requestedProgramSlug = args.requestedProgramSlug
     ? canonicalizeProgramSlug(args.requestedProgramSlug)
     : null;
@@ -279,7 +285,7 @@ export function resolveSkillMissionAssignment(args: {
     }
     if (
       args.enrollments.length === 0
-      && canonicalLegacyProgram === requestedProgramSlug
+      && (canonicalLegacyProgram === requestedProgramSlug || canonicalProgressProgram === requestedProgramSlug)
       && getProgramBySlug(requestedProgramSlug)
     ) {
       return {
@@ -313,9 +319,10 @@ export function resolveSkillMissionAssignment(args: {
     }
   }
 
-  if (!canonicalLegacyProgram || !getProgramBySlug(canonicalLegacyProgram)) return null;
+  const fallbackProgram = canonicalLegacyProgram ?? canonicalProgressProgram;
+  if (!fallbackProgram || !getProgramBySlug(fallbackProgram)) return null;
   return {
-    programSlug: canonicalLegacyProgram,
+    programSlug: fallbackProgram,
     curriculumVersion: LEGACY_CURRICULUM_VERSION,
   };
 }

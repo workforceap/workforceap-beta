@@ -56,7 +56,7 @@ export default async function SkillMissionsPage() {
     }),
   ]);
 
-  const programSlug = activeProgram.noProgram || activeProgram.staffPreview ? null : activeProgram.activeProgramSlug;
+  const programSlug = activeProgram.staffPreview ? null : activeProgram.activeProgramSlug;
   const activeEnrollment = activeProgram.allEnrollments.find((enrollment) =>
     programSlug ? programSlugsEquivalent(enrollment.programSlug, programSlug) : false,
   ) ?? null;
@@ -81,6 +81,13 @@ export default async function SkillMissionsPage() {
           title={t('title')}
           meta={skillMissionHeaderSentence(summary, t)}
         />
+
+        {activeProgram.noProgram && programSlug ? (
+          <div className="wa-kit-card" role="status">
+            <strong>Your Coursera progress is saved.</strong>{' '}
+            You can complete Skill Missions for your finished courses while a counselor finalizes your WorkforceAP program enrollment.
+          </div>
+        ) : null}
 
         {summary ? (
           <SkillMissionPanel summary={summary} hideTitle />

@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
+import {
+  currentOrganizationEnrollments,
+  resolveProgressBackedProgramSlug,
+} from '@/lib/member/currentOrganizationEnrollments';
 import { getUser } from '@/lib/auth/server';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { prisma } from '@/lib/db/prisma';
@@ -88,12 +91,28 @@ export const POST = withApiGuc(
             select: { organizationId: true, programSlug: true, curriculumVersion: true, isPrimary: true },
             orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
           },
+          courseProgress: {
+            take: 5,
+            orderBy: [{ lastActivityAt: 'desc' }, { lastUpdatedAt: 'desc' }],
+            select: { programSlug: true },
+          },
+          courseraCourseProgress: {
+            where: { isRemovedFromProgram: false },
+            take: 5,
+            orderBy: [{ lastActivityTime: 'desc' }, { lastSyncedAt: 'desc' }],
+            select: { organizationId: true, programSlug: true, isRemovedFromProgram: true },
+          },
         },
       }));
 
       const { enrolledProgram, enrollments } = currentOrganizationEnrollments(dbUser);
       const assignment = dbUser?.organizationId === orgId
-        ? resolveSkillMissionAssignment({ enrolledProgram, enrollments, requestedProgramSlug: requestedMission.programSlug })
+        ? resolveSkillMissionAssignment({
+            enrolledProgram,
+            enrollments,
+            requestedProgramSlug: requestedMission.programSlug,
+            progressProgramSlug: resolveProgressBackedProgramSlug(dbUser),
+          })
         : null;
       if (!assignment) {
         return NextResponse.json(

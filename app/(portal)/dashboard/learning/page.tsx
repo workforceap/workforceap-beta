@@ -26,7 +26,10 @@ import { readinessVoiceSurface } from '@/lib/portal/voice';
 import { getProgramCoursesForCurriculumVersion } from '@/lib/member/curriculumAssignment';
 import { resolveActiveDashboardProgram } from '@/lib/member/resolveActiveDashboardProgram';
 import { digitalLiteracyFirstModuleHref } from '@/lib/content/courseDelivery';
-import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
+import {
+  currentOrganizationEnrollments,
+  resolveProgressBackedProgramSlug,
+} from '@/lib/member/currentOrganizationEnrollments';
 import { missionCompletionEvidence } from '@/lib/member/missionCourseUnlock';
 import { buildLearningHubCourseProgress } from '@/lib/member/learningHubCourseProgress';
 
@@ -104,11 +107,12 @@ export default async function LearningPage({ searchParams }: { searchParams?: Pr
     }),
   ]);
   const { enrollments: courseEnrollments, enrolledProgram: legacyEnrolledProgram } = currentOrganizationEnrollments(dbUser);
-  const { activeProgramSlug: enrolledProgram } = resolveActiveDashboardProgram({
+  const { activeProgramSlug: resolvedEnrolledProgram } = resolveActiveDashboardProgram({
     enrollments: courseEnrollments,
     legacyEnrolledProgram,
     requestedProgramSlug,
   });
+  const enrolledProgram = resolvedEnrolledProgram ?? resolveProgressBackedProgramSlug(dbUser);
   const activeEnrollment = courseEnrollments.find((enrollment) =>
     enrolledProgram
       ? programSlugsEquivalent(enrollment.programSlug, enrolledProgram)

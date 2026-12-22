@@ -1,6 +1,9 @@
 import 'server-only';
 
-import { currentOrganizationEnrollments } from './currentOrganizationEnrollments';
+import {
+  currentOrganizationEnrollments,
+  resolveProgressBackedProgramSlug,
+} from './currentOrganizationEnrollments';
 
 import { canBypassMemberAssessment } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
@@ -89,9 +92,15 @@ export async function getActiveProgramForDashboard(args: {
         orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
       },
       courseProgress: {
-        take: 1,
+        take: 5,
         orderBy: [{ lastActivityAt: 'desc' }, { lastUpdatedAt: 'desc' }],
         select: { programSlug: true },
+      },
+      courseraCourseProgress: {
+        where: { isRemovedFromProgram: false },
+        take: 5,
+        orderBy: [{ lastActivityTime: 'desc' }, { lastSyncedAt: 'desc' }],
+        select: { organizationId: true, programSlug: true, isRemovedFromProgram: true },
       },
     },
   });
@@ -120,13 +129,10 @@ export async function getActiveProgramForDashboard(args: {
   let staffPreview = false;
 
   if (!activeProgramSlug && !dbUser?.courseEnrollments?.length) {
-    const progressOnlySlug = dbUser?.courseProgress?.[0]?.programSlug;
+    const progressOnlySlug = resolveProgressBackedProgramSlug(dbUser);
     if (progressOnlySlug) {
-      const canonical = canonicalizeProgramSlug(progressOnlySlug);
-      if (getProgramBySlug(canonical)) {
-        activeProgramSlug = canonical;
-        noProgram = true;
-      }
+      activeProgramSlug = progressOnlySlug;
+      noProgram = true;
     }
   }
 

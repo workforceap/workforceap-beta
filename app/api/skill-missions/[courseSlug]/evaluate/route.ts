@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
+import {
+  currentOrganizationEnrollments,
+  resolveProgressBackedProgramSlug,
+} from '@/lib/member/currentOrganizationEnrollments';
 import { getUser } from '@/lib/auth/server';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { prisma } from '@/lib/db/prisma';
@@ -107,6 +110,17 @@ export const POST = withApiGuc(
             select: { organizationId: true, programSlug: true, curriculumVersion: true, isPrimary: true },
             orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
           },
+          courseProgress: {
+            take: 5,
+            orderBy: [{ lastActivityAt: 'desc' }, { lastUpdatedAt: 'desc' }],
+            select: { programSlug: true },
+          },
+          courseraCourseProgress: {
+            where: { isRemovedFromProgram: false },
+            take: 5,
+            orderBy: [{ lastActivityTime: 'desc' }, { lastSyncedAt: 'desc' }],
+            select: { organizationId: true, programSlug: true, isRemovedFromProgram: true },
+          },
         },
       }));
       const { enrolledProgram, enrollments } = currentOrganizationEnrollments(dbUser);
@@ -114,6 +128,7 @@ export const POST = withApiGuc(
         enrolledProgram,
         enrollments,
         requestedProgramSlug: requestedMission.programSlug,
+        progressProgramSlug: resolveProgressBackedProgramSlug(dbUser),
       });
       if (!assignment) {
         return fail('You must be enrolled in a program to attempt skill missions.', 403, 'not_enrolled');
