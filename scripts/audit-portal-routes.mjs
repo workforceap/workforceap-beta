@@ -29,6 +29,7 @@ import {
   loadPortalAuditEnvFile,
   validateDedicatedPortalCredentials,
 } from './lib/portal-audit-auth.mjs';
+import { apiRouteTemplates, describeBlockedWrite } from './lib/portal-audit-blocked-write.mjs';
 import { canonicalPathname } from './lib/portal-audit-classify.mjs';
 import {
   isVerifiedReadOnlyDestination,
@@ -118,6 +119,7 @@ const skipVercelToolbar = process.env.PORTAL_AUDIT_SKIP_VERCEL_TOOLBAR === '1' &
 const runStartedAt = Date.now();
 let deadlineAt = runStartedAt + 25 * 60_000;
 let trustedOrigin = null;
+const blockedWriteTemplates = apiRouteTemplates();
 let vercelToolbarCspDiagnosticCount = 0;
 
 const allDynamicPatterns = Object.values(DYNAMIC_PATHS).flat();
@@ -225,6 +227,7 @@ async function installReadOnlyRequestGuard(context, options = {}) {
     const blockedDiagnostic = {
       method: request.method().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 12) || 'UNKNOWN',
       path: sanitizedRequestPath(request.url(), allDynamicPatterns),
+      route: describeBlockedWrite(request.url(), trustedOrigin, blockedWriteTemplates),
     };
     try {
       const page = request.frame().page();
@@ -302,7 +305,7 @@ function emptySummary() {
 
 const artifact = {
   $schema: '../docs/portal-audit-results.schema.json',
-  schemaVersion: '3.5.0',
+  schemaVersion: '3.6.0',
   // A run starts failed/incomplete. Only a complete green run changes this to passed,
   // so a killed process can never leave a stale success artifact behind.
   status: 'failed',
@@ -540,6 +543,7 @@ async function captureRoleStorageState(browser, role, credential) {
       identityId,
       fixtureClaims,
       blockedPostLoginWriteRequestCount: readOnlyGuard.blockedWriteCount(page),
+      blockedPostLoginWriteRequests: readOnlyGuard.blockedWriteRequests(page),
       blockedPostLoginTelemetryRequestCount: readOnlyGuard.blockedTelemetryCount(page),
       suppressedPostLoginSideEffectRequestCount: readOnlyGuard.suppressedSideEffectCount(page),
     };
@@ -1767,6 +1771,9 @@ async function run() {
               identityVerification: 'server_user_id_distinct',
               blockedPostLoginWriteRequestCount:
                 authByRole[role].blockedPostLoginWriteRequestCount,
+              // A count alone cannot say what to fix.
+              blockedPostLoginWriteRequests:
+                authByRole[role].blockedPostLoginWriteRequests,
               blockedPostLoginTelemetryRequestCount:
                 authByRole[role].blockedPostLoginTelemetryRequestCount,
               suppressedPostLoginSideEffectRequestCount:
