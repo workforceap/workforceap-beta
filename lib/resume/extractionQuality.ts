@@ -40,6 +40,9 @@ export const MIN_SUBSTANTIVE_RESUME_TEXT_CHARS = 40;
  */
 export const RESUME_PLAIN_TEXT_MAX_CHARS = 120_000;
 
+/** Longest resume the Rewriter accepts. Its prefill must fit, or the member's first submit fails. */
+export const RESUME_REWRITER_MAX_CHARS = 15_000;
+
 function escaped(pattern: string): string {
   return pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
 }
