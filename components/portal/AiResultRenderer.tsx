@@ -563,9 +563,7 @@ function serializeInterviewForExport(raw: string): string {
     return [
       cleanForExport(session.feedback),
       ...session.turns.map((turn) => `${speakerLabel(turn)} ${turn.text}`),
-    ].filter(Boolean).join('
-
-');
+    ].filter(Boolean).join('\n\n');
   }
   try {
     const jsonMatch = raw.match(/\[[\s\S]*\]/);
