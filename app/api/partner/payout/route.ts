@@ -92,6 +92,7 @@ async function _POST(request: NextRequest) {
           id: true,
           userId: true,
           placedAt: true,
+          createdAt: true,
           startDateVerified: true,
           user: {
             select: {
@@ -150,10 +151,19 @@ async function _POST(request: NextRequest) {
 
     // Stripe's idempotency key expires after 24h. If an earlier transfer landed
     // but its `partner_payout_sent` row did not, Stripe is the record of truth:
-    // backfill the row and refuse to pay again.
-    const existingTransfer = await findExistingPayoutTransfer(partner.stripeConnectId, { partnerId, placementId });
+    // backfill the row and refuse to pay again. One bounty per placement, so the
+    // transfer may belong to a sibling referral partner: record who was paid and
+    // how much from the transfer, never from this request.
+    const existingTransfer = await findExistingPayoutTransfer(partner.stripeConnectId, {
+      placementId,
+      placementCreatedAt: placement.createdAt,
+    });
     if (existingTransfer) {
-      await sentEvent(existingTransfer.id, { reconciledFromStripe: true }).catch((err) => {
+      await sentEvent(existingTransfer.id, {
+        partnerId: existingTransfer.metadata?.partnerId || partnerId,
+        amountCents: existingTransfer.amount ?? amountCents,
+        reconciledFromStripe: true,
+      }).catch((err) => {
         console.error('[partner/payout] backfill of partner_payout_sent failed:', { placementId, transferId: existingTransfer.id, err });
       });
       return NextResponse.json({ error: 'Payout already sent for this placement' }, { status: 409 });

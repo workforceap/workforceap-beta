@@ -296,11 +296,26 @@ describe('POST /api/admin/members/create', () => {
     expect(mocks.userCreate.mock.calls[0][0].data.organizationId).toBe(ORG);
   });
 
-  it('deletes the Auth user when the member row write throws', async () => {
+  it('keeps invite-success Auth when the member row write throws', async () => {
     mocks.userCreate.mockRejectedValue(new Error('db down'));
     const res = await POST(req());
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'Failed to create member. Please try again.' });
+    expect(mocks.createUser).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+    expect(mocks.upsertEnrollment).not.toHaveBeenCalled();
+  });
+
+  it('deletes Auth minted by createUser when the member row write throws', async () => {
+    mocks.inviteUserByEmail.mockResolvedValue({
+      data: { user: null },
+      error: { message: 'Invite not enabled' },
+    });
+    mocks.userCreate.mockRejectedValue(new Error('db down'));
+    const res = await POST(req());
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'Failed to create member. Please try again.' });
+    expect(mocks.createUser).toHaveBeenCalledTimes(1);
     expect(mocks.deleteUser).toHaveBeenCalledWith(AUTH_ID);
     expect(mocks.upsertEnrollment).not.toHaveBeenCalled();
   });

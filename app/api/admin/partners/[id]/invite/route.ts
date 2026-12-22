@@ -210,9 +210,9 @@ export const POST = withApiGuc(async (request: NextRequest, { params }: { params
         case 'lookup_failed':
           return NextResponse.json({ error: 'Failed to link partner user' }, { status: 500 });
         case 'unclaimed':
-          await supabase.auth.admin.deleteUser(authUserId).catch((cleanupError) => {
-            console.error('Failed to clean up auth user after partner invite DB error:', cleanupError);
-          });
+          // This route only uses inviteUserByEmail, which can return leftover
+          // or in-flight Auth. Deleting that id would lock out a concurrent
+          // sibling or a prior failed provision. The next invite adopts it.
           return NextResponse.json({ error: 'Failed to link partner user' }, { status: 500 });
         default: {
           const _exhaustive: never = classification;
