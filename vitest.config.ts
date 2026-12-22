@@ -40,6 +40,18 @@ function collectPureNodeTsSpecs(): string[] {
 
 const PURE_NODE_TS_SPECS = collectPureNodeTsSpecs();
 
+const ALL_VITEST_INCLUDES = [
+  'tests/**/*.spec.ts',
+  'tests/**/*.test.ts',
+  'tests/**/*.spec.tsx',
+  'tests/**/*.test.tsx',
+  ...VITEST_LIBRARY_SPECS,
+  'components/**/*.test.tsx',
+  'app/api/apply/signup/route.test.ts',
+];
+
+const BASE_VITEST_EXCLUDES = ['**/node_modules/**', 'tests/e2e/**'];
+
 const sharedResolve = {
   alias: {
     '@': path.resolve(__dirname),
@@ -55,6 +67,10 @@ export default defineConfig({
     // GitHub Actions ubuntu-latest provides 4 vCPUs; Vitest's CI=true default
     // throttles to 50% (2 workers), leaving 2 cores idle.
     maxWorkers: process.env.CI ? 4 : undefined,
+    // Retained on root config for tests/test-runner-coverage.test.ts ownership audit;
+    // each project below overrides include/exclude so every file runs in exactly one project.
+    include: ALL_VITEST_INCLUDES,
+    exclude: BASE_VITEST_EXCLUDES,
     projects: [
       {
         extends: true,
@@ -62,7 +78,7 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           include: PURE_NODE_TS_SPECS,
-          exclude: ['**/node_modules/**', 'tests/e2e/**'],
+          exclude: BASE_VITEST_EXCLUDES,
         },
       },
       {
@@ -70,16 +86,8 @@ export default defineConfig({
         test: {
           name: 'jsdom',
           environment: 'jsdom',
-          include: [
-            'tests/**/*.spec.ts',
-            'tests/**/*.test.ts',
-            'tests/**/*.spec.tsx',
-            'tests/**/*.test.tsx',
-            ...VITEST_LIBRARY_SPECS,
-            'components/**/*.test.tsx',
-            'app/api/apply/signup/route.test.ts',
-          ],
-          exclude: ['**/node_modules/**', 'tests/e2e/**', ...PURE_NODE_TS_SPECS],
+          include: ALL_VITEST_INCLUDES,
+          exclude: [...BASE_VITEST_EXCLUDES, ...PURE_NODE_TS_SPECS],
           setupFiles: ['./tests/setup.ts'],
           css: { include: [/\/css\/portal(-kit)?\.css\?raw$/] },
         },
