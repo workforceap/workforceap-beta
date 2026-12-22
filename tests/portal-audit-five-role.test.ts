@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
+import { reportingRedirectHref } from '@/lib/admin/reportingHub';
 import {
   resolvePortalRoleCredentials,
   validateDedicatedPortalCredentials,
@@ -594,7 +595,6 @@ describe('portal route inventory gate', () => {
       '/admin/audit-logs',
       '/admin/csp-report',
       '/admin/data-retention',
-      '/admin/messages',
       '/admin/webhook-events',
     ];
     for (const path of adminGates) {
@@ -624,6 +624,20 @@ describe('portal route inventory gate', () => {
       reason: 'member_without_mentor_record',
       fixtureCondition: 'member_without_mentor',
     });
+  });
+
+  it('audits the org-scoped admin inbox as a rendered page, not a super-admin redirect', () => {
+    expect(STATIC_PATHS.admin).toContain('/admin/messages');
+    expect(REDIRECT_ONLY_PATHS.admin.some((entry) => entry.path === '/admin/messages')).toBe(false);
+  });
+
+  it('pins every legacy reporting redirect to the exact URL the app builds', () => {
+    const legacy = ['/admin/analytics', '/admin/metrics', '/admin/board', '/admin/outcomes',
+      '/admin/training-progress', '/admin/coursera', '/admin/exports'] as const;
+    for (const path of legacy) {
+      const entry = REDIRECT_ONLY_PATHS.admin.find((candidate) => candidate.path === path);
+      expect(entry?.target, path).toBe(reportingRedirectHref(path));
+    }
   });
 
   it('requires the ordinary-admin partner signup gate to reach a healthy read-only partner directory', () => {

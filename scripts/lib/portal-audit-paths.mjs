@@ -110,6 +110,8 @@ export const STATIC_PATHS = {
     '/admin/members/merge',
     '/admin/members/new',
     '/admin/mentors',
+    // Org admins read their own organization's threads here since #3031.
+    '/admin/messages',
     '/admin/outcomes/methodology',
     '/admin/overview',
     '/admin/partners',
@@ -520,7 +522,6 @@ export const REDIRECT_ONLY_PATHS = {
       '/admin/audit-logs',
       '/admin/csp-report',
       '/admin/data-retention',
-      '/admin/messages',
       '/admin/webhook-events',
     ].map((path) => ({
       path,
@@ -545,12 +546,12 @@ export const REDIRECT_ONLY_PATHS = {
       // tab; the pre-kit view of each stays behind `?ui=legacy` only.
     {
       path: '/admin/analytics',
-      target: '/admin/reporting',
+      target: '/admin/reporting?tab=overview',
       reason: 'consolidated_experience',
     },
     {
       path: '/admin/metrics',
-      target: '/admin/reporting',
+      target: '/admin/reporting?tab=overview',
       reason: 'consolidated_experience',
     },
     {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// Guarded apply of two migrations the Vercel Preview build never ran on the DEMO
+// Guarded apply of three migrations the Vercel Preview build never ran on the DEMO
 // database. Vercel Preview + DEMO only; exact allowlist; SHA-256 pinned; each
 // migration is applied only when its objects are fully absent. Never a blanket
 // `migrate deploy` (docs/PORTAL-QA-FIXTURES.md).
@@ -11,6 +11,18 @@ const { createHash } = require('crypto');
 const { spawnSync } = require('child_process');
 const { validatePreviewTarget } = require('./apply-preview-training-workspace-schema.cjs');
 
+const AGREEMENT_TABLES = ['enrollment_agreement_operation_locks', 'enrollment_agreement_submissions'];
+const AGREEMENT_INDEXES = [
+  'enrollment_agreement_operation_locks_organization_id_idx',
+  'enrollment_agreement_submissions_storage_path_key',
+  'enrollment_agreement_one_current_per_member',
+  'enrollment_agreement_submissions_organization_id_status_is__idx',
+  'enrollment_agreement_archive_order_idx',
+  'enrollment_agreement_submissions_member_id_idx',
+  'enrollment_agreement_subject_uploaded_at_idx',
+  'enrollment_agreement_submissions_uploaded_by_user_id_idx',
+  'enrollment_agreement_submissions_reviewed_by_user_id_idx',
+];
 const PUBLIC_INQUIRIES_INDEXES = [
   'public_inquiries_organization_id_submission_key_key',
   'public_inquiries_organization_id_created_at_idx',
@@ -20,6 +32,10 @@ const PUBLIC_INQUIRIES_INDEXES = [
 // SHA-256 of migration.sql with CRLF normalised to LF (git stores LF; a Windows
 // checkout may have CRLF). Any edit to a migration file changes the hash and refuses to run.
 const MIGRATIONS = [
+  {
+    name: '20261001200042_enrollment_agreement_submissions',
+    sha256: '6f05707c7777ba1f073b888161913c859c9c8ca191df5d4186ec7c761bc6e6be',
+  },
   {
     name: '20261015225832_public_inquiries',
     sha256: 'f11627b294494121e173e95a9860b46dc3711d306dc9d3ec1d93f51dceca41fc',
@@ -60,7 +76,51 @@ function executeMigration(target, name, options = {}) {
   if (result.error || (result.status ?? 1) !== 0) throw new Error(`Preview migration ${name} failed.`);
 }
 
+const sqlList = (values) => values.map((value) => `'${value}'`).join(', ');
+
 // Readers return { present, absent } from catalog facts; neither true means partial.
+async function readEnrollmentAgreements(prisma) {
+  const [row] = await prisma.$queryRawUnsafe(`
+    SELECT json_build_object(
+      'tables', COALESCE((SELECT json_agg(json_build_object('name', c.relname, 'rls', c.relrowsecurity))
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relkind = 'r'
+          AND c.relname IN (${sqlList(AGREEMENT_TABLES)})), '[]'::json),
+      'indexes', COALESCE((SELECT json_agg(idx.relname) FROM pg_index i
+        JOIN pg_class t ON t.oid = i.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+        JOIN pg_class idx ON idx.oid = i.indexrelid
+        WHERE n.nspname = 'public' AND i.indisvalid AND i.indisready
+          AND idx.relname IN (${sqlList(AGREEMENT_INDEXES)})), '[]'::json),
+      'guardFunction', EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public' AND p.proname = 'enrollment_agreement_guard_revision'),
+      'guardTrigger', EXISTS (SELECT 1 FROM pg_trigger g
+        JOIN pg_class t ON t.oid = g.tgrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE NOT g.tgisinternal AND g.tgenabled <> 'D' AND n.nspname = 'public'
+          AND t.relname = 'enrollment_agreement_submissions'
+          AND g.tgname = 'enrollment_agreement_immutable_revision'),
+      'storagePolicy', EXISTS (SELECT 1 FROM pg_policies
+        WHERE schemaname = 'storage' AND tablename = 'objects'
+          AND policyname = 'enrollment_agreements_server_only'),
+      'storagePolicyExpected', to_regclass('storage.objects') IS NOT NULL
+        AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+        AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')
+    ) AS state
+  `);
+  const state = row?.state;
+  if (!state || !Array.isArray(state.tables) || !Array.isArray(state.indexes)) {
+    return { present: false, absent: false };
+  }
+  const indexes = new Set(state.indexes);
+  return {
+    present: state.tables.length === AGREEMENT_TABLES.length && state.tables.every((t) => t.rls === true)
+      && AGREEMENT_INDEXES.every((i) => indexes.has(i))
+      && state.guardFunction === true && state.guardTrigger === true
+      && state.storagePolicy === state.storagePolicyExpected,
+    absent: state.tables.length === 0 && indexes.size === 0
+      && state.guardFunction === false && state.guardTrigger === false && state.storagePolicy === false,
+  };
+}
+
 async function readPublicInquiries(prisma) {
   const [row] = await prisma.$queryRawUnsafe(`
     SELECT json_build_object(
@@ -117,6 +177,7 @@ async function readReportSnapshot(prisma) {
 }
 
 const READERS = {
+  '20261001200042_enrollment_agreement_submissions': readEnrollmentAgreements,
   '20261015225832_public_inquiries': readPublicInquiries,
   '20261022120000_application_report_snapshot': readReportSnapshot,
 };
@@ -168,4 +229,4 @@ if (require.main === module) main().catch(() => {
   process.exitCode = 1;
 });
 
-module.exports = { MIGRATIONS, verifyMigrationFiles, executeMigration, readPublicInquiries, readReportSnapshot, ensurePendingMigrations, main };
+module.exports = { MIGRATIONS, verifyMigrationFiles, executeMigration, readEnrollmentAgreements, readPublicInquiries, readReportSnapshot, ensurePendingMigrations, main };
