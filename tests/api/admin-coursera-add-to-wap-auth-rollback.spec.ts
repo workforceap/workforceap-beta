@@ -71,7 +71,7 @@ vi.mock('@/lib/coursera/mapIdentityAndProgress.server', () => ({
 vi.mock('@/lib/member/courseEnrollmentAssignment', () => ({
   upsertEquivalentCourseEnrollment: vi.fn(),
 }));
-vi.mock('@/lib/auth/passwordReset', () => ({ sendPasswordResetEmail: vi.fn() }));
+vi.mock('@/lib/auth/passwordReset', () => ({ sendPasswordResetEmail: vi.fn(async () => ({})) }));
 vi.mock('@/lib/coursera/courseKickoff', () => ({ maybeSendCourseKickoffEmail: vi.fn() }));
 vi.mock('@/lib/observability/captureApiError', () => ({ captureApiError: vi.fn() }));
 vi.mock('@/lib/audit', () => ({ auditLog: vi.fn() }));
@@ -139,11 +139,28 @@ describe('POST /api/admin/coursera/reconcile/add-to-wap auth rollback', () => {
     expect(mocks.rollback).not.toHaveBeenCalled();
   });
 
-  it('rolls back Auth through the orphan guard when the app write fails', async () => {
+  it('keeps invite-success Auth when the app write fails', async () => {
     mocks.transaction.mockRejectedValueOnce(new Error('Unique constraint failed'));
     const response = await POST(request() as never);
     expect(response.status).toBe(500);
-    expect(mocks.rollback).toHaveBeenCalledWith(expect.anything(), AUTH_ID);
+    expect(mocks.rollback).not.toHaveBeenCalled();
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('rolls back Auth this request uniquely minted via createUser', async () => {
+    mocks.invite.mockResolvedValue({
+      data: { user: null },
+      error: { message: 'smtp not configured' },
+    });
+    mocks.createUser.mockResolvedValue({
+      data: { user: { id: 'minted-auth', email: EMAIL } },
+      error: null,
+    });
+    mocks.transaction.mockRejectedValue(new Error('Unique constraint failed'));
+    const response = await POST(request() as never);
+    expect(response.status).toBe(500);
+    expect(mocks.createUser).toHaveBeenCalled();
+    expect(mocks.rollback).toHaveBeenCalledWith(expect.anything(), 'minted-auth');
     expect(mocks.deleteUser).not.toHaveBeenCalled();
   });
 });

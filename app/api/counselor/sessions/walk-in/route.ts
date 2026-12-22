@@ -368,8 +368,8 @@ export const POST = withApiGuc(async (request: Request) => {
     } catch (err) {
       console.error('[walk-in] db transaction failed', err);
       // Unique collisions: a concurrent walk-in may already own this Auth id
-      // or email. Never delete Auth in those cases except an unused invite
-      // colliding with a different member's email.
+      // or email. Never delete Auth in those cases except an unused login this
+      // request minted that collides with a different member's email.
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
         const targets = uniqueConstraintTargets(err);
         const claimed = await claimedActiveAppUser(authUser.id);
@@ -377,13 +377,15 @@ export const POST = withApiGuc(async (request: Request) => {
           return NextResponse.json({ error: 'Failed to provision member account' }, { status: 500 });
         }
         // Duplicate primary key: the other request already owns this Auth id.
-        // Duplicate email on an unclaimed Auth id is this invite colliding with
-        // a different member — drop only the unused Auth user.
+        // Duplicate email on an unclaimed Auth id collides with a different
+        // member — drop only an unused Auth user this request minted.
         if (claimed || uniqueConstraintClaimsAuthId(targets)) {
           return existingMemberResponse(claimed?.id ?? authUser.id);
         }
         if (targets.includes('email') || targets.includes('users_email_key')) {
-          if (!adoptedExistingAuth) {
+          // Same rule as below: invite success can return someone's leftover
+          // login, so only Auth minted by createUser here may be dropped.
+          if (createdAuthResult) {
             try { await supabase.auth.admin.deleteUser(authUser.id); } catch { /* ignore */ }
           }
           return existingMemberResponse();
@@ -393,8 +395,15 @@ export const POST = withApiGuc(async (request: Request) => {
       // live row claiming the Auth id belongs to a concurrent request that
       // committed — never delete app rows here, and keep its Auth login.
       // Fail closed when the claim lookup cannot run.
+      //
+      // Invite-created Auth is not uniquely minted by this request:
+      // inviteUserByEmail can return an existing unconfirmed user, and a
+      // sibling walk-in may still be inserting that id. Deleting it here
+      // strands a User the sibling is about to commit. Leftover invite Auth
+      // is adopted on the next walk-in. Only the createUser fallback minted
+      // this id in this request, so only that path may delete unused Auth.
       const claimed = await claimedActiveAppUser(authUser.id);
-      if (claimed === 'lookup_failed' || claimed || adoptedExistingAuth) {
+      if (claimed === 'lookup_failed' || claimed || adoptedExistingAuth || !createdAuthResult) {
         return NextResponse.json({ error: 'Failed to provision member account' }, { status: 500 });
       }
       try {
