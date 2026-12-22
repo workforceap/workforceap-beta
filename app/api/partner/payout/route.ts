@@ -4,7 +4,7 @@ import { logAuditEvent } from '@/lib/audit/log';
 import { getUser } from '@/lib/auth/server';
 import { requireAdmin } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
-import { createPayoutTransfer, findExistingPayoutTransfer } from '@/lib/stripe/connect';
+import { createPayoutTransfer, findExistingPayoutTransfer, isIdempotencyConflict } from '@/lib/stripe/connect';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { buildPartnerPayoutIdempotencyKey, getPartnerPlacementPayoutUsd } from '@/lib/partner/partnerPayout';
@@ -139,7 +139,7 @@ async function _POST(request: NextRequest) {
 
     const payoutAmount = getPartnerPlacementPayoutUsd();
     const amountCents = Math.round(payoutAmount * 100);
-    const idempotencyKey = buildPartnerPayoutIdempotencyKey(partnerId, placementId);
+    const idempotencyKey = buildPartnerPayoutIdempotencyKey(placementId);
     const sentEvent = (transferId: string, extra: Record<string, unknown> = {}) => persistEvent({
       userId: placement.userId,
       eventName: 'partner_payout_sent',
@@ -212,6 +212,12 @@ async function _POST(request: NextRequest) {
       amount: payoutAmount,
     });
   } catch (error) {
+    if (isIdempotencyConflict(error)) {
+      return NextResponse.json(
+        { error: 'A payout for this placement was just sent or is in progress. If it was reversed, try again after 24 hours.' },
+        { status: 409 },
+      );
+    }
     console.error('[partner/payout] error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
