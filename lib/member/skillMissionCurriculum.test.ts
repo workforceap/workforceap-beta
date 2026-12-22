@@ -178,6 +178,25 @@ test('assignment resolution honors a requested secondary program only when assig
     enrollments,
     requestedProgramSlug: DBA_PROGRAM,
   }), null);
+
+  // Coursera progress-backed learner without formal CourseEnrollment yet:
+  assert.deepEqual(resolveSkillMissionAssignment({
+    enrolledProgram: null,
+    enrollments: [],
+    requestedProgramSlug: MANAGEMENT_PROGRAM,
+    progressProgramSlug: MANAGEMENT_PROGRAM,
+  }), {
+    programSlug: MANAGEMENT_PROGRAM,
+    curriculumVersion: LEGACY_CURRICULUM_VERSION,
+  });
+
+  // Never overrides an actual enrollment or unlocks a different requested program:
+  assert.equal(resolveSkillMissionAssignment({
+    enrolledProgram: null,
+    enrollments: [],
+    requestedProgramSlug: DBA_PROGRAM,
+    progressProgramSlug: MANAGEMENT_PROGRAM,
+  }), null);
 });
 
 test('legacy missions resolve discovered Coursera slugs and normalized courseIds generically', () => {

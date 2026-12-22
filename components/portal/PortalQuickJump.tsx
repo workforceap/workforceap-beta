@@ -1,21 +1,20 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Search } from 'lucide-react';
-import { CommandPalette, CommandPaletteInput } from '@astryxdesign/core/CommandPalette';
-import { Badge } from '@astryxdesign/core/Badge';
-import { Text } from '@astryxdesign/core/Text';
-import { Button } from '@astryxdesign/core/Button';
-import type { SearchableItem, SearchSource } from '@astryxdesign/core/Typeahead';
-import type { PortalNavItem, PortalRole } from '@/lib/nav/portalNav';
+import { NAV_GROUP_LABELS, type NavGroup, type PortalNavItem, type PortalRole } from '@/lib/nav/portalNav';
+import styles from './PortalQuickJump.module.css';
 
-type QuickJumpItem = SearchableItem<{
-  group: string;
-  sublabel?: string;
-  badge?: string;
+type QuickJumpEntry = {
+  id: string;
+  group: 'Quick actions' | 'Workspace pages';
+  label: string;
+  sublabel: string;
+  badge: string;
   href: string;
-}>;
+  keywords: string;
+};
 
 type RoleShortcutSpec = {
   id: string;
@@ -25,12 +24,87 @@ type RoleShortcutSpec = {
   href: string;
 };
 
+type NavRouteMeta = {
+  sublabel: string;
+  badge: string;
+};
+
+const NAV_ROUTE_DESCRIPTIONS: Record<string, NavRouteMeta> = {
+  // Member Portal
+  '/dashboard': { sublabel: 'Your career track, weekly priorities, and next best action', badge: 'Home' },
+  '/dashboard/program': { sublabel: 'View your enrolled syllabus, hours remaining, and launch Coursera', badge: 'Training' },
+  '/dashboard/jobs': { sublabel: 'Browse open employer roles matched to WorkforceAP tracks', badge: 'Jobs' },
+  '/dashboard/readiness': { sublabel: 'Track certification, resume, and hiring readiness milestones', badge: 'Progress' },
+  '/dashboard/ai-tools': { sublabel: 'Voice coaches, Resume Studio, and the full AI career toolkit', badge: 'AI Hub' },
+  '/dashboard/missions': { sublabel: 'Complete workplace scenarios for STAR stories and resume bullets', badge: 'Learning' },
+  '/dashboard/program/start': { sublabel: 'Step-by-step onboarding, Coursera access, and exam voucher guide', badge: 'Roadmap' },
+  '/dashboard/certifications': { sublabel: 'Upload earned certificates and track verification status', badge: 'Credentials' },
+  '/dashboard/documents': { sublabel: 'Manage uploaded resumes, transcripts, and supporting files', badge: 'Files' },
+  '/dashboard/career-brief': { sublabel: 'Personalized career roadmap, target roles, and salary benchmarks', badge: 'Plan' },
+  '/dashboard/learning/wioa-qualification': { sublabel: 'Complete funding and WIOA eligibility intake questions', badge: 'Funding' },
+  '/dashboard/job-applications': { sublabel: 'Track every submitted job application and interview stage', badge: 'Pipeline' },
+  '/dashboard/resume': { sublabel: 'Score, rewrite, and tailor your resume for target roles', badge: 'Resume' },
+  '/dashboard/counselor': { sublabel: 'Chat or speak with your AI Career Advisor anytime', badge: 'Advisor' },
+  '/dashboard/learning': { sublabel: 'Explore learning pathways, modules, and skill progress', badge: 'Learning' },
+  '/dashboard/learning/find-your-career': { sublabel: 'Match your interests and strengths to high-demand careers', badge: 'Discovery' },
+  '/dashboard/assessment': { sublabel: 'Complete your baseline training readiness preassessment', badge: 'Assessment' },
+  '/dashboard/referrals': { sublabel: 'Share WorkforceAP with friends and track referral invites', badge: 'Community' },
+  '/dashboard/weekly-recap': { sublabel: 'Review your weekly study momentum, points, and completed steps', badge: 'Recap' },
+  '/dashboard/messages': { sublabel: 'Direct messages and check-ins with your WorkforceAP counselor', badge: 'Inbox' },
+  '/dashboard/resources': { sublabel: 'Career guides, templates, and community support resources', badge: 'Library' },
+  '/dashboard/help': { sublabel: 'Get technical support, FAQs, and counselor assistance', badge: 'Support' },
+  '/dashboard/guide': { sublabel: 'How to get the most out of your WorkforceAP member portal', badge: 'Guide' },
+  '/dashboard/profile': { sublabel: 'Update your contact details, photo, notifications, and account', badge: 'Account' },
+
+  // Counselor Portal
+  '/counselor/today': { sublabel: 'Daily caseload priorities, pending approvals, and overdue replies', badge: 'Today' },
+  '/counselor/sessions': { sublabel: 'Run and log live or walk-in advising sessions with members', badge: 'Sessions' },
+  '/counselor/students': { sublabel: 'Full assigned member roster with training and readiness status', badge: 'Roster' },
+  '/counselor/lab-reviews': { sublabel: 'Review submitted member labs and hands-on assignments', badge: 'Reviews' },
+  '/counselor/messages': { sublabel: 'Member message threads and 48-hour SLA follow-up inbox', badge: 'Inbox' },
+  '/counselor/placements': { sublabel: 'Record and verify member job offers and hired outcomes', badge: 'Outcomes' },
+  '/counselor/notifications': { sublabel: 'Caseload alerts, milestone updates, and unread replies', badge: 'Alerts' },
+  '/counselor/profile': { sublabel: 'Manage your counselor profile, availability, and preferences', badge: 'Account' },
+  '/counselor/resources': { sublabel: 'Advising playbooks, outreach templates, and WIOA references', badge: 'Library' },
+  '/counselor/guide': { sublabel: 'Step-by-step counselor workflow and caseload triage guide', badge: 'Guide' },
+
+  // Partner Portal
+  '/partner': { sublabel: 'Referral funnel snapshot, active learners, and placement highlights', badge: 'Overview' },
+  '/partner/referred-members': { sublabel: 'Track referred learners from application through hiring', badge: 'Referrals' },
+  '/partner/attention': { sublabel: 'Referred learners who need encouragement or follow-up', badge: 'Attention' },
+  '/partner/impact': { sublabel: 'Verified completions, certifications, and placement outcomes', badge: 'Impact' },
+  '/partner/guide': { sublabel: 'Referral links, QR codes, flyers, and co-enrollment best practices', badge: 'Guide' },
+  '/partner/resources': { sublabel: 'Downloadable partner toolkits, one-pagers, and outreach assets', badge: 'Resources' },
+  '/partner/messages': { sublabel: 'Direct coordination threads with WorkforceAP staff', badge: 'Inbox' },
+  '/partner/settings': { sublabel: 'Organization details, team contacts, and notification settings', badge: 'Settings' },
+
+  // Employer Portal
+  '/employer': { sublabel: 'Hiring KPIs, candidate pipeline, and open role snapshot', badge: 'Overview' },
+  '/employer/work-queue': { sublabel: 'New applicants today, 48h follow-ups, and active interviews', badge: 'Queue' },
+  '/employer/jobs': { sublabel: 'Create, edit, and monitor your open WorkforceAP job postings', badge: 'Roles' },
+  '/employer/candidates': { sublabel: 'Review certified applicants and AI-matched WorkforceAP talent', badge: 'Talent' },
+  '/employer/messages': { sublabel: 'Direct messages with candidates and WorkforceAP talent staff', badge: 'Inbox' },
+  '/employer/settings': { sublabel: 'Company profile, hiring team access, and billing preferences', badge: 'Settings' },
+  '/employer/guide': { sublabel: 'How to post roles, review matched talent, and report hires', badge: 'Guide' },
+};
+
+function fallbackNavMeta(group: NavGroup): NavRouteMeta {
+  const groupLabel = NAV_GROUP_LABELS[group];
+  return {
+    sublabel: groupLabel ? `Open in ${groupLabel}` : 'Open workspace destination',
+    badge: groupLabel ?? 'Workspace',
+  };
+}
+
 const ROLE_SHORTCUTS: Record<Exclude<PortalRole, 'admin'>, RoleShortcutSpec[]> = {
   member: [
     { id: 'ai-resume', label: 'AI Resume Studio', sublabel: 'Score, rewrite, and tailor your resume', badge: 'AI Tool', href: '/dashboard/resume' },
     { id: 'ai-coaches', label: 'Voice Coaches & Mock Interview', sublabel: 'Practice live behavioral & technical interviews', badge: 'Voice AI', href: '/dashboard/ai-tools' },
     { id: 'ai-cover', label: 'Cover Letter Generator', sublabel: 'Draft a role-tailored cover letter in seconds', badge: 'AI Tool', href: '/dashboard/ai-tools/cover-letter' },
     { id: 'ai-match', label: 'Job Match Scorer', sublabel: 'Check your fit against any open job posting', badge: 'AI Tool', href: '/dashboard/ai-tools/job-match-scorer' },
+    { id: 'ai-gap', label: 'Skill Gap Analyzer', sublabel: 'Spot missing skills for your target role and how to close them', badge: 'AI Tool', href: '/dashboard/ai-tools/gap-analyzer' },
+    { id: 'ai-linkedin', label: 'LinkedIn Headline & Bio', sublabel: 'Generate recruiter-ready LinkedIn headlines and summaries', badge: 'AI Tool', href: '/dashboard/ai-tools/linkedin-headline' },
+    { id: 'ai-pitch', label: 'Elevator Pitch Builder', sublabel: 'Craft a confident 30-second introduction for interviews', badge: 'AI Tool', href: '/dashboard/ai-tools/elevator-pitch' },
     { id: 'ai-salary', label: 'Salary Negotiation Coach', sublabel: 'Practice negotiating offers with confidence', badge: 'AI Tool', href: '/dashboard/ai-tools/salary-negotiation' },
     { id: 'ai-history', label: 'Saved AI Outputs', sublabel: 'Reopen past resume rewrites, cover letters & feedback', badge: 'History', href: '/dashboard/ai-tools/history' },
     { id: 'missions', label: 'Skill Missions', sublabel: 'Complete hands-on workplace scenarios as courses finish', badge: 'Learning', href: '/dashboard/missions' },
@@ -84,21 +158,20 @@ export default function PortalQuickJump({
     return () => document.removeEventListener('keydown', handler);
   }, []);
 
-  const allItems = useMemo<QuickJumpItem[]>(() => {
+  const allItems = useMemo<QuickJumpEntry[]>(() => {
     const seenHrefs = new Set<string>();
-    const list: QuickJumpItem[] = [];
+    const list: QuickJumpEntry[] = [];
 
     for (const shortcut of ROLE_SHORTCUTS[portalRole] ?? []) {
       seenHrefs.add(shortcut.href);
       list.push({
         id: `shortcut:${shortcut.id}`,
+        group: 'Quick actions',
         label: shortcut.label,
-        auxiliaryData: {
-          group: 'Quick actions',
-          sublabel: shortcut.sublabel,
-          badge: shortcut.badge,
-          href: shortcut.href,
-        },
+        sublabel: shortcut.sublabel,
+        badge: shortcut.badge,
+        href: shortcut.href,
+        keywords: shortcut.href,
       });
     }
 
@@ -106,36 +179,19 @@ export default function PortalQuickJump({
       if (seenHrefs.has(nav.href)) continue;
       seenHrefs.add(nav.href);
       const translated = translateLabel(nav.label);
+      const meta = NAV_ROUTE_DESCRIPTIONS[nav.href] ?? fallbackNavMeta(nav.group);
       list.push({
         id: `nav:${nav.href}`,
+        group: 'Workspace pages',
         label: translated,
-        auxiliaryData: {
-          group: 'Navigation',
-          sublabel: nav.href,
-          badge: 'Page',
-          href: nav.href,
-        },
+        sublabel: meta.sublabel,
+        badge: meta.badge,
+        href: nav.href,
+        keywords: [nav.href, ...(nav.aliases ?? [])].join(' '),
       });
     }
     return list;
   }, [portalRole, navItems, translateLabel]);
-
-  const searchSource = useMemo<SearchSource<QuickJumpItem> & { resolveHref(id: string): string | undefined }>(() => {
-    const byId = new Map(allItems.map((item) => [item.id, item]));
-    return {
-      bootstrap: () => allItems,
-      resolveHref: (id: string) => byId.get(id)?.auxiliaryData?.href,
-      async search(query: string) {
-        const q = query.trim().toLowerCase();
-        if (!q) return allItems;
-        return allItems.filter((item) =>
-          `${item.label} ${item.auxiliaryData?.sublabel ?? ''} ${item.auxiliaryData?.badge ?? ''}`
-            .toLowerCase()
-            .includes(q),
-        );
-      },
-    };
-  }, [allItems]);
 
   return (
     <>
@@ -199,9 +255,8 @@ export default function PortalQuickJump({
       ) : null}
       {open ? (
         <PortalQuickJumpPalette
-          open={open}
-          setOpen={setOpen}
-          searchSource={searchSource}
+          items={allItems}
+          onClose={() => setOpen(false)}
         />
       ) : null}
     </>
@@ -209,48 +264,185 @@ export default function PortalQuickJump({
 }
 
 function PortalQuickJumpPalette({
-  open,
-  setOpen,
-  searchSource,
+  items,
+  onClose,
 }: {
-  open: boolean;
-  setOpen: (open: boolean) => void;
-  searchSource: SearchSource<QuickJumpItem> & { resolveHref(id: string): string | undefined };
+  items: readonly QuickJumpEntry[];
+  onClose: () => void;
 }) {
   const router = useRouter();
+  const listboxId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((item) =>
+      `${item.label} ${item.sublabel} ${item.badge} ${item.keywords}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [items, query]);
+
+  const safeActiveIndex = filtered.length === 0 ? -1 : Math.min(activeIndex, filtered.length - 1);
+
+  const quickActions = filtered.filter((item) => item.group === 'Quick actions');
+  const workspacePages = filtered.filter((item) => item.group === 'Workspace pages');
+
+  const navigate = (href: string) => {
+    onClose();
+    router.push(href);
+  };
+
+  let runningIndex = -1;
+
   return (
-    <CommandPalette<QuickJumpItem>
-      isOpen={open}
-      onOpenChange={setOpen}
-      searchSource={searchSource}
-      label="Quick jump"
-      width="min(38rem, calc(100vw - 2rem))"
-      maxHeight="min(28rem, calc(100dvh - 2rem))"
-      footer={<Button label="Close" variant="ghost" onClick={() => setOpen(false)} />}
-      input={<CommandPaletteInput placeholder="Jump to any page, AI tool, mission, or queue…" />}
-      emptyBootstrapText="Select a destination or type to filter"
-      emptySearchText="No matching destination"
-      onValueChange={(id) => {
-        const href = searchSource.resolveHref(id);
-        if (!href) return;
-        setOpen(false);
-        router.push(href);
+    <div
+      className={styles.backdrop}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
       }}
-      renderItem={(item) => (
-        <>
-          <span style={{ flex: 1, minWidth: 0 }}>
-            <Text type="body" maxLines={1}>
-              {item.label}
-            </Text>
-            {item.auxiliaryData?.sublabel ? (
-              <Text type="supporting" size="sm" maxLines={1}>
-                {item.auxiliaryData.sublabel}
-              </Text>
-            ) : null}
-          </span>
-          {item.auxiliaryData?.badge ? <Badge label={item.auxiliaryData.badge} /> : null}
-        </>
-      )}
-    />
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick jump"
+        className={styles.dialog}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            onClose();
+            return;
+          }
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (filtered.length > 0) {
+              setActiveIndex((prev) => (prev + 1) % filtered.length);
+            }
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (filtered.length > 0) {
+              setActiveIndex((prev) => (prev - 1 + filtered.length) % filtered.length);
+            }
+            return;
+          }
+          if (e.key === 'Enter' && safeActiveIndex >= 0 && filtered[safeActiveIndex]) {
+            e.preventDefault();
+            navigate(filtered[safeActiveIndex]!.href);
+          }
+        }}
+      >
+        <div className={styles.searchBar}>
+          <Search size={16} aria-hidden className={styles.searchIcon} />
+          <input
+            ref={inputRef}
+            type="search"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listboxId}
+            aria-activedescendant={
+              safeActiveIndex >= 0 && filtered[safeActiveIndex]
+                ? `${listboxId}-${filtered[safeActiveIndex]!.id}`
+                : undefined
+            }
+            aria-label="Jump to any page, AI tool, mission, or queue"
+            placeholder="Jump to any page, AI tool, mission, or queue…"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(0);
+            }}
+            className={`${styles.input} wa-kit-focus`}
+          />
+        </div>
+
+        <ul id={listboxId} role="listbox" aria-label="Destinations" className={styles.list}>
+          {filtered.length === 0 ? (
+            <li className={styles.empty}>No matching destination</li>
+          ) : (
+            <>
+              {quickActions.length > 0 ? (
+                <>
+                  <li role="presentation" className={styles.groupHeading}>
+                    Quick actions
+                  </li>
+                  {quickActions.map((item) => {
+                    runningIndex += 1;
+                    const idx = runningIndex;
+                    const active = idx === safeActiveIndex;
+                    return (
+                      <li key={item.id} role="presentation">
+                        <button
+                          id={`${listboxId}-${item.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          className={`${styles.option} ${active ? styles.optionActive : ''} wa-kit-focus`}
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => navigate(item.href)}
+                        >
+                          <span className={styles.optionCopy}>
+                            <span className={styles.optionLabel}>{item.label}</span>
+                            <span className={styles.optionSublabel}>{item.sublabel}</span>
+                          </span>
+                          <span className={styles.badge}>{item.badge}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </>
+              ) : null}
+
+              {workspacePages.length > 0 ? (
+                <>
+                  <li role="presentation" className={styles.groupHeading}>
+                    Workspace pages
+                  </li>
+                  {workspacePages.map((item) => {
+                    runningIndex += 1;
+                    const idx = runningIndex;
+                    const active = idx === safeActiveIndex;
+                    return (
+                      <li key={item.id} role="presentation">
+                        <button
+                          id={`${listboxId}-${item.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          className={`${styles.option} ${active ? styles.optionActive : ''} wa-kit-focus`}
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => navigate(item.href)}
+                        >
+                          <span className={styles.optionCopy}>
+                            <span className={styles.optionLabel}>{item.label}</span>
+                            <span className={styles.optionSublabel}>{item.sublabel}</span>
+                          </span>
+                          <span className={styles.badge}>{item.badge}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </>
+              ) : null}
+            </>
+          )}
+        </ul>
+
+        <div className={styles.footer}>
+          <span>↑↓ to navigate · Enter to open · Esc to close</span>
+          <button type="button" className={`${styles.closeBtn} wa-kit-focus`} onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

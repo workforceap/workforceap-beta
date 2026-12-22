@@ -295,4 +295,52 @@ describe('Skill Mission curriculum-version mutation gates', () => {
     expect((await quizRes.json()).code).toBe('curriculum_version_mismatch');
     expect(prisma.courseProgress.findFirst).not.toHaveBeenCalled();
   });
+
+  it('allows a Coursera progress-backed learner awaiting formal CourseEnrollment to check quiz and evaluate, while blocking transferred foreign enrollments', async () => {
+    const netSecProgram = 'cybersecurity-professional-certificate-google';
+    const courseSlug = 'net-sec-course-1';
+    const missionKey = `${netSecProgram}:mission:${courseSlug}`;
+
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      organizationId: 'org-a',
+      enrolledProgram: null,
+      courseEnrollments: [],
+      courseProgress: [{ programSlug: netSecProgram }],
+      courseraCourseProgress: [],
+    } as any);
+    vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue({ id: 'coursera-synced-1' } as any);
+
+    const quizRes = await checkQuiz(new Request(
+      `http://localhost/api/skill-missions/${courseSlug}/quiz-check`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ missionKey, questionIndex: 0, selectedIndex: 0 }),
+      },
+    ) as any, { params: Promise.resolve({ courseSlug }) });
+    expect(quizRes.status).toBe(200);
+
+    const evalRes = await evaluateMission(missionRequest(missionKey) as any, {
+      params: Promise.resolve({ courseSlug }),
+    });
+    expect(evalRes.status).toBe(200);
+
+    // A transferred learner with only a former-org enrollment must NOT fall back to legacy progress:
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      organizationId: 'org-b',
+      enrolledProgram: null,
+      courseEnrollments: [{ organizationId: 'org-a', programSlug: netSecProgram, curriculumVersion: 'legacy-v1', isPrimary: true }],
+      courseProgress: [{ programSlug: netSecProgram }],
+      courseraCourseProgress: [],
+    } as any);
+    const transferredQuizRes = await checkQuiz(new Request(
+      `http://localhost/api/skill-missions/${courseSlug}/quiz-check`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ missionKey, questionIndex: 0, selectedIndex: 0 }),
+      },
+    ) as any, { params: Promise.resolve({ courseSlug }) });
+    expect(transferredQuizRes.status).toBe(403);
+  });
 });

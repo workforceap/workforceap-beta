@@ -112,6 +112,33 @@ describe('/dashboard/missions page', () => {
     expect(loadSkillMissionSummary).toHaveBeenCalledWith(expect.objectContaining({ programSlug: null, completedCourseSlugs: [] }));
   });
 
+  it('shows missions with a synced-progress notice for Coursera progress-backed learners awaiting formal enrollment', async () => {
+    const programSlug = 'comptia-network-and-security-professional-certificate';
+    vi.mocked(getActiveProgramForDashboard).mockResolvedValue(
+      view({
+        activeProgramSlug: programSlug,
+        programTitle: 'Network+ & Security+ Certification Prep',
+        noProgram: true,
+      }),
+    );
+    vi.mocked(loadSkillMissionSummary).mockResolvedValue({
+      totalMissions: 18,
+      passedCount: 1,
+      readyCount: 2,
+      retryCount: 0,
+      missions: [],
+    } as never);
+
+    render(await SkillMissionsPage());
+
+    expect(loadSkillMissionSummary).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user-1', programSlug, curriculumVersion: 'legacy-v1' }),
+    );
+    expect(screen.getByText('Mission panel fixture')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Your Coursera progress is saved.');
+    expect(screen.queryByRole('heading', { name: 'No program enrolled' })).toBeNull();
+  });
+
   it('uses provider identity and the newest same-organization collection result', async () => {
     const programSlug = 'cybersecurity-professional-certificate-google';
     vi.mocked(getActiveProgramForDashboard).mockResolvedValue(view({ activeProgramSlug: programSlug }));

@@ -1,45 +1,93 @@
-import { defineConfig } from 'vitest/config';
-import react from '@vitejs/plugin-react';
+import fs from 'node:fs';
 import path from 'path';
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vitest/config';
 import { VITEST_LIBRARY_SPECS } from './scripts/vitest-library-specs.mjs';
+
+/**
+ * Pure server/library `.ts` specs do not touch DOM globals or React components,
+ * yet defaulting every file to `jsdom` spent >740s of CPU per CI shard booting
+ * 600+ unused JSDOM windows. Any `.tsx` spec — or any `.ts` spec that references
+ * browser/DOM APIs or imports UI components/hooks — stays on `jsdom`; pure
+ * server/API/lib `.ts` specs run in the `node` project (~1ms env boot).
+ */
+const NEEDS_JSDOM_RE =
+  /@vitest-environment\s+jsdom|from\s+['"](@\/|\.\.?\/).*(components|hooks)\/|\b(window|document|localStorage|sessionStorage|navigator|HTMLElement|HTML\w*Element|SVGElement|Element|CustomEvent|MouseEvent|KeyboardEvent|FocusEvent|MutationObserver|ResizeObserver|IntersectionObserver|matchMedia|DOMParser|XMLSerializer|FileReader|testing-library|toBeInTheDocument|toHaveTextContent|toHaveAttribute|toHaveClass|jsdom|getComputedStyle|requestAnimationFrame|cancelAnimationFrame|location|history|innerHTML|outerHTML)\b/;
+
+function collectPureNodeTsSpecs(): string[] {
+  const candidates: string[] = [...VITEST_LIBRARY_SPECS, 'app/api/apply/signup/route.test.ts'];
+  function walk(dir: string) {
+    const abs = path.resolve(__dirname, dir);
+    if (!fs.existsSync(abs)) return;
+    for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
+      const rel = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules' && rel !== 'tests/e2e') walk(rel);
+      } else if (/\.(spec|test)\.ts$/.test(entry.name)) {
+        candidates.push(rel);
+      }
+    }
+  }
+  walk('tests');
+
+  return candidates.filter((relPath) => {
+    const abs = path.resolve(__dirname, relPath);
+    if (!fs.existsSync(abs)) return false;
+    const src = fs.readFileSync(abs, 'utf8');
+    return !NEEDS_JSDOM_RE.test(src);
+  });
+}
+
+const PURE_NODE_TS_SPECS = collectPureNodeTsSpecs();
+
+const ALL_VITEST_INCLUDES = [
+  'tests/**/*.spec.ts',
+  'tests/**/*.test.ts',
+  'tests/**/*.spec.tsx',
+  'tests/**/*.test.tsx',
+  ...VITEST_LIBRARY_SPECS,
+  'components/**/*.test.tsx',
+  'app/api/apply/signup/route.test.ts',
+];
+
+const BASE_VITEST_EXCLUDES = ['**/node_modules/**', 'tests/e2e/**'];
+
+const sharedResolve = {
+  alias: {
+    '@': path.resolve(__dirname),
+    'server-only': path.resolve(__dirname, 'tests/empty-module.cjs'),
+  },
+};
 
 export default defineConfig({
   plugins: [react()],
+  resolve: sharedResolve,
   test: {
-    environment: 'jsdom',
     globals: true,
     // GitHub Actions ubuntu-latest provides 4 vCPUs; Vitest's CI=true default
-    // throttles to 50% (2 workers), leaving 2 cores idle and clipping 420s.
+    // throttles to 50% (2 workers), leaving 2 cores idle.
     maxWorkers: process.env.CI ? 4 : undefined,
-    include: [
-      'tests/**/*.spec.ts',
-      'tests/**/*.test.ts',
-      'tests/**/*.spec.tsx',
-      'tests/**/*.test.tsx',
-      // Shared with the Node runner: each delegated library suite must run here.
-      ...VITEST_LIBRARY_SPECS,
-      'components/**/*.test.tsx',
-      // Colocated vitest route specs. Listed individually (not app/**) so the
-      // node:test-runner files under app/ (e.g. app/api/employer/signup/route.test.ts)
-      // are not collected by vitest.
-      'app/api/apply/signup/route.test.ts',
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: PURE_NODE_TS_SPECS,
+          exclude: BASE_VITEST_EXCLUDES,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'jsdom',
+          environment: 'jsdom',
+          include: ALL_VITEST_INCLUDES,
+          exclude: [...BASE_VITEST_EXCLUDES, ...PURE_NODE_TS_SPECS],
+          setupFiles: ['./tests/setup.ts'],
+          css: { include: [/\/css\/portal(-kit)?\.css\?raw$/] },
+        },
+      },
     ],
-    exclude: [
-      '**/node_modules/**',
-      // Playwright suites — they need a running app and the Playwright
-      // runner; vitest collecting them only produces phantom failures.
-      'tests/e2e/**',
-    ],
-    setupFiles: ['./tests/setup.ts'],
-    // Cascade specs (tests/components/kit-empty-state.spec.tsx) mount the real
-    // portal stylesheets in jsdom through `?raw` imports; Vite hands the text
-    // back untouched (no PostCSS) and every other CSS import stays stubbed.
-    css: { include: [/\/css\/portal(-kit)?\.css\?raw$/] },
-  },
-  resolve: {
-    alias: {
-      '@': path.resolve(__dirname),
-      'server-only': path.resolve(__dirname, 'tests/empty-module.cjs'),
-    },
   },
 });
