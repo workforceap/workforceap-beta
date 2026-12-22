@@ -2089,11 +2089,12 @@ describe('portal row quality signals', () => {
         'summary',
       ])
     );
-    expect(schema.properties.schemaVersion.const).toBe('3.5.0');
+    expect(schema.properties.schemaVersion.const).toBe('3.6.0');
     expect(schema.required).toContain('attendedGates');
     expect(schema.$defs.roleResult.required).toContain('actionCoverage');
     expect(schema.$defs.roleResult.required).toContain('redirectCoverage');
     expect(schema.$defs.roleAuth.required).toContain('blockedPostLoginWriteRequestCount');
+    expect(schema.$defs.roleAuth.required).toContain('blockedPostLoginWriteRequests');
     expect(schema.$defs.roleAuth.required).toContain('suppressedPostLoginSideEffectRequestCount');
     expect(schema.$defs.routeRow.required).toContain('errorFallbackDetected');
     expect(schema.$defs.routeRow.required).toContain('auditSuppressedStates');

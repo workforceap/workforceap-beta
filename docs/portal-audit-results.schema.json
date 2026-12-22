@@ -25,7 +25,7 @@
   ],
   "properties": {
     "$schema": { "type": "string" },
-    "schemaVersion": { "const": "3.5.0" },
+    "schemaVersion": { "const": "3.6.0" },
     "status": { "enum": ["passed", "partial", "failed", "blocked"] },
     "baseURL": { "type": ["string", "null"] },
     "generatedAt": { "type": "string", "format": "date-time" },
@@ -139,10 +139,11 @@
     "blockedWriteRequest": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["method", "path"],
+      "required": ["method", "path", "route"],
       "properties": {
         "method": { "type": "string", "pattern": "^[A-Z]{1,12}$" },
-        "path": { "type": "string", "pattern": "^/", "maxLength": 240 }
+        "path": { "type": "string", "pattern": "^/", "maxLength": 240 },
+        "route": { "type": "string", "maxLength": 240 }
       }
     },
     "abortedDataRequest": {
@@ -507,13 +508,14 @@
     "roleAuth": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["credentialSource", "storageState", "loginFinalPathname", "identityVerification", "blockedPostLoginWriteRequestCount", "blockedPostLoginTelemetryRequestCount", "suppressedPostLoginSideEffectRequestCount"],
+      "required": ["credentialSource", "storageState", "loginFinalPathname", "identityVerification", "blockedPostLoginWriteRequestCount", "blockedPostLoginWriteRequests", "blockedPostLoginTelemetryRequestCount", "suppressedPostLoginSideEffectRequestCount"],
       "properties": {
         "credentialSource": { "enum": ["canonical", "legacy"] },
         "storageState": { "const": "captured_in_memory" },
         "loginFinalPathname": { "type": "string" },
         "identityVerification": { "const": "server_user_id_distinct" },
         "blockedPostLoginWriteRequestCount": { "type": "integer", "minimum": 0 },
+        "blockedPostLoginWriteRequests": { "type": "array", "items": { "$ref": "#/$defs/blockedWriteRequest" }, "maxItems": 10 },
         "blockedPostLoginTelemetryRequestCount": { "type": "integer", "minimum": 0 },
         "suppressedPostLoginSideEffectRequestCount": { "type": "integer", "minimum": 0 }
       }
