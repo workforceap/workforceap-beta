@@ -24,6 +24,7 @@ vi.mock('@/components/portal/tools/ResumeRewriterForm', () => ({
 }));
 
 import ResumeRewriterClient from '@/app/(portal)/dashboard/ai-tools/resume-rewriter/ResumeRewriterClient';
+import { resumeRewriterSchema } from '@/lib/validation/resumeRewriter';
 
 afterEach(() => {
   cleanup();
@@ -52,5 +53,18 @@ describe('Resume Rewriter client source hydration', () => {
     expect(screen.getByRole('textbox', { name: 'Resume text' })).toHaveValue(
       'My own verified work history and skills.',
     );
+  });
+
+  it('prefills a very long original with text the rewriter accepts', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ hasOriginal: true, resumePlainText: 'Led a support team. '.repeat(3_000) }),
+    }));
+
+    render(<ResumeRewriterClient />);
+
+    const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Resume text' });
+    await waitFor(() => expect(field.value).not.toBe(''));
+    expect(resumeRewriterSchema.safeParse({ resume: field.value, jobTarget: 'IT support' }).success).toBe(true);
   });
 });
