@@ -12,6 +12,7 @@ import { prisma } from '@/lib/db/prisma';
 import {
   getValidatedProgramCompletionSpec,
   hasValidatedProgramCompletion,
+  VALIDATED_PROGRAM_COMPLETION_SPECS,
   type ValidatedProgramCompletionSpec,
 } from '@/lib/reporting/programCompletion';
 import { crossTenantOK, withTenantScope } from '@/lib/tenant/withTenantScope';
@@ -284,6 +285,7 @@ export function aggregateFunderOutcomes(
 
 export type DatedCourseCompletion = {
   programSlug: string;
+  courseSlug: string;
   completedAt: Date | null | undefined;
 };
 
@@ -292,6 +294,9 @@ export type DatedCourseCompletion = {
  * The Nth earliest dated completion (N = required course count) is when the
  * learner first reached Y. Rollup `lastUpdatedAt` is `@updatedAt` and moves
  * on every B4B/xAPI refresh, so it must not be used as a period boundary.
+ *
+ * One course can be stored under both a canonical and a legacy program slug.
+ * It counts once, at its earliest date, or the Nth date would come too soon.
  */
 export function programCompletionOccurredAt(
   spec: Pick<ValidatedProgramCompletionSpec, 'canonicalSlug' | 'totalCourses' | 'storageValues'>,
@@ -302,11 +307,14 @@ export function programCompletionOccurredAt(
     ...spec.storageValues,
     ...spec.storageValues.map((value) => canonicalizeProgramSlug(value)),
   ]);
-  const dated = completedRows
-    .filter((row) => allowed.has(row.programSlug) || allowed.has(canonicalizeProgramSlug(row.programSlug)))
-    .map((row) => row.completedAt)
-    .filter((value): value is Date => value instanceof Date && !Number.isNaN(value.getTime()))
-    .sort((a, b) => a.getTime() - b.getTime());
+  const firstCompletedAt = new Map<string, Date>();
+  for (const { programSlug, courseSlug, completedAt } of completedRows) {
+    if (!allowed.has(programSlug) && !allowed.has(canonicalizeProgramSlug(programSlug))) continue;
+    if (!(completedAt instanceof Date) || Number.isNaN(completedAt.getTime())) continue;
+    const earlier = firstCompletedAt.get(courseSlug);
+    if (!earlier || completedAt < earlier) firstCompletedAt.set(courseSlug, completedAt);
+  }
+  const dated = [...firstCompletedAt.values()].sort((a, b) => a.getTime() - b.getTime());
   if (dated.length < spec.totalCourses) return null;
   return dated[spec.totalCourses - 1] ?? null;
 }
@@ -317,6 +325,11 @@ function dateInPeriod(date: Date, period?: DatePeriod): boolean {
   if (period.end && date.getTime() > period.end.getTime()) return false;
   return true;
 }
+
+/** No one can be a completer with fewer courses than the shortest program. */
+const FEWEST_PROGRAM_COURSES = Math.min(
+  ...VALIDATED_PROGRAM_COMPLETION_SPECS.map((spec) => spec.totalCourses),
+);
 
 const COMPLETER_SELECT = {
   id: true,
@@ -330,7 +343,7 @@ const COMPLETER_SELECT = {
   },
   courseProgress: {
     where: { status: 'COMPLETED' as const },
-    select: { programSlug: true, completedAt: true },
+    select: { programSlug: true, courseSlug: true, completedAt: true },
   },
 } satisfies Prisma.UserSelect;
 
@@ -342,6 +355,10 @@ const COMPLETER_SELECT = {
  * Period membership is the Nth course `completedAt`, not rollup
  * `lastUpdatedAt`. Coursera sync refreshes the rollup on already-complete
  * members and would otherwise recount them every month.
+ *
+ * A provider can report a completion without a date. Those members belong to no
+ * month, so `undatedCompleters` counts them: a period total that quietly left
+ * them out would read as complete.
  */
 export async function countValidatedCompletersForPeriod(args: {
   organizationId?: string | null;
@@ -350,25 +367,16 @@ export async function countValidatedCompletersForPeriod(args: {
 }): Promise<{
   totalCompleters: number;
   byProgram: Map<string, number>;
+  undatedCompleters: number;
 }> {
   const userWhere = funderMemberWhere(args.organizationId);
   const period: DatePeriod | undefined =
     args.start || args.end ? { start: args.start, end: args.end } : undefined;
-  const completedInPeriod: Prisma.CourseProgressWhereInput | undefined = period
-    ? {
-        status: 'COMPLETED',
-        completedAt: {
-          ...(args.start ? { gte: args.start } : {}),
-          ...(args.end ? { lte: args.end } : {}),
-        },
-      }
-    : undefined;
-
+  // Read every finisher, not only those dated inside the period: the ones with
+  // no usable date can be found no other way.
   const where: Prisma.UserWhereInput = {
     ...userWhere,
-    ...(completedInPeriod
-      ? { courseProgress: { some: completedInPeriod } }
-      : { memberProgramProgress: { some: {} } }),
+    memberProgramProgress: { some: { coursesCompleted: { gte: FEWEST_PROGRAM_COURSES } } },
   };
 
   const rows = args.organizationId
@@ -378,6 +386,7 @@ export async function countValidatedCompletersForPeriod(args: {
     : await crossTenantOK(() => prisma.user.findMany({ where, select: COMPLETER_SELECT }));
 
   const completedUserIds = new Set<string>();
+  let undatedCompleters = 0;
   const byProgramSets = new Map<string, Set<string>>();
 
   for (const user of rows) {
@@ -403,7 +412,11 @@ export async function countValidatedCompletersForPeriod(args: {
       const spec = getValidatedProgramCompletionSpec(programSlug, curriculumVersion);
       if (!spec) continue;
       const occurredAt = programCompletionOccurredAt(spec, user.courseProgress ?? []);
-      if (!occurredAt || !dateInPeriod(occurredAt, period)) continue;
+      if (!occurredAt) {
+        undatedCompleters += 1;
+        continue;
+      }
+      if (!dateInPeriod(occurredAt, period)) continue;
     }
     completedUserIds.add(user.id);
     const canonical = canonicalizeProgramSlug(programSlug);
@@ -418,7 +431,7 @@ export async function countValidatedCompletersForPeriod(args: {
   const byProgram = new Map<string, number>();
   for (const [slug, set] of byProgramSets) byProgram.set(slug, set.size);
 
-  return { totalCompleters: completedUserIds.size, byProgram };
+  return { totalCompleters: completedUserIds.size, byProgram, undatedCompleters };
 }
 
 export type { ValidatedProgramCompletionSpec };

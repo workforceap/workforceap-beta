@@ -29,6 +29,8 @@ export type WioaReport = {
   periodEnd: string;
   totalActiveMembers: number;
   totalCompleters: number;
+  /** Finished the program, but some course has no completion date, so no month includes them. */
+  undatedCompleters: number;
   totalPlacements: number;
   overallAvgWage: number | null;
   programs: WioaReportProgram[];
@@ -70,7 +72,11 @@ export async function generateWioaReport(
     ? await withTenantScope(orgId, (db) => db.user.count({ where: { ...userWhere, createdAt: dateRange } }))
     : await crossTenantOK(() => prisma.user.count({ where: { ...userWhere, createdAt: dateRange } }));
 
-  const { totalCompleters, byProgram: completersByProgramMap } = await countValidatedCompletersForPeriod({
+  const {
+    totalCompleters,
+    byProgram: completersByProgramMap,
+    undatedCompleters,
+  } = await countValidatedCompletersForPeriod({
     organizationId: orgId,
     start,
     end,
@@ -159,6 +165,7 @@ export async function generateWioaReport(
     periodEnd: end.toISOString(),
     totalActiveMembers,
     totalCompleters,
+    undatedCompleters,
     totalPlacements,
     overallAvgWage,
     programs,

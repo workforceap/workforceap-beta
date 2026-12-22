@@ -153,9 +153,9 @@ A failed build can already have changed the database before compilation fails. A
 | [/api/cron/weekly-recap](../../app/api/cron/weekly-recap/route.ts#L1) | `53 18 * * 0` |
 | [/api/cron/weekly-recap-email](../../app/api/cron/weekly-recap-email/route.ts#L1) | `19 22 * * 5` |
 | [/api/cron/wioa-report](../../app/api/cron/wioa-report/route.ts#L1) | `31 14 1 * *` |
-
-Monthly WIOA completers ([countValidatedCompletersForPeriod](../../lib/reporting/funderOutcomes.ts)) are members whose validated program completion date — the Nth earliest `CourseProgress.completedAt` for the assigned curriculum — falls in the period. Rollup `MemberProgramProgress.lastUpdatedAt` is `@updatedAt` and moves on every Coursera/B4B refresh, so it is not a completion timestamp. Legacy members with only `User.enrolledProgram` (no `CourseEnrollment`) stay on `legacy-v1`, matching [validatedProgramAssignmentRowsSql](../../lib/reporting/programCompletion.ts).
 | [/api/admin/webhooks/process-retries](../../app/api/admin/webhooks/process-retries/route.ts#L1) | `*/10 * * * *` |
+
+Monthly WIOA completers ([countValidatedCompletersForPeriod](../../lib/reporting/funderOutcomes.ts)) are members whose validated program completion date — the Nth earliest `CourseProgress.completedAt` for the assigned curriculum — falls in the period. Rollup `MemberProgramProgress.lastUpdatedAt` is `@updatedAt` and moves on every Coursera/B4B refresh, so it is not a completion timestamp. Legacy members with only `User.enrolledProgram` (no `CourseEnrollment`) stay on `legacy-v1`, matching [validatedProgramAssignmentRowsSql](../../lib/reporting/programCompletion.ts). A course stored under two program slugs counts once. Finishers with an undated course belong to no month; the report email states how many there are.
 
 [Milestone celebration](../../app/api/cron/milestone-celebration/route.ts) pages every in-window `CourseProgress` completion. A single `take: 100` left overflow out of the one-day window forever, so a Coursera first-sync that stamps many `completedAt` values as now could skip the full-program +25 and email. `awardPoints` stays idempotent per `(user, certification_earned, canonicalProgramSlug)`.
 

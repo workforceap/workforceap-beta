@@ -34,6 +34,7 @@ import {
   VERIFIED_CERT_STATUS,
   type FunderMemberFixture,
 } from '@/lib/reporting/funderOutcomes';
+import { wioaReportHtml } from '@/emails/wioa-report';
 import {
   getValidatedProgramCompletionSpec,
   VALIDATED_PROGRAM_COMPLETION_SPECS,
@@ -160,6 +161,7 @@ describe('Funder outcome single source of truth & parity', () => {
       memberProgramProgress: m.memberProgramProgress,
       courseProgress: Array.from({ length: m.memberProgramProgress[0]?.coursesCompleted ?? 0 }, (_, i) => ({
         programSlug: PROGRAM_SLUG,
+        courseSlug: `course-${i}`,
         completedAt: new Date(PERIOD_START.getTime() + i * 3600_000),
       })),
       placementRecord: m.placementRecord
@@ -249,22 +251,93 @@ describe('Funder outcome single source of truth & parity', () => {
     const march = new Date('2026-03-10T00:00:00.000Z');
     expect(
       programCompletionOccurredAt(spec, [
-        { programSlug: PROGRAM_SLUG, completedAt: january },
-        { programSlug: PROGRAM_SLUG, completedAt: february },
-        { programSlug: PROGRAM_SLUG, completedAt: march },
+        { programSlug: PROGRAM_SLUG, courseSlug: 'a', completedAt: january },
+        { programSlug: PROGRAM_SLUG, courseSlug: 'b', completedAt: february },
+        { programSlug: PROGRAM_SLUG, courseSlug: 'c', completedAt: march },
       ]),
     ).toEqual(march);
     expect(
       programCompletionOccurredAt(spec, [
-        { programSlug: PROGRAM_SLUG, completedAt: january },
-        { programSlug: PROGRAM_SLUG, completedAt: february },
+        { programSlug: PROGRAM_SLUG, courseSlug: 'a', completedAt: january },
+        { programSlug: PROGRAM_SLUG, courseSlug: 'b', completedAt: february },
       ]),
     ).toBeNull();
+  });
+
+  it('counts a course stored under two program slugs once, at its earliest date', () => {
+    const spec = {
+      canonicalSlug: PROGRAM_SLUG,
+      totalCourses: 3,
+      storageValues: [PROGRAM_SLUG, 'legacy-program-slug'],
+    };
+    const on = (month: number) => new Date(Date.UTC(2026, month, 10));
+    const rows = [
+      { programSlug: PROGRAM_SLUG, courseSlug: 'a', completedAt: on(1) },
+      { programSlug: 'legacy-program-slug', courseSlug: 'a', completedAt: on(0) },
+      { programSlug: PROGRAM_SLUG, courseSlug: 'b', completedAt: on(2) },
+    ];
+    expect(programCompletionOccurredAt(spec, rows)).toBeNull();
+    expect(
+      programCompletionOccurredAt(spec, [
+        ...rows,
+        { programSlug: PROGRAM_SLUG, courseSlug: 'c', completedAt: on(5) },
+      ]),
+    ).toEqual(on(5));
+  });
+
+  it('reports finishers with an undated course instead of dropping them silently', async () => {
+    const finisher = (id: string, undatedCourse: boolean) => ({
+      id,
+      enrolledProgram: PROGRAM_SLUG,
+      courseEnrollments: [],
+      memberProgramProgress: [{ programSlug: PROGRAM_SLUG, coursesCompleted: TOTAL_COURSES }],
+      courseProgress: Array.from({ length: TOTAL_COURSES }, (_, i) => ({
+        programSlug: PROGRAM_SLUG,
+        courseSlug: `course-${i}`,
+        completedAt: undatedCourse && i === 0 ? null : new Date(PERIOD_START.getTime() + i * 3600_000),
+      })),
+    });
+    vi.mocked(prisma.user.findMany).mockResolvedValue([
+      finisher('dated', false),
+      finisher('undated', true),
+      {
+        ...finisher('still-training', true),
+        memberProgramProgress: [{ programSlug: PROGRAM_SLUG, coursesCompleted: TOTAL_COURSES - 1 }],
+      },
+    ] as never);
+
+    const counted = await countValidatedCompletersForPeriod({
+      organizationId: 'org-1',
+      start: PERIOD_START,
+      end: PERIOD_END,
+    });
+    expect(counted.totalCompleters).toBe(1);
+    expect(counted.undatedCompleters).toBe(1);
+
+    const allTime = await countValidatedCompletersForPeriod({ organizationId: 'org-1' });
+    expect(allTime.totalCompleters).toBe(2);
+    expect(allTime.undatedCompleters).toBe(0);
+  });
+
+  it('tells the report reader about undated finishers only when there are some', () => {
+    const html = (undatedCompleters: number) => wioaReportHtml({
+      periodLabel: 'December 2026',
+      totalActiveMembers: 4,
+      totalCompleters: 2,
+      undatedCompleters,
+      totalPlacements: 1,
+      overallAvgWage: null,
+      programs: [],
+    });
+    expect(html(0)).not.toContain('Not in this total');
+    expect(html(1)).toContain('1 member has finished a program');
+    expect(html(3)).toContain('3 members have finished a program');
   });
 
   it('does not recount a historical completer when only the rollup was refreshed this month', async () => {
     const completedLastMonth = Array.from({ length: TOTAL_COURSES }, (_, i) => ({
       programSlug: PROGRAM_SLUG,
+      courseSlug: `course-${i}`,
       completedAt: new Date(Date.UTC(2026, 8, 1, 12, i, 0)),
     }));
     vi.mocked(prisma.user.findMany).mockResolvedValue([
@@ -290,15 +363,8 @@ describe('Funder outcome single source of truth & parity', () => {
       end: PERIOD_END,
     });
     expect(recounted.totalCompleters).toBe(0);
-
-    const findWhere = vi.mocked(prisma.user.findMany).mock.calls[0]?.[0] as {
-      where: { courseProgress?: { some: { completedAt?: unknown; status?: string } } };
-    };
-    expect(findWhere.where.courseProgress?.some).toMatchObject({
-      status: 'COMPLETED',
-      completedAt: { gte: PERIOD_START, lte: PERIOD_END },
-    });
-    expect(JSON.stringify(findWhere.where)).not.toContain('lastUpdatedAt');
+    expect(recounted.undatedCompleters).toBe(0);
+    expect(JSON.stringify(vi.mocked(prisma.user.findMany).mock.calls[0]?.[0])).not.toContain('lastUpdatedAt');
   });
 
   it('counts a legacy enrolledProgram completer who finished the required courses in the period', async () => {
@@ -310,6 +376,7 @@ describe('Funder outcome single source of truth & parity', () => {
         memberProgramProgress: [{ programSlug: PROGRAM_SLUG, coursesCompleted: TOTAL_COURSES }],
         courseProgress: Array.from({ length: TOTAL_COURSES }, (_, i) => ({
           programSlug: PROGRAM_SLUG,
+          courseSlug: `course-${i}`,
           completedAt: new Date(PERIOD_START.getTime() + i * 3600_000),
         })),
       },

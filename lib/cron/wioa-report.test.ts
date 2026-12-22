@@ -78,7 +78,7 @@ describe('generateWioaReport', () => {
     expect(userCountWhere).toEqual({ ...memberWhere(), createdAt: { gte: period.start, lte: period.end } });
     expect(userFindManyWhere).toMatchObject(memberWhere());
     expect(userFindManyWhere).toMatchObject({
-      courseProgress: { some: { status: 'COMPLETED', completedAt: { gte: period.start, lte: period.end } } },
+      memberProgramProgress: { some: { coursesCompleted: { gte: expect.any(Number) } } },
     });
     expect(JSON.stringify(userFindManyWhere)).not.toContain('lastUpdatedAt');
     for (const [name, where] of relationWheres) {
@@ -98,7 +98,6 @@ describe('generateWioaReport', () => {
       organizationId: 'org-a',
       deletedAt: null,
       ...MEMBER_ONLY_WHERE,
-      courseProgress: { some: { status: 'COMPLETED', completedAt: { gte: period.start, lte: period.end } } },
     });
     for (const [name, where] of relationWheres) {
       expect(where.user, name).toEqual(memberWhere('org-a'));
