@@ -41,7 +41,8 @@ vi.mock('@/lib/db/prisma', () => {
   return { prisma: { $transaction: vi.fn(async (arg: any) => { const { prisma } = await import('@/lib/db/prisma'); return typeof arg === 'function' ? arg(prisma) : Promise.all(arg); }), partner, placementRecord, memberEvent } };
 });
 
-vi.mock('@/lib/stripe/connect', () => ({
+vi.mock('@/lib/stripe/connect', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/stripe/connect')>()),
   createPayoutTransfer: vi.fn(),
   findExistingPayoutTransfer: vi.fn(async () => null),
   createConnectAccount: vi.fn(),
@@ -61,9 +62,7 @@ vi.mock('@/lib/tenant/organization', () => ({
 
 vi.mock('@/lib/partner/partnerPayout', () => ({
   getPartnerPlacementPayoutUsd: vi.fn(() => 500),
-  buildPartnerPayoutIdempotencyKey: vi.fn(
-    (partnerId: string, placementId: string) => `partner-payout:${partnerId}:${placementId}`
-  ),
+  buildPartnerPayoutIdempotencyKey: vi.fn((placementId: string) => `partner-payout:${placementId}`),
 }));
 
 vi.mock('@/lib/audit', () => ({ auditLog: vi.fn(async () => undefined) }));
@@ -75,6 +74,7 @@ import { POST as connectPost } from '@/app/api/partner/connect/route';
 import { getUser } from '@/lib/auth/server';
 import { requireAdmin, getPartnerForUser } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
+import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { createPayoutTransfer, findExistingPayoutTransfer, createConnectAccount, createAccountLink } from '@/lib/stripe/connect';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { getPartnerPlacementPayoutUsd } from '@/lib/partner/partnerPayout';
@@ -202,7 +202,7 @@ describe('POST /api/partner/payout', () => {
         placementId: UUIDS.placement,
         triggeredBy: UUIDS.admin,
       }),
-      `partner-payout:${UUIDS.partner}:${UUIDS.placement}`
+      `partner-payout:${UUIDS.placement}`
     );
   });
 
@@ -236,7 +236,7 @@ describe('POST /api/partner/payout', () => {
       750_00,
       'acct_active',
       expect.any(Object),
-      `partner-payout:${UUIDS.partner2}:${UUIDS.placement2}`
+      `partner-payout:${UUIDS.placement2}`
     );
   });
 
@@ -393,6 +393,48 @@ describe('POST /api/partner/payout double-pay protection', () => {
         transferId: 'tr_partner_a',
         reconciledFromStripe: true,
       });
+  });
+
+  it('pays once when two admins pay different partners for one placement at the same moment', async () => {
+    // The shared mock imports prisma lazily, which vitest does not mock reliably for parallel calls.
+    vi.mocked(withTenantScope).mockImplementation((async (_orgId: string, fn: (db: unknown) => unknown) => fn(prisma)) as any);
+    // Stripe's contract: the first request under a key wins; a request with other parameters is refused.
+    const paid = new Map<string, string>();
+    vi.mocked(createPayoutTransfer).mockImplementation((async (_cents: number, destination: string, _meta: unknown, key: string) => {
+      const first = paid.get(key);
+      if (first && first !== destination) {
+        throw Object.assign(new Error('Keys for idempotent requests can only be used with the same parameters'), { type: 'StripeIdempotencyError' });
+      }
+      paid.set(key, destination);
+      return { id: `tr_${destination}` };
+    }) as any);
+    vi.mocked(prisma.partner.findUnique).mockImplementation((async ({ where }: any) => ({
+      stripeConnectId: where.id === UUIDS.partner ? 'acct_a' : 'acct_b',
+      stripeConnectStatus: 'active', name: 'Partner', partnerType: 'referral',
+    })) as any);
+    const pay = (partnerId: string) => payoutPost(new NextRequest('http://localhost:3000/api/partner/payout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ partnerId, placementId: UUIDS.placement }),
+    }));
+
+    // Neither request can see the other yet: no ledger rows, no transfer in Stripe's list.
+    const responses = await Promise.all([pay(UUIDS.partner), pay(UUIDS.partner2)]);
+
+    expect(responses.map((res) => res.status).sort()).toEqual([200, 409]);
+    expect(paid.size).toBe(1);
+    expect(eventNames().filter((name) => name === 'partner_payout_sent')).toHaveLength(1);
+  });
+
+  it.each([
+    { type: 'StripeIdempotencyError' },
+    { type: 'StripeAPIError', code: 'idempotency_key_in_use' },
+  ])('answers a key conflict (%o) with 409 and records no payout', async (shape) => {
+    vi.mocked(createPayoutTransfer).mockRejectedValue(Object.assign(new Error('conflict'), shape));
+    const res = await payoutPost(makeRequest());
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/just sent or is in progress/);
+    expect(eventNames()).toEqual(['partner_payout_initiated']);
   });
 
   it('still returns 409 when the reconciliation backfill fails', async () => {

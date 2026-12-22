@@ -48,6 +48,13 @@ export async function createPayoutTransfer(
   return transfer;
 }
 
+/** Stripe already has a different or unfinished request under this idempotency key; no money moved. */
+export function isIdempotencyConflict(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { type, code } = error as { type?: unknown; code?: unknown };
+  return type === 'StripeIdempotencyError' || code === 'idempotency_key_in_use';
+}
+
 const TRANSFER_LIST_PAGE_SIZE = 100;
 const TRANSFER_SCAN_MAX_PAGES = 50;
 /** Tolerates clock differences between our database and Stripe. */
