@@ -67,10 +67,6 @@ export default defineConfig({
     // GitHub Actions ubuntu-latest provides 4 vCPUs; Vitest's CI=true default
     // throttles to 50% (2 workers), leaving 2 cores idle.
     maxWorkers: process.env.CI ? 4 : undefined,
-    // Retained on root config for tests/test-runner-coverage.test.ts ownership audit;
-    // each project below overrides include/exclude so every file runs in exactly one project.
-    include: ALL_VITEST_INCLUDES,
-    exclude: BASE_VITEST_EXCLUDES,
     projects: [
       {
         extends: true,
