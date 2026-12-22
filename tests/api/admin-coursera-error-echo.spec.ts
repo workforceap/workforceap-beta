@@ -171,10 +171,10 @@ describe('Coursera admin routes never echo upstream error text', () => {
       await expectSanitized(await call(), 500, { error: 'Supabase auth user creation failed' });
     });
 
-    it('WAP user transaction failure → 500 fixed sentence and rolls back the auth user', async () => {
+    it('WAP user transaction failure after invite success → 500 fixed sentence and keeps Auth', async () => {
       mocks.transaction.mockRejectedValue(upstream());
       await expectSanitized(await call(), 500, { error: 'Failed to create WAP user' });
-      expect(mocks.deleteUser).toHaveBeenCalledWith('sb-user-1');
+      expect(mocks.deleteUser).not.toHaveBeenCalled();
     });
   });
 });
