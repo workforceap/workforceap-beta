@@ -269,7 +269,7 @@ export default function PortalVoiceSession({
   checkpointIntervalMs = 30000,
 }: PortalVoiceSessionProps) {
   const dataUseNotice = dataUseNoticeOverride
-    ?? (completionEndpoint ? `${VOICE_PROVIDER_NOTICE} ${VOICE_TRANSCRIPT_SAVED_NOTICE}` : VOICE_PROVIDER_NOTICE);
+    ?? (completionEndpoint || checkpointEndpoint || suggestionsEndpoint ? `${VOICE_PROVIDER_NOTICE} ${VOICE_TRANSCRIPT_SAVED_NOTICE}` : VOICE_PROVIDER_NOTICE);
   const [phase, setPhase] = useState<Phase>('pre');
   const [voiceError, setVoiceError] = useState('');
   const [sessionNotice, setSessionNotice] = useState('');

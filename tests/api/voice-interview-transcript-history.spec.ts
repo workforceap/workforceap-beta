@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   email: vi.fn(),
   existing: vi.fn(),
   persistEvent: vi.fn(),
+  tx: { value: null as unknown },
 }));
 vi.mock('@/lib/db/withRequestGuc', () => ({ withApiGuc: (handler: unknown) => handler }));
 vi.mock('@/lib/auth/server', () => ({ getUser: vi.fn(async () => ({ id: 'member-1', email: 'pat@example.test' })) }));
@@ -28,6 +29,7 @@ vi.mock('@/lib/db/prisma', () => {
     memberEvent: { findFirst: vi.fn(async () => null) },
     user: { findUnique: vi.fn(async () => ({ fullName: 'Pat Rivera', email: 'pat@example.test' })) },
   };
+  h.tx.value = prisma;
   return { prisma: { ...prisma, $transaction: async (run: (tx: unknown) => unknown) => run(prisma) } };
 });
 
@@ -60,7 +62,10 @@ describe('POST /api/member/voice-interview/transcript history', () => {
     expect(await post(practice)).toEqual({ status: 200, body: { ok: true, saved: true } });
     expect(h.save).toHaveBeenCalledExactlyOnceWith(
       'member-1', 'interview_coach', 'Voice interview (technical): Help Desk', expect.any(String),
+      undefined, h.tx.value,
     );
+    // Practice credit commits in the same transaction as the history row.
+    expect(h.persistEvent).toHaveBeenCalledExactlyOnceWith(expect.anything(), h.tx.value);
     expect(parseInterviewSessionRecord(h.save.mock.calls[0]![3])).toEqual({ feedback: '', turns: practice });
     expect(h.email).toHaveBeenCalledOnce();
   });
@@ -87,6 +92,27 @@ describe('POST /api/member/voice-interview/transcript history', () => {
     expect(await post(practice)).toEqual({ status: 500, body: { error: 'Failed to save transcript' } });
     expect(h.email).not.toHaveBeenCalled();
     error.mockRestore();
+  });
+
+  it('reports failure when practice credit cannot be recorded, so nothing is half saved', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    h.persistEvent.mockRejectedValueOnce(new Error('db down'));
+    expect((await post(practice)).status).toBe(500);
+    error.mockRestore();
+  });
+
+  it('still says saved when only the staff email fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    h.email.mockRejectedValue(new Error('smtp down'));
+    expect(await post(practice)).toEqual({ status: 200, body: { ok: true, saved: true } });
+    error.mockRestore();
+  });
+
+  it.each(['%', 'session_1', 'x'.repeat(65), 42, { a: 1 }])('never treats session id %j as a match for another session', async (sessionId) => {
+    h.existing.mockResolvedValue({ id: 'someone-elses-session' });
+    expect((await post(practice, { sessionId })).status).toBe(200);
+    expect(h.existing).not.toHaveBeenCalled();
+    expect(h.save).toHaveBeenCalledOnce();
   });
 });
 

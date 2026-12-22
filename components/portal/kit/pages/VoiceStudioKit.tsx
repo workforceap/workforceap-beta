@@ -726,7 +726,7 @@ const SAVE_LABEL: Record<SaveState, string> = {
   none: 'ENDED',
   saving: 'SAVING…',
   saved: 'SAVED',
-  short: 'TOO SHORT TO SAVE',
+  short: 'TOO SHORT FOR HISTORY',
   failed: 'NOT SAVED',
 };
 /** Browsers reject larger keepalive requests. */
@@ -849,15 +849,14 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
     if (phase === 'ended') void saveTranscript();
   }, [phase, saveTranscript]);
 
-  // Closing the page or leaving the tab mid-session must not lose the conversation.
+  // Leaving, or closing the page, must not lose a live conversation or one whose
+  // save failed. A transcript already saved or being saved is not sent again.
   useEffect(() => {
-    const saveIfLive = () => {
-      if (phaseRef.current === 'active') void saveTranscript(true);
-    };
-    window.addEventListener('pagehide', saveIfLive);
+    const saveBeforeLeaving = () => void saveTranscript(true);
+    window.addEventListener('pagehide', saveBeforeLeaving);
     return () => {
-      window.removeEventListener('pagehide', saveIfLive);
-      saveIfLive();
+      window.removeEventListener('pagehide', saveBeforeLeaving);
+      saveBeforeLeaving();
     };
   }, [saveTranscript]);
 
@@ -871,6 +870,8 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
   }, []);
 
   const start = useCallback(async () => {
+    // Last chance for the previous conversation if its save failed.
+    void saveTranscript(true);
     const startup = new AbortController();
     startupRef.current?.abort();
     startupRef.current = startup;
@@ -980,7 +981,7 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
       setError(err instanceof Error ? err.message : 'Voice session failed to start.');
       setPhase('idle');
     }
-  }, [endpoint, payload, askRole, role, interviewType]);
+  }, [endpoint, payload, askRole, role, interviewType, saveTranscript]);
 
   // Live audio level (0..1) for the reactive orb — max of mic + agent volume.
   const getLevel = useCallback(() => {
@@ -1329,7 +1330,7 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
               flexDirection: 'column',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 8, marginBottom: 16 }}>
               <h3 style={{ fontWeight: 700, color: 'var(--wa-sidebar-text)', fontSize: 'var(--wa-type-body)', display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Captions size={15} color={sessionAccentText(accent)} aria-hidden="true" />
                 Live Transcript
@@ -1341,7 +1342,7 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
                     type="button"
                     className="vs-focus-dark"
                     onClick={() => void saveTranscript()}
-                    style={{ background: 'none', border: 'none', padding: '8px 0', color: 'var(--wa-sidebar-text)', font: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
+                    style={{ background: 'none', border: 'none', minHeight: 44, padding: '0 4px', color: 'var(--wa-sidebar-text)', font: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
                   >
                     Save again
                   </button>

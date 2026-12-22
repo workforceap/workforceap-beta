@@ -20,7 +20,7 @@
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import ReactMarkdown from 'react-markdown';
-import { parseInterviewSessionRecord } from '@/lib/ai/interviewSessionRecord';
+import { parseInterviewSessionRecord, type InterviewTurn } from '@/lib/ai/interviewSessionRecord';
 import { requestFailureMessage } from '@/lib/http/requestFailureCopy';
 import remarkGfm from 'remark-gfm';
 import SkillMapperRadar from '@/components/portal/tools/SkillMapperRadar';
@@ -241,20 +241,25 @@ function LinkedInHeadlineRenderer({ raw }: { raw: string }) {
   );
 }
 
-/** Feedback and conversation of a saved interview session; null when `raw` is a question list. */
-function interviewSessionText(raw: string, strong: string): string | null {
-  const session = parseInterviewSessionRecord(raw);
-  if (!session) return null;
-  return [
-    session.feedback,
-    ...session.turns.map((turn) =>
-      `${strong}${turn.role === 'agent' ? 'Interviewer' : 'You'}:${strong} ${turn.text}`),
-  ].filter(Boolean).join('\n\n');
+const speakerLabel = (turn: InterviewTurn) => (turn.role === 'agent' ? 'Interviewer:' : 'You:');
+
+/** Speech stays plain text: it must not become links, images or another speaker's line. */
+function InterviewSessionRenderer({ feedback, turns }: { feedback: string; turns: InterviewTurn[] }) {
+  return (
+    <div style={{ fontSize: '0.875rem', color: 'var(--color-on-surface)', lineHeight: 1.65 }}>
+      {feedback ? <FallbackRenderer raw={feedback} /> : null}
+      {turns.map((turn, i) => (
+        <p key={i} style={{ margin: '0 0 0.75rem', overflowWrap: 'anywhere' }}>
+          <strong>{speakerLabel(turn)}</strong> {turn.text}
+        </p>
+      ))}
+    </div>
+  );
 }
 
 function InterviewQARenderer({ raw }: { raw: string }) {
-  const session = interviewSessionText(raw, '**');
-  if (session !== null) return <FallbackRenderer raw={session} />;
+  const session = parseInterviewSessionRecord(raw);
+  if (session) return <InterviewSessionRenderer {...session} />;
 
   let questions: InterviewQuestion[] = [];
   try {
@@ -553,8 +558,15 @@ function cleanForExport(text: string): string {
 
 /** Serialize interview Q&A JSON array into readable numbered text */
 function serializeInterviewForExport(raw: string): string {
-  const session = interviewSessionText(raw, '');
-  if (session !== null) return cleanForExport(session);
+  const session = parseInterviewSessionRecord(raw);
+  if (session) {
+    return [
+      cleanForExport(session.feedback),
+      ...session.turns.map((turn) => `${speakerLabel(turn)} ${turn.text}`),
+    ].filter(Boolean).join('
+
+');
+  }
   try {
     const jsonMatch = raw.match(/\[[\s\S]*\]/);
     const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);

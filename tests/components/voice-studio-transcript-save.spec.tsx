@@ -132,7 +132,7 @@ describe('Voice Studio transcript saving', () => {
     renderStudio('mock');
     await talk();
     end();
-    expect(await screen.findByText('TOO SHORT TO SAVE')).toBeInTheDocument();
+    expect(await screen.findByText('TOO SHORT FOR HISTORY')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save again' })).not.toBeInTheDocument();
   });
 
@@ -164,6 +164,25 @@ describe('Voice Studio transcript saving', () => {
     leave();
     await waitFor(() => expect(saves()).toHaveLength(1));
     expect(saves()[0]![1]!.keepalive).toBe(true);
+  });
+
+  it('tries a failed save once more before a new session replaces it, and never resends a saved one', async () => {
+    saveResponses = [() => Response.json({ error: 'down' }, { status: 500 })];
+    renderStudio();
+    await talk();
+    end();
+    await screen.findByText('NOT SAVED');
+    fireEvent.click(screen.getByRole('button', { name: /^start again$/i }));
+    await screen.findByText('LIVE');
+    expect(saves()).toHaveLength(2);
+    expect(saves()[1]![1]!.body).toBe(saves()[0]![1]!.body);
+
+    act(() => voice.onMessage({ source: 'user', message: 'Second session.' }));
+    end();
+    await screen.findByText('SAVED');
+    cleanup();
+    expect(saves()).toHaveLength(3);
+    expect(String(saves()[2]![1]!.body)).not.toContain('help desk job');
   });
 
   it('does not let a slow save from the last session relabel the next one', async () => {

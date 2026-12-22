@@ -53,63 +53,72 @@ function hasMeaningfulUserPractice(transcript: TranscriptTurn[]) {
       return NextResponse.json({ ok: true, skipped: true });
     }
   
-    const sessionId = body.sessionId?.trim() || null;
+    const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+    const sessionId = text(body.sessionId) || null;
+    const role = text(body.role);
+    const interviewType = text(body.interviewType);
     const meaningfulPractice = hasMeaningfulUserPractice(transcript);
   
     try {
       if (meaningfulPractice) {
-        // A client that lost our response retries. One session is one history row and one email.
-        if (sessionId) {
-          const alreadySaved = await prisma.$transaction((tx) => tx.aIToolResult.findFirst({
-            where: {
-              userId: user.id,
-              toolType: 'interview_coach',
-              output: { contains: `"sessionId":${JSON.stringify(sessionId)}` },
-            },
-            select: { id: true },
-          }));
-          if (alreadySaved) return NextResponse.json({ ok: true, saved: true });
-        }
-
-        const role = body.role?.trim().slice(0, 200) || 'General practice';
-        const interviewType = body.interviewType?.trim().slice(0, 40) || 'general';
+        const record = {
+          sessionId,
+          role: role.slice(0, 200) || 'General practice',
+          interviewType: interviewType.slice(0, 40) || 'general',
+        };
         await ensureUserInDb(user);
-        await saveAIToolResult(
-          user.id,
-          'interview_coach',
-          `Voice interview (${interviewType}): ${role}`,
-          buildVoiceInterviewRecord({ sessionId, role, interviewType, turns: transcript }),
-        );
+        // History and practice credit commit together, so a retry finds both or neither.
+        const isRetry = await prisma.$transaction(async (tx) => {
+          // Only plain ids are matched: % and _ are wildcards in a `contains` filter.
+          const alreadySaved = sessionId && /^[A-Za-z0-9-]{1,64}$/.test(sessionId)
+            ? await tx.aIToolResult.findFirst({
+                where: {
+                  userId: user.id,
+                  toolType: 'interview_coach',
+                  output: { contains: `"sessionId":"${sessionId}"` },
+                },
+                select: { id: true },
+              })
+            : null;
+          if (alreadySaved) return true;
 
-        let alreadyRecorded = false;
-        if (sessionId) {
-          const existing = await prisma.$transaction((tx) => tx.memberEvent.findFirst({
-            where: {
+          await saveAIToolResult(
+            user.id,
+            'interview_coach',
+            `Voice interview (${record.interviewType}): ${record.role}`,
+            buildVoiceInterviewRecord({ ...record, turns: transcript }),
+            undefined,
+            tx,
+          );
+          const alreadyRecorded = sessionId
+            ? await tx.memberEvent.findFirst({
+                where: {
+                  userId: user.id,
+                  eventName: 'career_os.interview_practice_completed',
+                  entityType: 'voice_interview_session',
+                  entityId: sessionId,
+                },
+                select: { id: true },
+              })
+            : null;
+          if (!alreadyRecorded) {
+            await persistEvent({
               userId: user.id,
               eventName: 'career_os.interview_practice_completed',
               entityType: 'voice_interview_session',
-              entityId: sessionId,
-            },
-            select: { id: true },
-          }));
-          alreadyRecorded = !!existing;
-        }
-  
-        if (!alreadyRecorded) {
-          await prisma.$transaction((tx) => persistEvent({
-            userId: user.id,
-            eventName: 'career_os.interview_practice_completed',
-            entityType: 'voice_interview_session',
-            entityId: sessionId ?? `voice-interview-${Date.now()}`,
-            sourcePage: '/api/member/voice-interview/transcript',
-            metadata: {
-              role: body.role?.trim() || null,
-              interviewType: body.interviewType?.trim() || null,
-              userTurnCount: transcript.filter((turn) => turn.role === 'user').length,
-            },
-          }, tx));
-        }
-  
+              entityId: sessionId ?? `voice-interview-${Date.now()}`,
+              sourcePage: '/api/member/voice-interview/transcript',
+              metadata: {
+                role: role || null,
+                interviewType: interviewType || null,
+                userTurnCount: transcript.filter((turn) => turn.role === 'user').length,
+              },
+            }, tx);
+          }
+          return false;
+        });
+        // The first request already ran everything below.
+        if (isRetry) return NextResponse.json({ ok: true, saved: true });
         await completeCareerOsInterviewActions(user.id).catch((error) => {
           console.error('[voice-interview transcript] completeCareerOsInterviewActions failed', error);
         });
@@ -124,26 +133,27 @@ function hasMeaningfulUserPractice(transcript: TranscriptTurn[]) {
         });
       }
 
-      const dbUser = await prisma.$transaction((tx) => tx.user.findUnique({
-        where: { id: user.id },
-        select: { fullName: true, email: true },
-      }));
-
-      const recipients = getVoiceCoachTranscriptRecipients();
-      if (recipients.length > 0) {
-        await sendVoiceCoachTranscriptEmail({
-          to: recipients,
-          memberName: dbUser?.fullName?.trim() || user.email || 'WorkforceAP member',
-          memberEmail: dbUser?.email?.trim() || user.email || null,
-          coachLabel: `Voice Interview${body.role?.trim() ? ` (${body.role.trim()})` : ''}`,
-          transcriptTurns: transcript,
-          highlights: [
-            body.interviewType?.trim() ? `Interview type: ${body.interviewType.trim()}` : '',
-          ].filter(Boolean),
-          sessionId,
-        });
+      // The transcript is safe by now: an email problem must not report it as unsaved.
+      try {
+        const dbUser = await prisma.$transaction((tx) => tx.user.findUnique({
+          where: { id: user.id },
+          select: { fullName: true, email: true },
+        }));
+        const recipients = getVoiceCoachTranscriptRecipients();
+        if (recipients.length > 0) {
+          await sendVoiceCoachTranscriptEmail({
+            to: recipients,
+            memberName: dbUser?.fullName?.trim() || user.email || 'WorkforceAP member',
+            memberEmail: dbUser?.email?.trim() || user.email || null,
+            coachLabel: `Voice Interview${role ? ` (${role})` : ''}`,
+            transcriptTurns: transcript,
+            highlights: interviewType ? [`Interview type: ${interviewType}`] : [],
+            sessionId,
+          });
+        }
+      } catch (emailErr) {
+        console.error('[voice-interview transcript] transcript email error', emailErr);
       }
-  
       auditLog({ actorUserId: user.id, action: 'member.voiceInterview.transcriptSaved', targetType: 'VoiceInterviewTranscript', targetId: user.id }).catch(() => {});
       logAuditEvent({ user: { id: user.id, role: 'member' }, verb: 'create', object: { type: 'VoiceInterviewTranscript', id: user.id }, result: { success: true } }).catch(() => {});
       // History counts toward readiness, so only real practice is kept there.
