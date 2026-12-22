@@ -9,7 +9,8 @@ import { crossTenantOK } from '@/lib/tenant/withTenantScope';
  *   for the id. The commit landed and only its acknowledgement was lost.
  * - `conflict`: someone else owns a User row for the id (another provisioner,
  *   another org, a staff account). Deleting the Auth user would lock them out.
- * - `unclaimed`: no User row exists. The Auth user is ours to roll back.
+ * - `unclaimed`: no User row exists. The route may delete Auth only when this
+ *   request uniquely minted it via createUser. Invite success is not a mint.
  * - `lookup_failed`: ownership is unknown. Never delete on an unknown.
  */
 export type FailedAdminMemberProvision = 'continue' | 'conflict' | 'unclaimed' | 'lookup_failed';

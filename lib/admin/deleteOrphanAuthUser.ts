@@ -5,12 +5,12 @@ import { crossTenantOK } from '@/lib/tenant/withTenantScope';
 type Admin = ReturnType<typeof getSupabaseAdmin>;
 
 /**
- * Best-effort rollback for a provision that created an Auth user, then failed
- * the app-row write. `inviteUserByEmail` can return an existing unconfirmed
- * Auth user on success, so deleting that id blindly would lock out a real
- * member. Only delete when no `User` row claims the Auth id. If the app-row
- * lookup itself fails, keep the Auth user (orphan Auth is recoverable; a
- * deleted login is not).
+ * Best-effort rollback for a provision that uniquely minted an Auth user via
+ * `createUser`, then failed the app-row write. Callers must not pass an id
+ * from `inviteUserByEmail`: that API can return leftover or in-flight
+ * unconfirmed Auth. Only delete when no `User` row claims the id. If the
+ * app-row lookup itself fails, keep the Auth user (orphan Auth is
+ * recoverable; a deleted login is not).
  */
 export async function deleteOrphanAuthUserAfterFailedProvision(
   admin: Admin,

@@ -96,13 +96,13 @@ flowchart TD
   Guard --> Migrate[Historical recovery commands then safe-migrate]
   Migrate --> Next[Prisma generation and Next build]
   Preview --> PGuard[Supabase target guard and Prisma generation]
-  PGuard --> Narrow[Three targeted demo schema bootstraps]
+  PGuard --> Narrow[Four targeted demo schema bootstraps]
   Narrow --> Next
 ```
 
 The routing authority is [vercel-build.cjs](../../scripts/vercel-build.cjs#L7) plus [package scripts](../../package.json#L8), not a generic `npm run build` assumption. The orchestrator's `--check` only checks environment routing; it does not validate a build.
 
-Production selects `build:with-migrate`: two named historical rollback-resolution commands, [safe-migrate](../../scripts/safe-migrate.cjs#L138), generation and compilation. Preview selects three narrow bootstraps: [approved curriculum](../../scripts/apply-preview-approved-curriculum-schema.cjs), [training workspace](../../scripts/apply-preview-training-workspace-schema.cjs), and [member lab](../../scripts/apply-preview-member-lab-schema.cjs). Each is tied to specific migration SQL and demo-target checks. These are not a general migration mechanism. The older prose in [STAGING_ENV.md](../STAGING_ENV.md#migration-routing) names only the original curriculum bootstrap; use the current package script for the complete list.
+Production selects `build:with-migrate`: two named historical rollback-resolution commands, [safe-migrate](../../scripts/safe-migrate.cjs#L138), generation and compilation. Preview selects four narrow bootstraps: [approved curriculum](../../scripts/apply-preview-approved-curriculum-schema.cjs), [training workspace](../../scripts/apply-preview-training-workspace-schema.cjs), [member lab](../../scripts/apply-preview-member-lab-schema.cjs), and [pending migrations](../../scripts/apply-preview-pending-migrations.cjs) (enrollment agreements, public inquiries and the application report snapshot, each applied only when wholly absent). Each is tied to specific migration SQL and demo-target checks. These are not a general migration mechanism. The older prose in [STAGING_ENV.md](../STAGING_ENV.md#migration-routing) names only the original curriculum bootstrap; use the current package script for the complete list.
 
 ## Database and rollback
 
@@ -154,6 +154,8 @@ A failed build can already have changed the database before compilation fails. A
 | [/api/cron/weekly-recap-email](../../app/api/cron/weekly-recap-email/route.ts#L1) | `19 22 * * 5` |
 | [/api/cron/wioa-report](../../app/api/cron/wioa-report/route.ts#L1) | `31 14 1 * *` |
 | [/api/admin/webhooks/process-retries](../../app/api/admin/webhooks/process-retries/route.ts#L1) | `*/10 * * * *` |
+
+Monthly WIOA completers ([countValidatedCompletersForPeriod](../../lib/reporting/funderOutcomes.ts)) are members who completed their last required course in the period, dated from the first `CourseProgress.completedAt` of each course on the assigned curriculum. Courses match by slug or Coursera id, as they do for the rollup, and courses outside the curriculum are ignored. Rollup `MemberProgramProgress.lastUpdatedAt` is `@updatedAt` and moves on every Coursera/B4B refresh, so it is not a completion timestamp. Legacy members with only `User.enrolledProgram` (no `CourseEnrollment`) stay on `legacy-v1`, matching [validatedProgramAssignmentRowsSql](../../lib/reporting/programCompletion.ts). Finishers with an undated required course belong to no month; the report email states how many there are.
 
 [Milestone celebration](../../app/api/cron/milestone-celebration/route.ts) pages every in-window `CourseProgress` completion. A single `take: 100` left overflow out of the one-day window forever, so a Coursera first-sync that stamps many `completedAt` values as now could skip the full-program +25 and email. `awardPoints` stays idempotent per `(user, certification_earned, canonicalProgramSlug)`.
 
