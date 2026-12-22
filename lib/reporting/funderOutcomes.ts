@@ -6,11 +6,16 @@ import {
   summarizeRetentionOutcomes,
   type RetentionSummary,
 } from '@/lib/analytics/retentionOutcome';
-import { LEGACY_CURRICULUM_VERSION } from '@/lib/content/programCurriculumManifest';
-import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
+import { isProgramLevelCourseraId } from '@/lib/content/coursera/learningPaths';
+import {
+  LEGACY_CURRICULUM_VERSION,
+  normalizeCourseraCourseId,
+} from '@/lib/content/programCurriculumManifest';
+import { canonicalizeProgramSlug, programSlugReadCandidates } from '@/lib/content/programSlug';
+import type { ProgramCourse } from '@/lib/content/programs';
+import { loadValidatedProgramCourses } from '@/lib/coursera/programCourseList';
 import { prisma } from '@/lib/db/prisma';
 import {
-  getValidatedProgramCompletionSpec,
   hasValidatedProgramCompletion,
   VALIDATED_PROGRAM_COMPLETION_SPECS,
   type ValidatedProgramCompletionSpec,
@@ -284,39 +289,48 @@ export function aggregateFunderOutcomes(
 }
 
 export type DatedCourseCompletion = {
-  programSlug: string;
   courseSlug: string;
+  courseId?: string | null;
   completedAt: Date | null | undefined;
 };
 
 /**
- * Date a validated program completion from course-level `completedAt` stamps.
- * The Nth earliest dated completion (N = required course count) is when the
- * learner first reached Y. Rollup `lastUpdatedAt` is `@updatedAt` and moves
- * on every B4B/xAPI refresh, so it must not be used as a period boundary.
+ * When a learner finished the last required course, from the first
+ * `completedAt` of each. Null when any required course has no dated row.
  *
- * One course can be stored under both a canonical and a legacy program slug.
- * It counts once, at its earliest date, or the Nth date would come too soon.
+ * Courses match by slug or Coursera id, as `reconcileProgramProgress` matches
+ * them for the rollup that decides who finished. Extra courses are ignored: an
+ * elective finished early must not move the date. Rollup `lastUpdatedAt` is
+ * `@updatedAt` and moves on every B4B/xAPI refresh, so it is not a date here.
  */
 export function programCompletionOccurredAt(
-  spec: Pick<ValidatedProgramCompletionSpec, 'canonicalSlug' | 'totalCourses' | 'storageValues'>,
+  requiredCourses: ReadonlyArray<Pick<ProgramCourse, 'slug' | 'courseraCourseId'>>,
   completedRows: ReadonlyArray<DatedCourseCompletion>,
 ): Date | null {
-  const allowed = new Set([
-    spec.canonicalSlug,
-    ...spec.storageValues,
-    ...spec.storageValues.map((value) => canonicalizeProgramSlug(value)),
-  ]);
-  const firstCompletedAt = new Map<string, Date>();
-  for (const { programSlug, courseSlug, completedAt } of completedRows) {
-    if (!allowed.has(programSlug) && !allowed.has(canonicalizeProgramSlug(programSlug))) continue;
+  const firstBySlug = new Map<string, Date>();
+  const firstById = new Map<string, Date>();
+  const keepFirst = (dates: Map<string, Date>, key: string, date: Date) => {
+    const current = dates.get(key);
+    if (!current || date < current) dates.set(key, date);
+  };
+  for (const { courseSlug, courseId, completedAt } of completedRows) {
+    if (isProgramLevelCourseraId(courseId)) continue;
     if (!(completedAt instanceof Date) || Number.isNaN(completedAt.getTime())) continue;
-    const earlier = firstCompletedAt.get(courseSlug);
-    if (!earlier || completedAt < earlier) firstCompletedAt.set(courseSlug, completedAt);
+    keepFirst(firstBySlug, courseSlug, completedAt);
+    const id = normalizeCourseraCourseId(courseId);
+    if (id) keepFirst(firstById, id, completedAt);
   }
-  const dated = [...firstCompletedAt.values()].sort((a, b) => a.getTime() - b.getTime());
-  if (dated.length < spec.totalCourses) return null;
-  return dated[spec.totalCourses - 1] ?? null;
+
+  let finishedAt: Date | null = null;
+  for (const course of requiredCourses) {
+    const id = normalizeCourseraCourseId(course.courseraCourseId);
+    const dates = [firstBySlug.get(course.slug), id ? firstById.get(id) : undefined]
+      .filter((date): date is Date => date !== undefined);
+    if (dates.length === 0) return null;
+    const first = dates.reduce((a, b) => (b < a ? b : a));
+    if (!finishedAt || first > finishedAt) finishedAt = first;
+  }
+  return finishedAt;
 }
 
 function dateInPeriod(date: Date, period?: DatePeriod): boolean {
@@ -333,6 +347,7 @@ const FEWEST_PROGRAM_COURSES = Math.min(
 
 const COMPLETER_SELECT = {
   id: true,
+  organizationId: true,
   enrolledProgram: true,
   courseEnrollments: {
     select: { programSlug: true, curriculumVersion: true, isPrimary: true, enrolledAt: true },
@@ -343,7 +358,7 @@ const COMPLETER_SELECT = {
   },
   courseProgress: {
     where: { status: 'COMPLETED' as const },
-    select: { programSlug: true, courseSlug: true, completedAt: true },
+    select: { programSlug: true, courseSlug: true, courseId: true, completedAt: true },
   },
 } satisfies Prisma.UserSelect;
 
@@ -352,13 +367,13 @@ const COMPLETER_SELECT = {
  * userIds per canonical program slug) for a period/org without hydrating
  * entire user rosters when callers only need counts.
  *
- * Period membership is the Nth course `completedAt`, not rollup
+ * Period membership is `completedAt` of the last required course, not rollup
  * `lastUpdatedAt`. Coursera sync refreshes the rollup on already-complete
  * members and would otherwise recount them every month.
  *
- * A provider can report a completion without a date. Those members belong to no
- * month, so `undatedCompleters` counts them: a period total that quietly left
- * them out would read as complete.
+ * Some finishers cannot be dated, for example when a provider reports a
+ * completion without a date. They belong to no month, so `undatedCompleters`
+ * counts them: a period total that quietly left them out would read as complete.
  */
 export async function countValidatedCompletersForPeriod(args: {
   organizationId?: string | null;
@@ -385,6 +400,20 @@ export async function countValidatedCompletersForPeriod(args: {
       )
     : await crossTenantOK(() => prisma.user.findMany({ where, select: COMPLETER_SELECT }));
 
+  // The same list the rollup counts against (see refreshMemberProgramProgressRollup).
+  const requiredCourses = new Map<string, Promise<ProgramCourse[]>>();
+  const loadRequiredCourses = (organizationId: string, programSlug: string, curriculumVersion: string) => {
+    const key = [organizationId, programSlug, curriculumVersion].join('\0');
+    let courses = requiredCourses.get(key);
+    if (!courses) {
+      courses = loadValidatedProgramCourses({
+        organizationId, programSlug, curriculumVersion, checkB4BContents: false,
+      }).then((list) => list.courses);
+      requiredCourses.set(key, courses);
+    }
+    return courses;
+  };
+
   const completedUserIds = new Set<string>();
   let undatedCompleters = 0;
   const byProgramSets = new Map<string, Set<string>>();
@@ -409,9 +438,12 @@ export async function countValidatedCompletersForPeriod(args: {
       continue;
     }
     if (period) {
-      const spec = getValidatedProgramCompletionSpec(programSlug, curriculumVersion);
-      if (!spec) continue;
-      const occurredAt = programCompletionOccurredAt(spec, user.courseProgress ?? []);
+      const canonicalSlug = canonicalizeProgramSlug(programSlug);
+      const storedSlugs = new Set(programSlugReadCandidates(canonicalSlug));
+      const occurredAt = programCompletionOccurredAt(
+        await loadRequiredCourses(user.organizationId, canonicalSlug, curriculumVersion),
+        user.courseProgress.filter((row) => storedSlugs.has(row.programSlug)),
+      );
       if (!occurredAt) {
         undatedCompleters += 1;
         continue;

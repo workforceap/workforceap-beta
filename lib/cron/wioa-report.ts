@@ -29,7 +29,7 @@ export type WioaReport = {
   periodEnd: string;
   totalActiveMembers: number;
   totalCompleters: number;
-  /** Finished the program, but some course has no completion date, so no month includes them. */
+  /** Finished the program, but a required course has no completion date, so no month includes them. */
   undatedCompleters: number;
   totalPlacements: number;
   overallAvgWage: number | null;

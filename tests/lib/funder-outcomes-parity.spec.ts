@@ -23,6 +23,20 @@ vi.mock('@/lib/tenant/withTenantScope', () => ({
   crossTenantOK: vi.fn(async (fn: () => Promise<unknown>) => fn()),
 }));
 
+// The real curriculum rules, with no per-organization course rows in the database.
+vi.mock('@/lib/coursera/programCourseList', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/coursera/programCourseList')>();
+  return {
+    ...actual,
+    loadValidatedProgramCourses: vi.fn((args: Parameters<typeof actual.loadValidatedProgramCourses>[0]) =>
+      actual.loadValidatedProgramCourses(args, {
+        loadCourseDbRows: async () => [],
+        loadCanonicalMappingRows: async () => [],
+        loadCourseraContents: async () => ({ status: 'unavailable', contents: [] }),
+      })),
+  };
+});
+
 import { prisma } from '@/lib/db/prisma';
 import {
   aggregateFunderOutcomes,
@@ -40,6 +54,9 @@ import {
   VALIDATED_PROGRAM_COMPLETION_SPECS,
 } from '@/lib/reporting/programCompletion';
 import { LEGACY_CURRICULUM_VERSION } from '@/lib/content/programCurriculumManifest';
+import { getProgramBySlug } from '@/lib/content/programs';
+import { getProgramCoursesForCurriculumVersion } from '@/lib/member/curriculumAssignment';
+import { loadValidatedProgramCourses } from '@/lib/coursera/programCourseList';
 import { generateWioaReport } from '@/lib/cron/wioa-report';
 import { getFunderProgramSummaryRows } from '@/lib/admin/funderProgramMetrics';
 import { getBoardOutcomes } from '@/lib/admin/boardOutcomes';
@@ -50,6 +67,9 @@ const SPEC =
   ) ?? getValidatedProgramCompletionSpec(VALIDATED_PROGRAM_COMPLETION_SPECS[0].canonicalSlug, VALIDATED_PROGRAM_COMPLETION_SPECS[0].curriculumVersion)!;
 const PROGRAM_SLUG = SPEC.canonicalSlug;
 const TOTAL_COURSES = SPEC.totalCourses;
+const REQUIRED_SLUGS = getProgramCoursesForCurriculumVersion(
+  getProgramBySlug(PROGRAM_SLUG)!, LEGACY_CURRICULUM_VERSION,
+).map((course) => course.slug);
 
 const PERIOD_START = new Date('2026-10-01T00:00:00.000Z');
 const PERIOD_END = new Date('2026-10-31T23:59:59.999Z');
@@ -149,6 +169,7 @@ describe('Funder outcome single source of truth & parity', () => {
   it('enforces MEMBER_ONLY_WHERE + startDateVerified across WIOA report, funder summary, and board outcomes', async () => {
     const sharedUsers = FIXTURE_MEMBERS.map((m) => ({
       id: m.id,
+      organizationId: 'org-1',
       enrolledProgram: m.programSlug,
       courseEnrollments: [
         {
@@ -161,7 +182,7 @@ describe('Funder outcome single source of truth & parity', () => {
       memberProgramProgress: m.memberProgramProgress,
       courseProgress: Array.from({ length: m.memberProgramProgress[0]?.coursesCompleted ?? 0 }, (_, i) => ({
         programSlug: PROGRAM_SLUG,
-        courseSlug: `course-${i}`,
+        courseSlug: REQUIRED_SLUGS[i],
         completedAt: new Date(PERIOD_START.getTime() + i * 3600_000),
       })),
       placementRecord: m.placementRecord
@@ -240,60 +261,76 @@ describe('Funder outcome single source of truth & parity', () => {
     expect(weeksSql).toContain('pr.start_date_verified = true');
   });
 
-  it('dates program completion from the Nth course completedAt, not rollup lastUpdatedAt', () => {
-    const spec = {
-      canonicalSlug: PROGRAM_SLUG,
-      totalCourses: 3,
-      storageValues: [PROGRAM_SLUG],
-    };
-    const january = new Date('2026-01-10T00:00:00.000Z');
-    const february = new Date('2026-02-10T00:00:00.000Z');
-    const march = new Date('2026-03-10T00:00:00.000Z');
-    expect(
-      programCompletionOccurredAt(spec, [
-        { programSlug: PROGRAM_SLUG, courseSlug: 'a', completedAt: january },
-        { programSlug: PROGRAM_SLUG, courseSlug: 'b', completedAt: february },
-        { programSlug: PROGRAM_SLUG, courseSlug: 'c', completedAt: march },
-      ]),
-    ).toEqual(march);
-    expect(
-      programCompletionOccurredAt(spec, [
-        { programSlug: PROGRAM_SLUG, courseSlug: 'a', completedAt: january },
-        { programSlug: PROGRAM_SLUG, courseSlug: 'b', completedAt: february },
-      ]),
-    ).toBeNull();
+  describe('programCompletionOccurredAt', () => {
+    const on = (month: number) => new Date(Date.UTC(2026, month, 10));
+    const required = [
+      { slug: 'a', courseraCourseId: 'id-a' },
+      { slug: 'b', courseraCourseId: 'id-b' },
+      { slug: 'c' },
+    ];
+
+    it('is the date of the last required course, whatever the row order', () => {
+      expect(programCompletionOccurredAt(required, [
+        { courseSlug: 'c', completedAt: on(2) },
+        { courseSlug: 'a', completedAt: on(0) },
+        { courseSlug: 'b', completedAt: on(1) },
+      ])).toEqual(on(2));
+    });
+
+    it('is unknown while a required course is missing or undated', () => {
+      const two = [{ courseSlug: 'a', completedAt: on(0) }, { courseSlug: 'b', completedAt: on(1) }];
+      expect(programCompletionOccurredAt(required, two)).toBeNull();
+      expect(programCompletionOccurredAt(required, [...two, { courseSlug: 'c', completedAt: null }])).toBeNull();
+      expect(programCompletionOccurredAt([], two)).toBeNull();
+    });
+
+    it('ignores extra courses, so an early elective cannot move the month', () => {
+      expect(programCompletionOccurredAt(required, [
+        { courseSlug: 'elective', completedAt: on(0) },
+        { courseSlug: 'a', completedAt: on(1) },
+        { courseSlug: 'b', completedAt: on(2) },
+        { courseSlug: 'c', completedAt: on(5) },
+      ])).toEqual(on(5));
+    });
+
+    it('uses the first date when a course is stored twice', () => {
+      expect(programCompletionOccurredAt(required, [
+        { courseSlug: 'a', completedAt: on(0) },
+        { courseSlug: 'b', completedAt: on(1) },
+        { courseSlug: 'c', completedAt: on(7) },
+        { courseSlug: 'c', completedAt: on(2) },
+      ])).toEqual(on(2));
+    });
+
+    it('matches a renamed course by Coursera id, as the rollup does', () => {
+      expect(programCompletionOccurredAt(required, [
+        { courseSlug: 'old-name-for-a', courseId: 'Course~id-a', completedAt: on(3) },
+        { courseSlug: 'b', completedAt: on(1) },
+        { courseSlug: 'c', completedAt: on(2) },
+      ])).toEqual(on(3));
+    });
   });
 
-  it('counts a course stored under two program slugs once, at its earliest date', () => {
-    const spec = {
-      canonicalSlug: PROGRAM_SLUG,
-      totalCourses: 3,
-      storageValues: [PROGRAM_SLUG, 'legacy-program-slug'],
-    };
-    const on = (month: number) => new Date(Date.UTC(2026, month, 10));
-    const rows = [
-      { programSlug: PROGRAM_SLUG, courseSlug: 'a', completedAt: on(1) },
-      { programSlug: 'legacy-program-slug', courseSlug: 'a', completedAt: on(0) },
-      { programSlug: PROGRAM_SLUG, courseSlug: 'b', completedAt: on(2) },
-    ];
-    expect(programCompletionOccurredAt(spec, rows)).toBeNull();
-    expect(
-      programCompletionOccurredAt(spec, [
-        ...rows,
-        { programSlug: PROGRAM_SLUG, courseSlug: 'c', completedAt: on(5) },
-      ]),
-    ).toEqual(on(5));
-  });
+  it.each(VALIDATED_PROGRAM_COMPLETION_SPECS.map((spec) => [spec.canonicalSlug, spec.curriculumVersion, spec.totalCourses] as const))(
+    'can date a finisher of %s (%s, %i courses)',
+    async (programSlug, curriculumVersion, totalCourses) => {
+      const { courses } = await loadValidatedProgramCourses({
+        organizationId: 'org-1', programSlug, curriculumVersion, checkB4BContents: false,
+      });
+      expect(new Set(courses.map((course) => course.slug)).size).toBe(totalCourses);
+    },
+  );
 
   it('reports finishers with an undated course instead of dropping them silently', async () => {
     const finisher = (id: string, undatedCourse: boolean) => ({
       id,
+      organizationId: 'org-1',
       enrolledProgram: PROGRAM_SLUG,
       courseEnrollments: [],
       memberProgramProgress: [{ programSlug: PROGRAM_SLUG, coursesCompleted: TOTAL_COURSES }],
       courseProgress: Array.from({ length: TOTAL_COURSES }, (_, i) => ({
         programSlug: PROGRAM_SLUG,
-        courseSlug: `course-${i}`,
+        courseSlug: REQUIRED_SLUGS[i],
         completedAt: undatedCourse && i === 0 ? null : new Date(PERIOD_START.getTime() + i * 3600_000),
       })),
     });
@@ -331,18 +368,20 @@ describe('Funder outcome single source of truth & parity', () => {
     });
     expect(html(0)).not.toContain('Not in this total');
     expect(html(1)).toContain('1 member has finished a program');
+    expect(html(1)).not.toContain('members have');
     expect(html(3)).toContain('3 members have finished a program');
   });
 
   it('does not recount a historical completer when only the rollup was refreshed this month', async () => {
     const completedLastMonth = Array.from({ length: TOTAL_COURSES }, (_, i) => ({
       programSlug: PROGRAM_SLUG,
-      courseSlug: `course-${i}`,
+      courseSlug: REQUIRED_SLUGS[i],
       completedAt: new Date(Date.UTC(2026, 8, 1, 12, i, 0)),
     }));
     vi.mocked(prisma.user.findMany).mockResolvedValue([
       {
         id: 'historical-completer',
+        organizationId: 'org-1',
         enrolledProgram: PROGRAM_SLUG,
         courseEnrollments: [
           {
@@ -371,12 +410,13 @@ describe('Funder outcome single source of truth & parity', () => {
     vi.mocked(prisma.user.findMany).mockResolvedValue([
       {
         id: 'legacy-completer',
+        organizationId: 'org-1',
         enrolledProgram: PROGRAM_SLUG,
         courseEnrollments: [],
         memberProgramProgress: [{ programSlug: PROGRAM_SLUG, coursesCompleted: TOTAL_COURSES }],
         courseProgress: Array.from({ length: TOTAL_COURSES }, (_, i) => ({
           programSlug: PROGRAM_SLUG,
-          courseSlug: `course-${i}`,
+          courseSlug: REQUIRED_SLUGS[i],
           completedAt: new Date(PERIOD_START.getTime() + i * 3600_000),
         })),
       },

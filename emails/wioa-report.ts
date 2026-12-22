@@ -78,7 +78,7 @@ export function wioaReportHtml(params: {
       </tr>
     </table>
 
-    ${undatedCompleters > 0 ? `<p><strong>Not in this total:</strong> ${n(undatedCompleters)} ${undatedCompleters === 1 ? 'member has' : 'members have'} finished a program, but at least one course has no completion date, so no monthly report counts them.</p>` : ''}
+    ${undatedCompleters > 0 ? `<p><strong>Not in this total:</strong> ${n(undatedCompleters)} ${undatedCompleters === 1 ? 'member has' : 'members have'} finished a program, but their records do not show when they completed every required course, so no monthly report counts them.</p>` : ''}
 
     <h2 style="font-size: 1.125rem; margin: 1.5rem 0 0.75rem;">By Program</h2>
     <table style="width: 100%; border-collapse: collapse; margin: 1rem 0;">
