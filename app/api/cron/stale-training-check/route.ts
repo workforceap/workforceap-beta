@@ -13,9 +13,9 @@ export const maxDuration = 300;
 /**
  * GET /api/cron/stale-training-check
  *
- * Daily: members with `CourseEnrollment` but no fresh `CourseProgress` (7d)
- * get `User.staleTrainingDetectedAt` set once; cleared when progress updates
- * or program rollup hits 100% average.
+ * Daily: members with `CourseEnrollment` who have not studied in 7 days get
+ * `User.staleTrainingDetectedAt`; cleared when they study again or the
+ * program is complete. Coursera sync times do not count as study.
  */
 async function handle(_request: Request) {
   try {
