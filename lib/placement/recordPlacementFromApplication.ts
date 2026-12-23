@@ -224,19 +224,24 @@ const LEGAL_SUFFIXES = new Set(['inc', 'llc', 'ltd', 'corp', 'corporation', 'co'
 
 function normalizeEmployer(name: string): string {
   const words = name
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
     .toLowerCase()
+    .replace(/&/g, ' and ')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
     .filter(Boolean);
+  if (words.length > 1 && words[0] === 'the') words.shift();
   while (words.length > 1 && LEGAL_SUFFIXES.has(words[words.length - 1])) words.pop();
   return words.join('');
 }
 
 /**
  * Whether two employer names are the same employer written differently:
- * case, punctuation and whitespace are ignored, as is one trailing legal
- * suffix ("Inc.", "LLC", "Corp", "Company"...). "Acme, Inc." equals "ACME";
- * "Acme" does not equal "Acme Staffing".
+ * case, accents, punctuation, "&" vs "and", a leading "The" and trailing
+ * legal suffixes ("Inc.", "LLC", "Corp", "Company"...) are ignored.
+ * "Acme, Inc." equals "ACME"; "Acme" does not equal "Acme Staffing". A miss
+ * only costs staff one extra heads-up, so this errs towards "different".
  */
 export function sameEmployer(a: string, b: string): boolean {
   const left = normalizeEmployer(a);
@@ -310,6 +315,23 @@ async function reconcileExistingPlacement(
   if (ended || !sameEmployer(existing.employerName, employerName)) {
     // The row is one per member and this hire is not that job. Change nothing;
     // tell staff so they can record the new job (or dismiss it).
+    const reported = `${employerName} (${jobTitle})`;
+    const onFile = `${existing.employerName}${ended ? ', marked as ended' : ''}`;
+    const tail = `Their placement on file is ${onFile}. Nothing was changed automatically. Update the placement record if this is a new job.`;
+    // Staff first: the notice is the point of this branch, and a failed audit
+    // write must not be the reason nobody hears about the job.
+    const staffNotified = await notifyStaffOfNewHire({
+      userId,
+      memberBody:
+        source === 'member_self_report'
+          ? `A member you counsel reported accepting an offer at ${reported}. ${tail}`
+          : `An employer marked a member you counsel hired at ${reported}. ${tail}`,
+      adminBody:
+        source === 'member_self_report'
+          ? `A member with no counselor reported accepting an offer at ${reported}. ${tail}`
+          : `An employer marked a member with no counselor hired at ${reported}. ${tail}`,
+    });
+
     await auditLog({
       actorUserId,
       action: 'placement_new_hire_reported',
@@ -324,23 +346,15 @@ async function reconcileExistingPlacement(
         onFileEmployerName: existing.employerName,
         onFileJobTitle: existing.jobTitle,
         onFileEnded: ended,
+        staffNotified,
       },
     });
 
-    const reported = `${employerName} (${jobTitle})`;
-    const onFile = `${existing.employerName}${ended ? ', marked as ended' : ''}`;
-    const tail = `Their placement on file is ${onFile}. Nothing was changed automatically. Update the placement record if this is a new job.`;
-    await notifyStaffOfNewHire({
-      userId,
-      memberBody:
-        source === 'member_self_report'
-          ? `A member you counsel reported accepting an offer at ${reported}. ${tail}`
-          : `An employer marked a member you counsel hired at ${reported}. ${tail}`,
-      adminBody:
-        source === 'member_self_report'
-          ? `A member with no counselor reported accepting an offer at ${reported}. ${tail}`
-          : `An employer marked a member with no counselor hired at ${reported}. ${tail}`,
-    });
+    // Nobody to tell is a failure, not "sent to your team": both callers catch
+    // this, report it, and the member is told the report needs staff review.
+    if (staffNotified === 0) {
+      throw new Error('A new hire was reported but there is no active counselor or organization admin to notify');
+    }
 
     return {
       outcome: 'reported_to_staff',
@@ -383,15 +397,18 @@ const NEW_HIRE_TITLE = 'Member reported a new job — update their placement';
 const ADMIN_NOTIFY_CAP = 25;
 
 /**
- * Tells the member's active counselor; with none, the admins of the member's
- * organization (the same lookup lib/cron/at-risk-alerts.ts uses for members
- * nobody owns). One notification per report, never de-duplicated: the title is
- * shared, so de-duplicating would let one member's report replace another's.
+ * Tells the member's counselor; with none who can act on it (no assignment, a
+ * deactivated counselor or a deleted account), the admins of the member's
+ * organization: the same two lookups lib/cron/at-risk-alerts.ts uses. Returns
+ * how many staff were told. One notification per report, never de-duplicated:
+ * the title is shared, so de-duplicating would let one member's report replace
+ * another's.
  */
-async function notifyStaffOfNewHire(args: { userId: string; memberBody: string; adminBody: string }): Promise<void> {
+async function notifyStaffOfNewHire(args: { userId: string; memberBody: string; adminBody: string }): Promise<number> {
   const { userId } = args;
   const assignment = await prisma.counselorAssignment.findFirst({
-    where: { memberId: userId, active: true },
+    where: { memberId: userId, active: true, counselor: { active: true, user: { deletedAt: null } } },
+    orderBy: { assignedAt: 'desc' },
     select: { counselor: { select: { userId: true } } },
   });
   if (assignment?.counselor.userId) {
@@ -402,12 +419,12 @@ async function notifyStaffOfNewHire(args: { userId: string; memberBody: string; 
       body: args.memberBody,
       data: { link: `/counselor/students/${userId}` },
     });
-    return;
+    return 1;
   }
 
   const member = await prisma.user.findUnique({ where: { id: userId }, select: { organizationId: true } });
   const organizationId = member?.organizationId;
-  if (!organizationId) return;
+  if (!organizationId) return 0;
   const admins = await withTenantScope(organizationId, (db) => db.user.findMany({
     where: {
       organizationId,
@@ -429,6 +446,7 @@ async function notifyStaffOfNewHire(args: { userId: string; memberBody: string; 
       data: { link: `/admin/members/${userId}` },
     });
   }
+  return admins.length;
 }
 
 async function notifyCounselorToVerify(args: {

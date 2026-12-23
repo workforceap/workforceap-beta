@@ -425,6 +425,7 @@ describe('a hire the row on file does not match (ended, or another employer)', (
           onFileEmployerName: 'Old Co Staffing',
           onFileJobTitle: 'Help desk',
           onFileEnded: true,
+          staffNotified: 1,
         },
       }),
     );
@@ -489,6 +490,42 @@ describe('a hire the row on file does not match (ended, or another employer)', (
     expect(sent.every((n) => n.dedupeUnread === undefined)).toBe(true);
   });
 
+  it('asks only for a counselor who can act on it: active, on an account that still exists', async () => {
+    vi.mocked(prisma.placementRecord.findUnique).mockResolvedValue(endedRow as never);
+    await report();
+    expect(vi.mocked(prisma.counselorAssignment.findFirst).mock.calls[0][0]?.where).toEqual({
+      memberId: MEMBER_ID,
+      active: true,
+      counselor: { active: true, user: { deletedAt: null } },
+    });
+  });
+
+  it('tells staff even when the audit write fails', async () => {
+    vi.mocked(prisma.placementRecord.findUnique).mockResolvedValue(endedRow as never);
+    vi.mocked(auditLog).mockRejectedValueOnce(new Error('audit down'));
+
+    await expect(report()).rejects.toThrow('audit down');
+
+    expect(createNotification).toHaveBeenCalledTimes(1);
+    expect(prisma.placementRecord.update).not.toHaveBeenCalled();
+  });
+
+  it('fails, and keeps the audit row, when there is nobody on staff to tell', async () => {
+    vi.mocked(prisma.placementRecord.findUnique).mockResolvedValue(endedRow as never);
+    vi.mocked(prisma.counselorAssignment.findFirst).mockResolvedValue(null as never);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({ organizationId: 'org-1' } as never);
+    vi.mocked(prisma.user.findMany).mockResolvedValue([] as never);
+
+    await expect(report()).rejects.toThrow(/no active counselor or organization admin/);
+
+    expect(createNotification).not.toHaveBeenCalled();
+    expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'placement_new_hire_reported',
+      metadata: expect.objectContaining({ staffNotified: 0, reportedEmployerName: 'Acme' }),
+    }));
+    expect(prisma.placementRecord.update).not.toHaveBeenCalled();
+  });
+
   it('(d) the same employer written differently is unchanged: no notification, no audit', async () => {
     vi.mocked(prisma.placementRecord.findUnique).mockResolvedValue({ ...memberReportedRow, employerName: 'Acme, Inc.' } as never);
 
@@ -531,6 +568,10 @@ describe('sameEmployer', () => {
     ['Acme Company', 'Acme Co.', true],
     ['Acme', 'Acme Staffing', false],
     ['Acme', 'Globex', false],
+    ['Acme & Sons', 'Acme and Sons', true],
+    ['The Home Depot', 'Home Depot', true],
+    ['Café Luna', 'Cafe Luna', true],
+    ['Acme Corp', 'Acme Inc', true],
     ['Inc', 'Inc.', true],
     ['', '', false],
   ])('%j vs %j -> %s', (a, b, expected) => {
