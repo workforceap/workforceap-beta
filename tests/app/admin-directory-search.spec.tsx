@@ -112,14 +112,15 @@ describe('admin directory query composition', () => {
       profile: { role: 'member' },
       courseEnrollments: [{ programSlug: 'it-support' }],
       partnerReferrals: [{ partnerId: 'partner-a' }],
-      userCertifications: [{}], courseProgress: [], memberEvents: [],
+      userCertifications: [{}], courseProgress: [], courseraCourseProgress: [], courseraBadgeProgress: [], aiToolResults: [], memberEvents: [], lastLoginAt: new Date(),
     });
     expect(matches(matching, where)).toBe(true);
     expect(matches({ ...matching, fullName: 'Someone Else', email: 'someone@example.test' }, where)).toBe(false);
     expect(matches({ ...matching, organizationId: 'org-b' }, where)).toBe(false);
     expect(matches({ ...matching, courseEnrollments: [] }, where)).toBe(false);
     expect(matches({ ...matching, partnerReferrals: [] }, where)).toBe(false);
-    expect(matches({ ...matching, userCertifications: [], updatedAt: new Date('2020-01-01') }, where)).toBe(false);
+    // A record edited today is not an active member.
+    expect(matches({ ...matching, userCertifications: [], lastLoginAt: new Date('2020-01-01'), updatedAt: new Date() }, where)).toBe(false);
     expect(mocks.count.mock.calls[0][0].where).toEqual(where);
   });
 

@@ -13,7 +13,7 @@ import { resolveTrainingProgressAssignment } from '@/lib/member/trainingProgress
 import { getActivePrograms } from '@/lib/platform/programCatalog';
 import { buildAssignableProgramOptions } from '@/lib/admin/assignableProgramOptions';
 import { calculateFitScore } from '@/lib/admin/fitScore';
-import { calculateHealthStatus, MEMBER_ACTIVITY_EVENT_WHERE } from '@/lib/admin/healthScore';
+import { calculateHealthStatus, MEMBER_ACTIVITY_EVENT_WHERE, mostRecent } from '@/lib/admin/healthScore';
 import { buildStatusWhere, type StudentStatus } from '@/lib/admin/studentStatus';
 import { APPLICANT_TRIAGE_BUCKETS, type ApplicantTriageBucket } from '@/lib/admin/applicantTriage';
 import { loadApplicantTriageByUserIds, localizeApplicantTriageMap } from '@/lib/admin/applicantTriageLoad';
@@ -347,15 +347,22 @@ export default async function MemberManagementView({
       phone: m.phone,
     });
 
+    const lastEventAt = lastEventMap.get(m.id) ?? null;
+    const lastCourseActivityAt = courseActivityMap.get(m.id) ?? null;
     const healthStatus = eventAggregatesOk
       ? calculateHealthStatus({
-          lastEventAt: lastEventMap.get(m.id) ?? null,
+          lastEventAt,
           recentEventCount: recentEventMap.get(m.id) ?? 0,
           enrolledAt: m.enrolledAt,
           lastLoginAt: m.lastLoginAt,
-          lastCourseActivityAt: courseActivityMap.get(m.id) ?? null,
+          lastCourseActivityAt,
         })
       : undefined;
+    // The same signals as Health, so the date and the dot agree. Not
+    // `updatedAt`, which moves when staff or a nightly job edits the record.
+    const lastActiveAt = eventAggregatesOk
+      ? mostRecent(lastEventAt, m.lastLoginAt, lastCourseActivityAt)
+      : null;
 
     const assignment = resolveTrainingProgressAssignment(
       m.enrolledProgram,
@@ -417,6 +424,7 @@ export default async function MemberManagementView({
       partnerId: m.partnerReferrals[0]?.partner.id ?? null,
       fitScore,
       healthStatus,
+      lastActiveAt,
       applicantTriage: applicantTriageById[m.id] ?? null,
       enrollmentProgramSlugs,
       enrollmentProgramTitleBySlug,
@@ -426,11 +434,7 @@ export default async function MemberManagementView({
   // Sort by most recently active first by default (dad-safe: surfaces who needs follow-up).
   // The client table immediately re-sorts via its `sortKey/sortDir` state on the same key,
   // so this controls the first-paint order and matches the client's initial sort.
-  membersWithProgram.sort((a, b) => {
-    const ta = a.updatedAt instanceof Date ? a.updatedAt.getTime() : new Date(a.updatedAt).getTime();
-    const tb = b.updatedAt instanceof Date ? b.updatedAt.getTime() : new Date(b.updatedAt).getTime();
-    return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
-  });
+  membersWithProgram.sort((a, b) => (b.lastActiveAt?.getTime() ?? 0) - (a.lastActiveAt?.getTime() ?? 0));
 
   return (
     <PortalPageFrame>

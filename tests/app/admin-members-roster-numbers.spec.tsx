@@ -193,6 +193,29 @@ describe('/admin/members Health inputs (audit S1)', () => {
   });
 });
 
+describe('/admin/members Last Active', () => {
+  const lastActive = async (overrides: RecordValue) => {
+    mocks.userFindMany.mockResolvedValue([member({ updatedAt: new Date(), ...overrides })]);
+    const tree = await AdminMembersPage({ searchParams: Promise.resolve({}) });
+    return (propsFor(tree, MembersTable)?.members as Array<{ lastActiveAt: Date | null }>)[0].lastActiveAt;
+  };
+
+  it('is the last thing the member did, not the last time the record was edited', async () => {
+    const signedIn = new Date('2026-10-02T12:00:00Z');
+    const studied = new Date('2026-11-05T12:00:00Z');
+    expect(await lastActive({ lastLoginAt: signedIn })).toEqual(signedIn);
+
+    mocks.courseProgressGroupBy.mockImplementation(async (args: RecordValue) =>
+      (args._max as RecordValue | undefined)?.lastActivityAt ? [{ userId: MEMBER_ID, _max: { lastActivityAt: studied } }] : [],
+    );
+    expect(await lastActive({ lastLoginAt: signedIn })).toEqual(studied);
+  });
+
+  it('is unknown for a member who has never done anything', async () => {
+    expect(await lastActive({ lastLoginAt: null })).toBeNull();
+  });
+});
+
 describe('/admin/members Training "N active" (audit S15)', () => {
   it('counts in-progress courses with real progress, grouped per program', async () => {
     await AdminMembersPage({ searchParams: Promise.resolve({}) });
