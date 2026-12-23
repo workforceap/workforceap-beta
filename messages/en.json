@@ -776,6 +776,10 @@
             "title": "Already on record: {company}",
             "body": "Nothing new was sent to your counselor. Your placement was already on record from an earlier confirmation. Let them know if the details have changed."
           },
+          "reported_to_staff": {
+            "title": "Sent to your team: {company}",
+            "body": "You already have a placement on record, so this job was not logged automatically. Your WorkforceAP team has been told and will update your record."
+          },
           "failed": {
             "title": "Saved for review: {company}",
             "body": "We saved your confirmation, but the placement could not be logged automatically. It is flagged for your team to review."

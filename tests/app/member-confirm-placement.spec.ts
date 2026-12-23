@@ -126,6 +126,41 @@ describe('confirmPlacement records the member-reported placement', () => {
 
     const claim = vi.mocked(persistEvent).mock.calls[0][0] as { metadata: Record<string, unknown> };
     expect(claim.metadata).toMatchObject({ placementOutcome: 'unchanged', placementRecordId: 'placement-1' });
+    expect(String(claim.metadata.note)).not.toContain('Recorded');
+    expect(String(claim.metadata.note)).toContain('already on their placement record');
+    const detail = String(vi.mocked(recordPartnerWorkflowEvent).mock.calls[0][0].detail);
+    expect(detail).not.toContain('Recorded');
+    expect(recordPartnerWorkflowEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes "reported_to_staff" through and does not claim anything was recorded', async () => {
+    mocks.recordPlacement.mockResolvedValue({
+      outcome: 'reported_to_staff',
+      placement: { id: 'placement-1', employerName: 'Old Co', jobTitle: 'Help desk' },
+    });
+
+    const result = await confirmPlacement(APPLICATION_ID);
+
+    expect(result.placementOutcome).toBe('reported_to_staff');
+    const claim = vi.mocked(persistEvent).mock.calls[0][0] as { metadata: Record<string, unknown> };
+    expect(claim.metadata).toMatchObject({ placementOutcome: 'reported_to_staff', placementRecordId: 'placement-1' });
+    expect(String(claim.metadata.note)).not.toContain('Recorded');
+    expect(String(claim.metadata.note)).toContain('differs from the placement on file');
+    expect(String(claim.metadata.note)).toContain('staff were notified');
+    expect(recordPartnerWorkflowEvent).toHaveBeenCalledTimes(1);
+    const detail = String(vi.mocked(recordPartnerWorkflowEvent).mock.calls[0][0].detail);
+    expect(detail).not.toContain('Recorded');
+    expect(detail).toContain('differs from the placement on file');
+  });
+
+  it('keeps the "Recorded as a member-reported placement" text for created and corroborated', async () => {
+    for (const outcome of ['created', 'corroborated'] as const) {
+      vi.mocked(persistEvent).mockClear();
+      mocks.recordPlacement.mockResolvedValue({ outcome, placement: { id: 'placement-1', employerName: 'Acme', jobTitle: 'x' } });
+      await confirmPlacement(APPLICATION_ID);
+      const claim = vi.mocked(persistEvent).mock.calls[0][0] as { metadata: Record<string, unknown> };
+      expect(String(claim.metadata.note)).toContain('Recorded as a member-reported placement');
+    }
   });
 
   it('a failing record write is captured and cannot take the claim event, the partner notice or the revalidation with it', async () => {
@@ -140,6 +175,8 @@ describe('confirmPlacement records the member-reported placement', () => {
     const claim = vi.mocked(persistEvent).mock.calls[0][0] as { eventName: string; metadata: Record<string, unknown> };
     expect(claim.eventName).toBe('placement_confirmation_submitted');
     expect(claim.metadata).toMatchObject({ placementOutcome: 'failed', placementRecordId: null });
+    expect(String(claim.metadata.note)).toContain('could not be recorded automatically');
+    expect(String(claim.metadata.note)).not.toContain('Recorded as');
     expect(recordPartnerWorkflowEvent).toHaveBeenCalledTimes(1);
     expect(revalidatePath).toHaveBeenCalledWith('/dashboard');
     expect(revalidatePath).toHaveBeenCalledWith('/admin/placements');

@@ -738,6 +738,10 @@
             "title": "Já está registrada: {company}",
             "body": "Nada novo foi enviado ao seu conselheiro. Sua colocação já estava registrada por uma confirmação anterior. Avise-o se os detalhes mudaram."
           },
+          "reported_to_staff": {
+            "title": "Enviado à sua equipe: {company}",
+            "body": "Você já tem uma colocação registrada, então este trabalho não foi registrado automaticamente. Sua equipe da WorkforceAP foi avisada e vai atualizar o seu registro."
+          },
           "failed": {
             "title": "Salvo para análise: {company}",
             "body": "Salvamos sua confirmação, mas não foi possível registrar a colocação automaticamente. Ela foi sinalizada para sua equipe analisar."
