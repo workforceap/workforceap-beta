@@ -10,6 +10,7 @@ vi.mock('@/lib/observability/captureApiError', () => ({ captureApiResponseError:
 vi.mock('@/lib/content/programs', () => ({ getProgramBySlug: () => ({ title: 'IT Support' }), getProgramDisplayTitle: () => 'IT Support' }));
 vi.mock('@/lib/cron/nudgeThrottle', () => ({ filterNudgeEligibleUserIds: vi.fn(), recordNudgeSent: vi.fn() }));
 import { GET } from '@/app/api/cron/course-accountability/route';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { prisma } from '@/lib/db/prisma';
 import { sendCourseAccountabilityEmail } from '@/lib/email';
 import { createNotification } from '@/lib/notifications/create';
@@ -37,7 +38,7 @@ describe('reserved-seat funding-update cron', () => {
     vi.mocked(prisma.courseEnrollment.findMany).mockResolvedValue([eligible, approved, funded, secondary, unknown] as never);
     const result = await GET(request());
     expect(await result.json()).toMatchObject({ sent: 1, counselorFollowups: 1 });
-    expect(prisma.courseEnrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ isPrimary: true, fundingSource: null, user: { deletedAt: null, courseraEnrollmentApproved: false } }) }));
+    expect(prisma.courseEnrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ isPrimary: true, fundingSource: null, user: { deletedAt: null, courseraEnrollmentApproved: false, ...MEMBER_ONLY_WHERE } }) }));
     expect(sendCourseAccountabilityEmail).toHaveBeenCalledExactlyOnceWith({ to: 'eligible@example.org', fullName: 'Jordan Example', programName: 'IT Support' });
     expect(createNotification).toHaveBeenCalledWith(expect.objectContaining({ title: 'Your IT Support training seat is reserved', data: { link: '/dashboard/program' } }));
     expect(JSON.stringify(vi.mocked(createNotification).mock.calls)).not.toMatch(/haven't started|pick up where|Ready to start/);
@@ -61,6 +62,21 @@ describe('reserved-seat funding-update cron', () => {
     expect(prisma.memberEvent.create).not.toHaveBeenCalled();
     expect(recordNudgeSent).not.toHaveBeenCalled();
     expect(createNotification).not.toHaveBeenCalled();
+  });
+
+  it('gives a member who unsubscribed the portal notice and counselor follow-up once, with no email', async () => {
+    const base = candidate('unsubscribed');
+    vi.mocked(prisma.courseEnrollment.findMany).mockResolvedValue([{ ...base, user: { ...base.user, notificationsReminders: false } }] as never);
+
+    expect(await (await GET(request())).json()).toMatchObject({ sent: 0, counselorFollowups: 1 });
+
+    expect(sendCourseAccountabilityEmail).not.toHaveBeenCalled();
+    expect(recordNudgeSent).not.toHaveBeenCalled();
+    expect(createNotification).toHaveBeenCalledOnce();
+    // The marker stops the notice repeating on each day of the send window.
+    expect(prisma.memberEvent.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      eventName: 'course_accountability_sent', entityId: 'unsubscribed', metadata: expect.objectContaining({ emailed: false }),
+    }) }));
   });
 
   it('returns a quiet result when there are no eligible assignments', async () => {
