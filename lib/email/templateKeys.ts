@@ -25,6 +25,7 @@ export const EMAIL_TEMPLATE_KEYS = {
   course_kickoff: 'course_kickoff',
   course_accountability: 'course_accountability',
   course_completed: 'course_completed',
+  module_completed: 'module_completed',
   cert_celebration: 'cert_celebration',
   milestone_cascade: 'milestone_cascade',
   // Re-engagement + digests to members

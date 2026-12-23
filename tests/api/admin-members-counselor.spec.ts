@@ -291,6 +291,7 @@ describe('POST /api/admin/members/[id]/counselor', () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       vi.mocked(createNotification).mockImplementation(async (input: any) => {
         if (input.userId === UUIDS.counselorUser) throw new Error('Synthetic notification failure');
+        return { ok: true };
       });
       const res = await post();
       expect(res.status).toBe(200);

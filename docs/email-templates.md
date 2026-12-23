@@ -50,6 +50,7 @@ The following templates map to existing email functions in `lib/email.ts`. The l
 | `enrollment-confirmed`   | `sendEnrollmentConfirmationEmail`        | Member      |
 | `course-enrolled`        | `sendCourseEnrolledEmail`                | Member      |
 | `course-completed`       | `sendCourseCompletedEmail`               | Member      |
+| `module-completed`       | `sendModuleCompletedEmail`               | Member      |
 | `inactive-nudge`         | `sendInactiveNudgeEmail`                 | Member      |
 | `weekly-recap`           | `sendWeeklyRecapEmail`                   | Member      |
 | `placement-survey`       | `sendPlacementSurveyEmail`               | Member      |

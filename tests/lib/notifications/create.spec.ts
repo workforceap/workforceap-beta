@@ -112,7 +112,7 @@ describe('createNotification', () => {
         title: 'Test',
         body: 'Hello',
       })
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ ok: false });
   });
 
   it('survives DB errors without throwing', async () => {
@@ -125,7 +125,7 @@ describe('createNotification', () => {
         title: 'Test',
         body: 'Hello',
       })
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ ok: false });
     expect(prisma.notification.create).toHaveBeenCalled();
   });
 

@@ -11,6 +11,7 @@ export { courseEnrolledHtml } from './course-enrolled';
 export { courseKickoffHtml } from './course-kickoff';
 export { courseAccountabilityHtml } from './course-accountability';
 export { courseCompletedHtml } from './course-completed';
+export { moduleCompletedHtml } from './module-completed';
 export { certCelebrationV2Html } from './cert-celebration-v2';
 export { weeklyRecapHtml } from './weekly-recap';
 export { inactiveNudgeHtml } from './inactive-nudge';

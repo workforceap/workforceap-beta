@@ -11,6 +11,7 @@ import { captureApiError } from '@/lib/observability/captureApiError';
 export type NotificationType =
   | 'message'
   | 'course_complete'
+  | 'module_complete'
   | 'job_match'
   | 'survey_due'
   | 'task_assigned'
@@ -46,7 +47,7 @@ export interface CreateNotificationInput {
   dedupeUnread?: boolean;
 }
 
-function retainRequestWork(operation: Promise<void>): Promise<void> {
+function retainRequestWork<T>(operation: Promise<T>): Promise<T> {
   try {
     after(operation);
   } catch (error) {
@@ -64,10 +65,13 @@ function retainRequestWork(operation: Promise<void>): Promise<void> {
 /**
  * Create a persistent notification for a user.
  * Silently no-ops on error so notification creation never blocks the main flow.
+ * `ok` is false when the in-app row was not inserted. Callers that must retry
+ * (module completion) read it; everyone else can ignore the resolved value.
  */
 export function createNotification(
   input: CreateNotificationInput
-): Promise<void> {
+): Promise<{ ok: boolean }> {
+  let inserted = false;
   const operation = (async () => {
   try {
     const data = (input.data ?? null) as unknown as Prisma.InputJsonValue;
@@ -94,6 +98,7 @@ export function createNotification(
         },
       });
     }
+    inserted = true;
     // Best-effort Web Push companion to the in-app notification. No-ops when
     // VAPID is unconfigured or the user has no subscriptions; never throws.
     void sendWebPushToUser(input.userId, {
@@ -127,7 +132,7 @@ export function createNotification(
       fields: [{ name: 'userId', value: input.userId }],
     });
   }
-  })();
+  })().then(() => ({ ok: inserted }));
 
   // Register before returning or reaching the first DB await. A caller may
   // intentionally discard this promise; Next still retains the whole DB →

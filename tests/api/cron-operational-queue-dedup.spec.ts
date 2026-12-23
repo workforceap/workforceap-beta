@@ -64,7 +64,7 @@ beforeEach(() => {
     args.where.status === 'sent' ? args.where.entityId.in.filter((key) => accepted.has(key)).map((entityId) => ({ entityId, providerMessageId: 'synthetic-acceptance' })) : []) as never);
   vi.mocked(prisma.notification.findMany).mockImplementation((async (args: { where: { OR: Array<{ userId: string; data: { equals: string } }> } }) =>
     args.where.OR.filter((filter) => persistedNotifications.get(filter.userId) === filter.data.equals).map(({ userId }) => ({ userId }))) as never);
-  vi.mocked(createNotification).mockImplementation(async (input) => { persistedNotifications.set(input.userId, input.data?.queueDigestKey as string); });
+  vi.mocked(createNotification).mockImplementation(async (input) => { persistedNotifications.set(input.userId, input.data?.queueDigestKey as string); return { ok: true }; });
   vi.mocked(sendOnboardingStallsDigestEmail).mockImplementation(async (params) => { accepted.add(params.entityId!); return { ok: true }; });
   vi.mocked(sendEmployerPendingApplicantsEmail).mockImplementation(async (params) => { accepted.add(params.entityId!); return { ok: true }; });
   vi.mocked(sendAdminStaleApplicantsDigestEmail).mockImplementation(async (params) => { accepted.add(params.entityId!); return { ok: true }; });

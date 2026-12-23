@@ -51,6 +51,7 @@ export async function completeMemberCourse(args: {
   const dbUser = await prisma.user.findUnique({
     where: { id: args.userId },
     select: {
+      notificationsUpdates: true,
       enrolledProgram: true,
       email: true,
       fullName: true,
@@ -246,14 +247,17 @@ export async function completeMemberCourse(args: {
       console.error('[course-completion] partner email failed:', error);
     }
 
+    const shouldSendMemberEmail = shouldNotify && dbUser.notificationsUpdates !== false;
     try {
-      const memberDelivery = await runBulkEmailOperation(() => sendCourseCompletedEmail({
-        to: dbUser.email,
-        fullName: dbUser.fullName,
-        courseName: matchedCourse.name,
-      }));
-      if (memberDelivery && typeof memberDelivery === 'object' && 'skipped' in memberDelivery && memberDelivery.skipped) {
-        console.warn('[course-completion] member email skipped before provider acceptance');
+      if (shouldSendMemberEmail) {
+        const memberDelivery = await runBulkEmailOperation(() => sendCourseCompletedEmail({
+          to: dbUser.email,
+          fullName: dbUser.fullName,
+          courseName: matchedCourse.name,
+        }));
+        if (memberDelivery && typeof memberDelivery === 'object' && 'skipped' in memberDelivery && memberDelivery.skipped) {
+          console.warn('[course-completion] member email skipped before provider acceptance');
+        }
       }
     } catch (error) {
       console.error('[course-completion] member email failed:', error);

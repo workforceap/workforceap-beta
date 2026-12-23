@@ -209,7 +209,11 @@ export async function POST(request: Request) {
         // Duplicate statementId: skip only after prior side effects completed.
         if (persisted === 'already_processed') continue;
   
-        const { completions: batch } = await handleInboundParsedStatement(parsed, { organizationId, statementHash });
+        const { completions: batch } = await handleInboundParsedStatement(parsed, {
+          organizationId,
+          statementHash,
+          live: true,
+        });
         completions.push(...batch);
         statementsHandled += 1;
       } catch (err) {
