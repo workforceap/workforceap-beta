@@ -27,7 +27,7 @@ const inlineStyles = (root: HTMLElement) =>
 beforeEach(() => mocks.confirmPlacement.mockReset());
 afterEach(cleanup);
 
-async function confirmAcme(outcome: 'created' | 'unchanged' | 'failed', offers = [{ id: 'o1', company: 'Acme' }]) {
+async function confirmAcme(outcome: 'created' | 'unchanged' | 'reported_to_staff' | 'failed', offers = [{ id: 'o1', company: 'Acme' }]) {
   mocks.confirmPlacement.mockResolvedValue({ placementOutcome: outcome });
   const view = render(<Strip offers={offers} />);
   fireEvent.click(screen.getAllByRole('button', { name: /notify my team/ })[0]);
@@ -53,6 +53,24 @@ describe('PlacementConfirmationStrip tells the member what the confirmation did'
     expect(status).toHaveTextContent(/nothing new was sent to your counselor/i);
     expect(status).not.toHaveTextContent(/alerted/i);
     expect(status).not.toHaveTextContent(/we log it/i);
+  });
+
+  it('a job that differs from the placement on file: sent to the team, warn tone, never called already on record', async () => {
+    const { status } = await confirmAcme('reported_to_staff');
+    expect(status).toHaveTextContent(/Sent to your team: Acme/);
+    expect(status).toHaveTextContent(/not logged automatically/i);
+    expect(status).toHaveTextContent(/team has been told and will update your record/i);
+    expect(status).not.toHaveTextContent(/already on record from an earlier/i);
+    expect(status.className).toContain('wa-kit-tone--warn');
+  });
+
+  it('the row variant has a translated acknowledgement for every outcome', async () => {
+    const ack = en.dashboard.home.placement.ack as Record<string, { title: string; body: string }>;
+    for (const outcome of ['created', 'corroborated', 'unchanged', 'reported_to_staff', 'failed']) {
+      expect(ack[outcome]?.title).toContain('{company}');
+      expect(ack[outcome]?.body.length).toBeGreaterThan(0);
+    }
+    expect(ack.reported_to_staff.title).toBe('Sent to your team: {company}');
   });
 
   it('failed record write: the confirmation is saved and flagged, never called logged', async () => {

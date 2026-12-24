@@ -738,6 +738,10 @@
             "title": "Déjà enregistré : {company}",
             "body": "Rien de nouveau n’a été envoyé à votre conseiller. Votre placement était déjà enregistré à la suite d’une confirmation précédente. Dites-lui si les détails ont changé."
           },
+          "reported_to_staff": {
+            "title": "Transmis à votre équipe : {company}",
+            "body": "Vous avez déjà un placement enregistré, donc cet emploi n’a pas été consigné automatiquement. Votre équipe WorkforceAP a été prévenue et mettra votre dossier à jour."
+          },
           "failed": {
             "title": "Enregistré pour examen : {company}",
             "body": "Nous avons enregistré votre confirmation, mais le placement n’a pas pu être consigné automatiquement. Il est signalé à votre équipe pour examen."

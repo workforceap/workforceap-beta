@@ -92,8 +92,10 @@ export async function notifyAndRecordPlacement(args: {
     // a hire the member already self-reported all land on the same row:
     // 'created' stands a new unverified row up, 'corroborated' confirms the
     // member's self-report in place, 'unchanged' leaves staff-owned or
-    // verified data alone. The helper writes the audit row, awards the
-    // points and notifies the member and their counselor.
+    // verified data alone, 'reported_to_staff' leaves a row this hire does
+    // not match (ended, or another employer) alone and tells staff. The
+    // helper writes the audit row, awards the points and notifies the
+    // member and their counselor as each outcome requires.
     const { outcome } = await recordPlacementFromApplication({
       userId: studentId,
       employerName: employer?.companyName ?? 'Unknown employer',
@@ -102,7 +104,7 @@ export async function notifyAndRecordPlacement(args: {
       applicationId,
       actorUserId: employer?.userId ?? null,
     });
-    if (outcome === 'unchanged') return;
+    if (outcome === 'unchanged' || outcome === 'reported_to_staff') return;
 
     // Congratulate the employer and nudge them toward their next hire. Inside
     // the same fail-soft try/catch — a notification hiccup must never fail

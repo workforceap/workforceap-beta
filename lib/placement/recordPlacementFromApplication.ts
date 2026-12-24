@@ -4,6 +4,7 @@ import { prisma } from '@/lib/db/prisma';
 import { auditLog } from '@/lib/audit';
 import { createNotification } from '@/lib/notifications/create';
 import { awardPoints } from '@/lib/member/points';
+import { withTenantScope } from '@/lib/tenant/withTenantScope';
 
 /**
  * One writer for the PlacementRecord a job application produces.
@@ -47,6 +48,15 @@ import { awardPoints } from '@/lib/member/points';
  * employer's values (authoritative over the member's free-typed tracker
  * strings) and a dated line is appended to `notes`. A row a counselor or
  * admin entered (`placedBy` set) or already verified is never touched.
+ *
+ * ## A hire the row does not match
+ *
+ * One row per member means a second job has nowhere to go. When the row on
+ * file has ended (separated / not retained) or names a different employer, the
+ * reported hire is not "already on record": the row is left exactly as it is
+ * (an ended placement is never overwritten) and the member's counselor, or
+ * the organization's admins when there is none, are told so staff can record
+ * the new job. That outcome is `reported_to_staff`.
  */
 
 export type PlacementSource = 'member_self_report' | 'employer_hired';
@@ -57,7 +67,13 @@ export type RecordPlacementOutcome =
   /** The member had already self-reported; the employer confirmed the same hire on that row. */
   | 'corroborated'
   /** A row already existed (staff-entered, verified, or already recorded from this source); nothing written. */
-  | 'unchanged';
+  | 'unchanged'
+  /**
+   * A row exists that this hire does not match (it has ended, or names another
+   * employer). The row is left untouched and staff are told so they can record
+   * the new job.
+   */
+  | 'reported_to_staff';
 
 export type RecordPlacementResult = {
   outcome: RecordPlacementOutcome;
@@ -184,13 +200,53 @@ type ExistingPlacement = {
   notes: string | null;
   placedBy: string | null;
   startDateVerified: boolean;
+  retentionStatus: string | null;
+  retentionDecision: string | null;
 };
 
 async function findExistingPlacement(userId: string): Promise<ExistingPlacement | null> {
   return prisma.placementRecord.findUnique({
     where: { userId },
-    select: { id: true, employerName: true, jobTitle: true, notes: true, placedBy: true, startDateVerified: true },
+    select: {
+      id: true,
+      employerName: true,
+      jobTitle: true,
+      notes: true,
+      placedBy: true,
+      startDateVerified: true,
+      retentionStatus: true,
+      retentionDecision: true,
+    },
   });
+}
+
+const LEGAL_SUFFIXES = new Set(['inc', 'llc', 'ltd', 'corp', 'corporation', 'co', 'company']);
+
+function normalizeEmployer(name: string): string {
+  const words = name
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length > 1 && words[0] === 'the') words.shift();
+  while (words.length > 1 && LEGAL_SUFFIXES.has(words[words.length - 1])) words.pop();
+  return words.join('');
+}
+
+/**
+ * Whether two employer names are the same employer written differently:
+ * case, accents, punctuation, "&" vs "and", a leading "The" and trailing
+ * legal suffixes ("Inc.", "LLC", "Corp", "Company"...) are ignored.
+ * "Acme, Inc." equals "ACME"; "Acme" does not equal "Acme Staffing". A miss
+ * only costs staff one extra heads-up, so this errs towards "different".
+ */
+export function sameEmployer(a: string, b: string): boolean {
+  const left = normalizeEmployer(a);
+  const right = normalizeEmployer(b);
+  return left !== '' && left === right;
 }
 
 /** Prisma's unique-constraint code, matched the way lib/member/points.ts and lib/member/referrals.ts do. */
@@ -200,9 +256,11 @@ function isUniqueViolation(err: unknown): boolean {
 
 /**
  * The member already has a row. An employer 'hired' on the member's own
- * unverified self-report corroborates that row in place; every other case
- * (staff-entered, verified, already corroborated, or a repeat from the same
- * side) leaves the row alone and reports `unchanged`.
+ * unverified, still-running self-report corroborates that row in place. A hire
+ * that does not match the row (it has ended, or names another employer) leaves
+ * the row alone and tells staff (`reported_to_staff`). Every other case
+ * (staff-entered, verified, already corroborated, or a repeat of the same job)
+ * leaves the row alone and reports `unchanged`.
  */
 async function reconcileExistingPlacement(
   existing: ExistingPlacement,
@@ -212,8 +270,9 @@ async function reconcileExistingPlacement(
   const { userId, employerName, jobTitle, source, applicationId, actorUserId } = args;
   const alreadyCorroborated = (existing.notes ?? '').includes(EMPLOYER_CORROBORATION_MARKER);
   const staffOwned = existing.placedBy !== null || existing.startDateVerified;
+  const ended = existing.retentionStatus === 'separated' || existing.retentionDecision === 'not_retained';
 
-  if (source === 'employer_hired' && !staffOwned && !alreadyCorroborated) {
+  if (source === 'employer_hired' && !staffOwned && !alreadyCorroborated && !ended) {
     const corroborationLine = `${EMPLOYER_CORROBORATION_MARKER} on ${now.toISOString().slice(0, 10)} (application ${applicationId}); the member had reported it as ${existing.employerName} / ${existing.jobTitle}.`;
     const placement = await prisma.placementRecord.update({
       where: { id: existing.id },
@@ -253,6 +312,56 @@ async function reconcileExistingPlacement(
     return { outcome: 'corroborated', placement };
   }
 
+  if (ended || !sameEmployer(existing.employerName, employerName)) {
+    // The row is one per member and this hire is not that job. Change nothing;
+    // tell staff so they can record the new job (or dismiss it).
+    const reported = `${employerName} (${jobTitle})`;
+    const onFile = `${existing.employerName}${ended ? ', marked as ended' : ''}`;
+    const tail = `Their placement on file is ${onFile}. Nothing was changed automatically. Update the placement record if this is a new job.`;
+    // Staff first: the notice is the point of this branch, and a failed audit
+    // write must not be the reason nobody hears about the job.
+    const staffNotified = await notifyStaffOfNewHire({
+      userId,
+      memberBody:
+        source === 'member_self_report'
+          ? `A member you counsel reported accepting an offer at ${reported}. ${tail}`
+          : `An employer marked a member you counsel hired at ${reported}. ${tail}`,
+      adminBody:
+        source === 'member_self_report'
+          ? `A member with no counselor reported accepting an offer at ${reported}. ${tail}`
+          : `An employer marked a member with no counselor hired at ${reported}. ${tail}`,
+    });
+
+    await auditLog({
+      actorUserId,
+      action: 'placement_new_hire_reported',
+      targetType: 'placement_record',
+      targetId: existing.id,
+      metadata: {
+        memberId: userId,
+        source,
+        applicationId,
+        reportedEmployerName: employerName,
+        reportedJobTitle: jobTitle,
+        onFileEmployerName: existing.employerName,
+        onFileJobTitle: existing.jobTitle,
+        onFileEnded: ended,
+        staffNotified,
+      },
+    });
+
+    // Nobody to tell is a failure, not "sent to your team": both callers catch
+    // this, report it, and the member is told the report needs staff review.
+    if (staffNotified === 0) {
+      throw new Error('A new hire was reported but there is no active counselor or organization admin to notify');
+    }
+
+    return {
+      outcome: 'reported_to_staff',
+      placement: { id: existing.id, employerName: existing.employerName, jobTitle: existing.jobTitle },
+    };
+  }
+
   return {
     outcome: 'unchanged',
     placement: { id: existing.id, employerName: existing.employerName, jobTitle: existing.jobTitle },
@@ -282,6 +391,62 @@ async function notifyPlacementRecorded(args: {
         ? `A member you counsel reported accepting an offer at ${placement.employerName} (${placement.jobTitle}). Confirm start date and wage for funder reporting.`
         : `A member you counsel was marked hired at ${placement.employerName} (${placement.jobTitle}). Confirm start date and wage for funder reporting.`,
   });
+}
+
+const NEW_HIRE_TITLE = 'Member reported a new job — update their placement';
+const ADMIN_NOTIFY_CAP = 25;
+
+/**
+ * Tells the member's counselor; with none who can act on it (no assignment, a
+ * deactivated counselor or a deleted account), the admins of the member's
+ * organization: the same two lookups lib/cron/at-risk-alerts.ts uses. Returns
+ * how many staff were told. One notification per report, never de-duplicated:
+ * the title is shared, so de-duplicating would let one member's report replace
+ * another's.
+ */
+async function notifyStaffOfNewHire(args: { userId: string; memberBody: string; adminBody: string }): Promise<number> {
+  const { userId } = args;
+  const assignment = await prisma.counselorAssignment.findFirst({
+    where: { memberId: userId, active: true, counselor: { active: true, user: { deletedAt: null } } },
+    orderBy: { assignedAt: 'desc' },
+    select: { counselor: { select: { userId: true } } },
+  });
+  if (assignment?.counselor.userId) {
+    await createNotification({
+      userId: assignment.counselor.userId,
+      type: 'placement',
+      title: NEW_HIRE_TITLE,
+      body: args.memberBody,
+      data: { link: `/counselor/students/${userId}` },
+    });
+    return 1;
+  }
+
+  const member = await prisma.user.findUnique({ where: { id: userId }, select: { organizationId: true } });
+  const organizationId = member?.organizationId;
+  if (!organizationId) return 0;
+  const admins = await withTenantScope(organizationId, (db) => db.user.findMany({
+    where: {
+      organizationId,
+      deletedAt: null,
+      OR: [
+        { profile: { role: { in: ['admin', 'super_admin'] } } },
+        { userRoles: { some: { role: { name: { in: ['admin', 'super_admin'] } } } } },
+      ],
+    },
+    select: { id: true },
+    take: ADMIN_NOTIFY_CAP,
+  }));
+  for (const admin of admins) {
+    await createNotification({
+      userId: admin.id,
+      type: 'placement',
+      title: NEW_HIRE_TITLE,
+      body: args.adminBody,
+      data: { link: `/admin/members/${userId}` },
+    });
+  }
+  return admins.length;
 }
 
 async function notifyCounselorToVerify(args: {
