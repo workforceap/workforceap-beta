@@ -42,6 +42,7 @@ vi.mock('@/lib/db/prisma', () => ({
     user: { findUnique: db.userFindUnique },
     courseProgress: { findMany: db.courseProgressFindMany },
     memberProgramProgress: { findFirst: db.rollupFindFirst },
+    courseraCourseProgress: { aggregate: async () => ({ _max: { lastActivityTime: null, completionTime: null } }) },
     $transaction: async (fn: (tx: unknown) => unknown) => fn({ user: { findUnique: db.userFindUnique } }),
   },
 }));

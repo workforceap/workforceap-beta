@@ -5,7 +5,7 @@ vi.mock('server-only', () => ({}));
 const mocks = vi.hoisted(() => ({
   userFindUnique: vi.fn(),
   findMany: vi.fn(),
-  findFirst: vi.fn(),
+  courseraAggregate: vi.fn(),
   getProgramBySlug: vi.fn(),
   loadValidatedProgramCourses: vi.fn(),
 }));
@@ -14,7 +14,9 @@ vi.mock('@/lib/db/prisma', () => ({
   prisma: {
     user: { findUnique: mocks.userFindUnique },
     courseProgress: { findMany: mocks.findMany },
-    memberProgramProgress: { findFirst: mocks.findFirst },
+    courseraCourseProgress: { aggregate: mocks.courseraAggregate },
+    // The rollup is rewritten by every sync; nothing may read it as activity.
+    memberProgramProgress: { findFirst: async () => ({ lastUpdatedAt: new Date('2026-12-23T06:00:00.000Z') }) },
   },
 }));
 
@@ -68,7 +70,7 @@ describe('loadMemberProgramTrainingView canonical reads', () => {
             { slug: 'course-2', name: 'Course 2', estimatedHours: 10, courseraCourseId: 'id-2' },
           ],
     }));
-    mocks.findFirst.mockResolvedValue(null);
+    mocks.courseraAggregate.mockResolvedValue({ _max: { lastActivityTime: null, completionTime: null } });
     mocks.findMany.mockResolvedValue([
       {
         programSlug: 'comptia-a-plus',
@@ -176,6 +178,66 @@ describe('loadMemberProgramTrainingView canonical reads', () => {
       authoritativeProviderPercent: null,
       completedCount: 1,
       progressPercentDisplay: 69,
+    });
+  });
+
+  describe('last training activity', () => {
+    const studied = new Date('2026-11-02T12:00:00.000Z');
+    const syncedTonight = new Date('2026-12-23T06:00:00.000Z');
+    const courseRow = (dates: { lastActivityAt: Date | null; completedAt?: Date | null }) => ({
+      programSlug: 'comptia-a-plus',
+      courseSlug: 'course-1',
+      courseId: 'id-1',
+      status: 'IN_PROGRESS',
+      percentComplete: 40,
+      scoreScaled: null,
+      completedAt: null,
+      lastUpdatedAt: syncedTonight,
+      ...dates,
+    });
+    const lastActivity = async (b4bProgress?: LearnerProgressByContent) =>
+      (await loadMemberProgramTrainingView({
+        userId: 'member-1',
+        programSlug: 'comptia-a-professional-certificate',
+        b4bProgress,
+      }))?.lastTrainingActivityAt;
+
+    it('stays on the day the learner studied when tonight\'s sync rewrites the row', async () => {
+      mocks.findMany.mockResolvedValue([courseRow({ lastActivityAt: studied })]);
+      expect(await lastActivity()).toEqual(studied);
+    });
+
+    it('is unknown, not tonight, when the row has never had a learner date', async () => {
+      mocks.findMany.mockResolvedValue([courseRow({ lastActivityAt: null })]);
+      expect(await lastActivity()).toBeNull();
+    });
+
+    it('uses the newest learner date from any Coursera source', async () => {
+      const day = (n: number) => new Date(Date.UTC(2026, 11, n));
+      mocks.findMany.mockResolvedValue([courseRow({ lastActivityAt: studied, completedAt: day(1) })]);
+      expect(await lastActivity()).toEqual(day(1));
+
+      mocks.courseraAggregate.mockResolvedValue({ _max: { lastActivityTime: day(5), completionTime: null } });
+      expect(await lastActivity()).toEqual(day(5));
+
+      mocks.courseraAggregate.mockResolvedValue({ _max: { lastActivityTime: day(5), completionTime: day(7) } });
+      expect(await lastActivity()).toEqual(day(7));
+      expect(mocks.courseraAggregate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ where: { userId: 'member-1', organizationId: 'org-1' } }),
+      );
+
+      expect(await lastActivity(new Map([
+        ['id-2', {
+          contentId: 'id-2', contentType: 'Course' as const, programId: 'P1',
+          isCompleted: false, overallProgress: 10, lastActivityAt: day(9),
+        }],
+      ]))).toEqual(day(9));
+    });
+
+    it('fails, rather than report an older date, when the Coursera report cannot be read', async () => {
+      mocks.findMany.mockResolvedValue([courseRow({ lastActivityAt: studied })]);
+      mocks.courseraAggregate.mockRejectedValue(new Error('db down'));
+      await expect(lastActivity()).rejects.toThrow('db down');
     });
   });
 

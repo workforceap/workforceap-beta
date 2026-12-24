@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   enrollmentFindMany: vi.fn(),
@@ -102,7 +102,7 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
       {
         userId: USER_ID,
         programSlug: CANONICAL_PROGRAM,
-        _max: { lastUpdatedAt: new Date('2026-01-01T00:00:00.000Z') },
+        _max: { lastActivityAt: new Date('2026-01-01T00:00:00.000Z') },
       },
     ]);
     mocks.userFindMany.mockResolvedValue([
@@ -117,6 +117,51 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
         data: { staleTrainingDetectedAt: expect.any(Date) },
       }),
     );
+  });
+
+  describe('a member who last studied in November', () => {
+    const NOVEMBER = new Date('2026-11-02T00:00:00.000Z');
+    const flaggedAt = (staleTrainingDetectedAt: Date | null) =>
+      mocks.userFindMany.mockResolvedValue([{ id: USER_ID, staleTrainingDetectedAt }]);
+
+    beforeEach(() => {
+      vi.useFakeTimers({ now: new Date('2026-12-23T12:30:00.000Z'), toFake: ['Date'] });
+      mocks.rollupFindMany.mockResolvedValue([]);
+      // The row was rewritten by tonight's Coursera sync.
+      mocks.progressGroupBy.mockResolvedValue([
+        {
+          userId: USER_ID,
+          programSlug: CANONICAL_PROGRAM,
+          _max: { lastUpdatedAt: new Date(), lastActivityAt: NOVEMBER, completedAt: null },
+        },
+      ]);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('is flagged even though tonight\'s sync rewrote the row', async () => {
+      flaggedAt(null);
+      expect(await runStaleCourseraTrainingCheck()).toMatchObject({ newlyFlagged: 1, cleared: 0 });
+    });
+
+    it('does not lose an existing flag to the sync', async () => {
+      flaggedAt(new Date('2026-12-01T00:00:00.000Z'));
+      expect(await runStaleCourseraTrainingCheck()).toMatchObject({ cleared: 0, unchangedStale: 1 });
+    });
+
+    it('changes no flag when Coursera activity cannot be read', async () => {
+      flaggedAt(null);
+      mocks.courseraGroupBy.mockRejectedValue(new Error('db down'));
+      await expect(runStaleCourseraTrainingCheck()).rejects.toThrow('db down');
+      expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it('is cleared by real Coursera study this week', async () => {
+      flaggedAt(new Date('2026-12-01T00:00:00.000Z'));
+      mocks.courseraGroupBy.mockResolvedValue([
+        { userId: USER_ID, _max: { lastActivityTime: new Date('2026-12-21T00:00:00.000Z'), completionTime: null } },
+      ]);
+      expect(await runStaleCourseraTrainingCheck()).toMatchObject({ cleared: 1, unchangedStale: 0 });
+    });
   });
 
   it.each(['complete', 'fresh'] as const)(
@@ -155,19 +200,19 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
               {
                 userId: USER_ID,
                 programSlug: CANONICAL_PROGRAM,
-                _max: { lastUpdatedAt: new Date() },
+                _max: { lastActivityAt: new Date() },
               },
               {
                 userId: USER_ID,
                 programSlug: SECOND_PROGRAM,
-                _max: { lastUpdatedAt: new Date('2026-01-01T00:00:00.000Z') },
+                _max: { lastActivityAt: new Date('2026-01-01T00:00:00.000Z') },
               },
             ]
           : [
               {
                 userId: USER_ID,
                 programSlug: SECOND_PROGRAM,
-                _max: { lastUpdatedAt: new Date('2026-01-01T00:00:00.000Z') },
+                _max: { lastActivityAt: new Date('2026-01-01T00:00:00.000Z') },
               },
             ],
       );
@@ -217,7 +262,7 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
       [...firstPage, finalEnrollment].map((enrollment) => ({
         userId: enrollment.userId,
         programSlug: CANONICAL_PROGRAM,
-        _max: { lastUpdatedAt: new Date('2026-01-01T00:00:00.000Z') },
+        _max: { lastActivityAt: new Date('2026-01-01T00:00:00.000Z') },
       })),
     );
     mocks.userFindMany.mockResolvedValue(

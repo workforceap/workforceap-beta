@@ -58,6 +58,10 @@ import { calculateAllAtRiskScores, persistAtRiskAlert } from '@/lib/member/atRis
 import { logCronRun } from '@/lib/admin/logCronRun';
 import { setCronRecordsProcessed } from '@/lib/cron/cronExecution';
 
+function mockScores(scores: unknown[], unscoredUserIds: string[] = []) {
+  vi.mocked(calculateAllAtRiskScores).mockResolvedValue({ scores, unscoredUserIds } as never);
+}
+
 function makeCronRequest(method = 'GET', headers: Record<string, string> = {}) {
   return new Request('http://localhost:3000/api/cron/at-risk-check', {
     method,
@@ -102,7 +106,7 @@ describe('GET /api/cron/at-risk-check', () => {
       { userId: 'user-2', score: 50, factors: [{ description: 'Late submission' }], recommendedAction: 'Check in' },
       { userId: 'user-3', score: 20, factors: [], recommendedAction: '' },
     ];
-    vi.mocked(calculateAllAtRiskScores).mockResolvedValue(scores as any);
+    mockScores(scores);
     vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([] as any);
     vi.mocked(prisma.user.findMany).mockResolvedValue([
       { id: 'user-1', email: 'a@example.com', fullName: 'Alice' },
@@ -121,7 +125,7 @@ describe('GET /api/cron/at-risk-check', () => {
 
   it('resolves stale alerts for members no longer at risk', async () => {
     const scores = [{ userId: 'user-1', score: 20, factors: [], recommendedAction: '' }];
-    vi.mocked(calculateAllAtRiskScores).mockResolvedValue(scores as any);
+    mockScores(scores);
     vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([
       { id: 'alert-1' },
       { id: 'alert-2' },
@@ -139,8 +143,26 @@ describe('GET /api/cron/at-risk-check', () => {
     );
   });
 
+  it('keeps the alert of a member it could not score, and still resolves one who left the population', async () => {
+    mockScores(
+      [
+        { userId: 'still-at-risk', score: 85, factors: [], recommendedAction: '' },
+        { userId: 'recovered', score: 10, factors: [], recommendedAction: '' },
+      ],
+      ['lookup-failed'],
+    );
+    vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([] as any);
+
+    const json = await (await atRiskGET(makeAuthorizedCronRequest())).json();
+
+    // Everyone not listed resolves: "recovered", and a placed member who was never in the run.
+    const args = vi.mocked(prisma.atRiskAlert.findMany).mock.calls[0]?.[0] as any;
+    expect(args.where.userId).toEqual({ notIn: ['still-at-risk', 'lookup-failed'] });
+    expect(json).toMatchObject({ scored: 2, unscored: 1 });
+  });
+
   it('excludes member-reported escalations in the query so they cannot starve the take:100 batch', async () => {
-    vi.mocked(calculateAllAtRiskScores).mockResolvedValue([] as any);
+    mockScores([]);
     vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([] as any);
 
     const res = await atRiskGET(makeAuthorizedCronRequest());
@@ -159,9 +181,7 @@ describe('GET /api/cron/at-risk-check', () => {
   });
 
   it('never resolves a returned row that carries a member-reported factor, but still resolves scorer-only stale alerts', async () => {
-    vi.mocked(calculateAllAtRiskScores).mockResolvedValue([
-      { userId: 'user-low', score: 10, factors: [], recommendedAction: '' },
-    ] as any);
+    mockScores([{ userId: 'user-low', score: 10, factors: [], recommendedAction: '' }]);
     vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([
       {
         id: 'alert-member-reported',
@@ -192,7 +212,7 @@ describe('GET /api/cron/at-risk-check', () => {
   });
 
   it('does not call updateMany when every returned row is member-reported', async () => {
-    vi.mocked(calculateAllAtRiskScores).mockResolvedValue([] as any);
+    mockScores([]);
     vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([
       { id: 'alert-member-reported', factors: [{ name: 'first90_trouble_reported' }] },
     ] as any);
@@ -204,9 +224,7 @@ describe('GET /api/cron/at-risk-check', () => {
   });
 
   it('sends no email: the weekly at-risk-alerts cron reads the persisted rows instead', async () => {
-    vi.mocked(calculateAllAtRiskScores).mockResolvedValue([
-      { userId: 'user-1', score: 85, factors: [{ description: 'No login' }], recommendedAction: 'Call' },
-    ] as any);
+    mockScores([{ userId: 'user-1', score: 85, factors: [{ description: 'No login' }], recommendedAction: 'Call' }]);
     vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([] as any);
 
     const res = await atRiskGET(makeAuthorizedCronRequest());
