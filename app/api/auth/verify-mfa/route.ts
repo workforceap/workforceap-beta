@@ -13,8 +13,20 @@ import { checkVerifyMfaRateLimit } from '@/lib/rate-limit';
 import { getSupabaseEnv } from '@/lib/supabase/env';
 import { getClientIpFromRequest } from '@/lib/http/clientIp';
 import { trackEvent } from '@/lib/events/track';
+import { recordStaffSignIn } from '@/lib/auth/staffSignInRecords';
+import { runAfterResponse } from '@/lib/observability/runAfterResponse';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { readJsonObjectBody } from '@/lib/api/readJsonBody';
+
+/** Who the password step signed in, or null when that cannot be read. */
+async function sessionUserId(supabase: ReturnType<typeof createServerClient>): Promise<string | null> {
+  try {
+    const result = await supabase.auth.getUser();
+    return result?.data?.user?.id ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * POST /api/auth/verify-mfa
@@ -100,6 +112,12 @@ async function _POST(request: Request) {
   });
 
   if (verifyError) {
+    // Only a rejected code counts; an outage or rate limit at the provider does not.
+    const status = (verifyError as { status?: unknown }).status;
+    if (typeof status !== 'number' || (status < 500 && status !== 429)) {
+      const userId = await sessionUserId(supabase);
+      if (userId) recordStaffSignIn({ userId }, { kind: 'code_failed' }, request);
+    }
     return NextResponse.json({ error: 'Invalid verification code. Please try again.' }, { status: 401 });
   }
 
@@ -119,12 +137,13 @@ async function _POST(request: Request) {
   }
 
   // Success — session now has aal2
-  trackEvent({
+  runAfterResponse('verify-mfa:member_logged_in', () => trackEvent({
     userId: verifyData.user.id,
     eventName: 'member_logged_in',
     metadata: { mfa_verified: true, trust_device: trustDevice },
     sourcePage: '/verify-mfa',
-  }).catch(() => {});
+  }));
+  recordStaffSignIn({ userId: verifyData.user.id }, { kind: 'signed_in', method: 'code' }, request);
 
   return NextResponse.json({ ok: true, aal: 'aal2' }, { headers: { 'Cache-Control': 'no-store' } });
 
