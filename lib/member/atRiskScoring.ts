@@ -84,7 +84,6 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
           },
         },
         assessmentCompleted: true,
-        lastCourseraAutoSyncAt: true,
         createdAt: true,
         profile: {
           select: {
@@ -227,7 +226,6 @@ export async function calculateAtRiskScore(userId: string): Promise<AtRiskScore>
   const candidateActivityDates = [
     engagement.lastLoginAt,
     trainingLastActivityAt,
-    user.lastCourseraAutoSyncAt,
   ].filter((d): d is Date => d instanceof Date && !Number.isNaN(d.getTime()));
   const lastActivityAt =
     candidateActivityDates.length > 0
@@ -506,22 +504,49 @@ export const AT_RISK_SCORING_POPULATION_WHERE = {
   placementRecord: null,
 } as const;
 
-export async function calculateAllAtRiskScores(): Promise<AtRiskScore[]> {
-  const activeMembers = await prisma.user.findMany({
-    take: 500,
-    where: AT_RISK_SCORING_POPULATION_WHERE,
-    select: { id: true },
-  });
+/** Members scored per run; the Coursera call per member bounds what fits in the cron's time limit. */
+const SCORING_CAP = 500;
+const POPULATION_PAGE_SIZE = 1000;
+
+async function loadScoringPopulationIds(): Promise<string[]> {
+  const ids: string[] = [];
+  for (;;) {
+    const lastId = ids.at(-1);
+    const page = await prisma.user.findMany({
+      take: POPULATION_PAGE_SIZE,
+      where: AT_RISK_SCORING_POPULATION_WHERE,
+      orderBy: { id: 'asc' },
+      ...(lastId ? { cursor: { id: lastId }, skip: 1 } : {}),
+      select: { id: true },
+    });
+    ids.push(...page.map((member) => member.id));
+    if (page.length < POPULATION_PAGE_SIZE) return ids;
+  }
+}
+
+/**
+ * `unscoredUserIds` are members in the population this run has no answer for:
+ * their lookup failed, or they were past the cap. "No score" is not "no longer
+ * at risk", so the caller must leave their open alerts alone.
+ */
+export async function calculateAllAtRiskScores(): Promise<{
+  scores: AtRiskScore[];
+  unscoredUserIds: string[];
+}> {
+  const population = await loadScoringPopulationIds();
+  const memberIds = population.slice(0, SCORING_CAP);
 
   const scores: AtRiskScore[] = [];
-  for (let i = 0; i < activeMembers.length; i += SCORING_BATCH_SIZE) {
-    const batch = activeMembers.slice(i, i + SCORING_BATCH_SIZE);
+  const unscoredUserIds = population.slice(SCORING_CAP);
+  for (let i = 0; i < memberIds.length; i += SCORING_BATCH_SIZE) {
+    const batch = memberIds.slice(i, i + SCORING_BATCH_SIZE);
     const batchResults = await Promise.all(
-      batch.map(async (member) => {
+      batch.map(async (memberId) => {
         try {
-          return await calculateAtRiskScore(member.id);
+          return await calculateAtRiskScore(memberId);
         } catch (err) {
-          console.error(`[atRisk] Failed to score member ${member.id}:`, err);
+          console.error(`[atRisk] Failed to score member ${memberId}:`, err);
+          unscoredUserIds.push(memberId);
           return null;
         }
       }),
@@ -531,7 +556,7 @@ export async function calculateAllAtRiskScores(): Promise<AtRiskScore[]> {
     }
   }
 
-  return scores.sort((a, b) => b.score - a.score);
+  return { scores: scores.sort((a, b) => b.score - a.score), unscoredUserIds };
 }
 
 // ─── Alert Persistence ──────────────────────────────────────────────────────

@@ -69,6 +69,7 @@ vi.mock('@/lib/email/pacing', () => ({
 }));
 
 import { GET } from '@/app/api/cron/job-alerts/route';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { prisma } from '@/lib/db/prisma';
 
 const NOW = new Date('2026-11-01T10:00:00.000Z');
@@ -133,14 +134,24 @@ describe('GET /api/cron/job-alerts', () => {
     expect(prisma.user.findMany).toHaveBeenCalledWith({
       where: {
         deletedAt: null,
+        ...MEMBER_ONLY_WHERE,
         enrolledProgram: { not: null },
         OR: [
           { savedJobs: { some: {} } },
           { jobPostingApplications: { some: {} } },
           { aiJobMatches: { some: {} } },
         ],
+        // Placed members are not job searching, unless that job ended.
+        AND: [{
+          OR: [
+            { placementRecord: null },
+            { placementRecord: { OR: [{ retentionStatus: 'separated' }, { retentionDecision: 'not_retained' }] } },
+          ],
+        }],
       },
-      select: { id: true, email: true, fullName: true, enrolledProgram: true, organizationId: true },
+      select: {
+        id: true, email: true, fullName: true, enrolledProgram: true, organizationId: true, notificationsUpdates: true,
+      },
       take: 1000,
     });
     expect(json.sinceIso).toBe(expectedSevenDaysAgo().toISOString());
@@ -312,6 +323,20 @@ describe('GET /api/cron/job-alerts', () => {
       mocks.email.mock.calls.map(([e]) => [e.to, e.jobs.map((j: { title: string }) => j.title)]),
     );
     expect(emailed).toEqual({ 'a@example.com': ['A role'], 'b@example.com': ['B role'] });
+  });
+
+  it('does not email a member who unsubscribed, but still tells them in the portal', async () => {
+    mocks.userFindMany.mockResolvedValue([
+      member({ id: 'unsubscribed', email: 'no-mail@example.org', notificationsUpdates: false }),
+      member({ id: 'subscribed', email: 'mail@example.org', notificationsUpdates: true }),
+    ]);
+    mocks.jobFindMany.mockResolvedValue([job()]);
+
+    const json = await (await GET(request())).json();
+
+    expect(mocks.email.mock.calls.map(([e]) => e.to)).toEqual(['mail@example.org']);
+    expect(mocks.notify.mock.calls.map(([n]) => n.userId)).toEqual(['unsubscribed', 'subscribed']);
+    expect(json).toMatchObject({ notificationsCreated: 2, emailsAccepted: 1, emailFailures: 0 });
   });
 
   it('runs one job query per distinct (organizationId, program)', async () => {

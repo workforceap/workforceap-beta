@@ -69,9 +69,11 @@ async function loadActiveCourseEnrollments() {
 }
 
 /**
- * Members with `CourseEnrollment` whose per-program `CourseProgress` has not
- * been updated in {@link STALE_DAYS} get `User.staleTrainingDetectedAt` set (once).
- * Cleared when progress is fresh or program appears complete via rollup.
+ * Members with `CourseEnrollment` who have not studied in {@link STALE_DAYS}
+ * days get `User.staleTrainingDetectedAt` set. Cleared when they study again
+ * or the program appears complete via rollup. Only learner dates count:
+ * `CourseProgress.lastUpdatedAt` is rewritten by every Coursera sync, so it
+ * made idle members look fresh.
  * Already-stale members get their timestamp re-stamped each run so the
  * re-sync cron sees them as still needing attention.
  *
@@ -136,19 +138,19 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
     }
   }
 
-  // Batch 2: max lastUpdatedAt / lastActivityAt / completedAt per (userId, stored program value) from courseProgress,
+  // Batch 2: max lastActivityAt / completedAt per (userId, stored program value) from courseProgress,
   // plus raw CourseraCourseProgress activity so active Coursera learners are never flagged stale.
   const progressAgg = await prisma.courseProgress.groupBy({
     by: ['userId', 'programSlug'],
     where: { OR: enrolledProgramWhere },
-    _max: { lastUpdatedAt: true, lastActivityAt: true, completedAt: true },
+    _max: { lastActivityAt: true, completedAt: true },
   });
   const enrolledUserIds = [...new Set(enrollments.map((e) => e.userId))];
   const rawCourseraAgg = await prisma.courseraCourseProgress.groupBy({
     by: ['userId'],
     where: { userId: { in: enrolledUserIds } },
     _max: { lastActivityTime: true, completionTime: true },
-  }).catch(() => []);
+  });
   const rawActivityByUser = new Map<string, Date>();
   for (const row of rawCourseraAgg) {
     if (!row.userId) continue;
@@ -170,7 +172,6 @@ export async function runStaleCourseraTrainingCheck(): Promise<StaleTrainingCron
         continue;
       }
       const candidates = [
-        progress._max.lastUpdatedAt,
         progress._max.lastActivityAt,
         progress._max.completedAt,
       ].filter((d): d is Date => d instanceof Date && !Number.isNaN(d.getTime()));
