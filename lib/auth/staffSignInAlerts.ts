@@ -11,7 +11,11 @@ export const STAFF_SIGN_IN_ACTIONS = {
   codeFailed: 'staff_sign_in_code_failed',
   signedIn: 'staff_sign_in_succeeded',
   factorEnrolled: 'staff_second_factor_enrolled',
+  linkUsed: 'staff_sign_in_link_used',
+  /** Written before the email is sent, so two attempts do not both send it. */
   alert: 'staff_sign_in_alert',
+  /** Written once the email has gone out. */
+  alertSent: 'staff_sign_in_alert_sent',
 } as const;
 
 export type StaffSignInAlertKind =
@@ -44,6 +48,8 @@ const MINUTE_MS = 60_000;
 /** How far back the rules look, and how long one alert silences its repeats. */
 export const STAFF_SIGN_IN_LOOKBACK_MS = 60 * MINUTE_MS;
 const BURST_WINDOW_MS = 15 * MINUTE_MS;
+/** After this, an alert that never got its "sent" row is tried again. */
+const ALERT_SENDING_MS = 2 * MINUTE_MS;
 
 const PASSWORD_FAILURE_THRESHOLD = 5;
 /** Lower than for passwords: getting this far means the password was right. */
@@ -112,14 +118,14 @@ export function evaluateStaffSignInAlerts(input: {
     }
   }
 
-  // One alert of a kind per account (or per spread of accounts) an hour.
-  return alerts.filter(
-    (alert) =>
-      !recent.some(
-        (row) =>
-          row.action === STAFF_SIGN_IN_ACTIONS.alert &&
-          row.alertKind === alert.kind &&
-          row.targetId === alert.targetUserId,
-      ),
-  );
+  return alerts.filter((alert) => !isAlreadyAlerted(alert, recent, now));
+}
+
+/** One alert of a kind per account (or per spread of accounts) an hour. */
+export function isAlreadyAlerted(alert: StaffSignInAlert, recent: readonly StaffSignInRow[], now: Date): boolean {
+  return recent.some((row) => {
+    if (row.alertKind !== alert.kind || row.targetId !== alert.targetUserId) return false;
+    if (row.action === STAFF_SIGN_IN_ACTIONS.alertSent) return within(row, now, STAFF_SIGN_IN_LOOKBACK_MS);
+    return row.action === STAFF_SIGN_IN_ACTIONS.alert && within(row, now, ALERT_SENDING_MS);
+  });
 }

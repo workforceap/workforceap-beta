@@ -25,6 +25,7 @@ vi.mock('@/lib/auth/mfaTrust', () => ({
   verifyAdminMfaTrustToken: vi.fn(async () => false),
 }));
 vi.mock('@/lib/events/track', () => ({ trackEvent: vi.fn(async () => {}) }));
+vi.mock('@/lib/events/emailVerified', () => ({ emitEmailVerifiedFromCallback: vi.fn(async () => {}) }));
 vi.mock('@/lib/observability/captureApiError', () => ({ captureApiError: vi.fn(), captureApiResponseError: vi.fn() }));
 vi.mock('@/lib/db/prisma', () => {
   const tx = {
@@ -35,9 +36,11 @@ vi.mock('@/lib/db/prisma', () => {
 });
 
 import { createServerClient } from '@supabase/ssr';
+import { NextRequest } from 'next/server';
 import { POST as login } from '@/app/api/auth/login/route';
 import { PATCH as confirmFactor } from '@/app/api/auth/setup-mfa/route';
 import { POST as verifyCode } from '@/app/api/auth/verify-mfa/route';
+import { GET as openLink } from '@/app/auth/callback/route';
 import { verifyAdminMfaTrustToken } from '@/lib/auth/mfaTrust';
 import { recordStaffSignIn } from '@/lib/auth/staffSignInRecords';
 import { prisma } from '@/lib/db/prisma';
@@ -132,15 +135,28 @@ describe('sign-in code', () => {
   it('records a wrong code against the account that passed the password step', async () => {
     mockAuth({ mfa: { verify: async () => ({ data: null, error: { message: 'Invalid TOTP code entered', status: 422 } }) } });
     expect((await verifyCode(post({ code: '000000' }))).status).toBe(401);
-    expect(recorded()).toEqual([[{ userId: 'staff-1' }, { kind: 'code_failed' }]]);
+    const [[subject, event]] = recorded();
+    expect(event).toEqual({ kind: 'code_failed' });
+    // Looked up after the response, so a wrong code is answered as fast as before.
+    expect(await (subject as () => Promise<unknown>)()).toEqual({ userId: 'staff-1' });
   });
 
-  it('does not count a provider outage, and still answers when the session cannot be read', async () => {
+  it('does not count a provider outage', async () => {
     mockAuth({ mfa: { verify: async () => ({ data: null, error: { message: 'down', status: 503 } }) } });
     expect((await verifyCode(post({ code: '000000' }))).status).toBe(401);
-    mockAuth({ getUser: async () => { throw new Error('down'); }, mfa: { verify: async () => ({ data: null, error: { message: 'Invalid TOTP code entered', status: 422 } }) } });
-    expect((await verifyCode(post({ code: '000000' }))).status).toBe(401);
     expect(recorded()).toEqual([]);
+  });
+});
+
+describe('emailed link', () => {
+  it('records the account that was signed in, and nothing for a bad link', async () => {
+    mockAuth({ exchangeCodeForSession: async () => ({ error: { message: 'expired' } }) });
+    await openLink(new NextRequest('http://localhost/auth/callback?code=old'));
+    expect(recorded()).toEqual([]);
+
+    mockAuth({ exchangeCodeForSession: async () => ({ error: null }) });
+    await openLink(new NextRequest('http://localhost/auth/callback?code=good'));
+    expect(recorded()).toEqual([[{ userId: 'staff-1' }, { kind: 'link_used' }]]);
   });
 });
 

@@ -18,16 +18,6 @@ import { runAfterResponse } from '@/lib/observability/runAfterResponse';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { readJsonObjectBody } from '@/lib/api/readJsonBody';
 
-/** Who the password step signed in, or null when that cannot be read. */
-async function sessionUserId(supabase: ReturnType<typeof createServerClient>): Promise<string | null> {
-  try {
-    const result = await supabase.auth.getUser();
-    return result?.data?.user?.id ?? null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * POST /api/auth/verify-mfa
  * Verifies TOTP code after initial password login.
@@ -115,8 +105,10 @@ async function _POST(request: Request) {
     // Only a rejected code counts; an outage or rate limit at the provider does not.
     const status = (verifyError as { status?: unknown }).status;
     if (typeof status !== 'number' || (status < 500 && status !== 429)) {
-      const userId = await sessionUserId(supabase);
-      if (userId) recordStaffSignIn({ userId }, { kind: 'code_failed' }, request);
+      recordStaffSignIn(async () => {
+        const { data } = await supabase.auth.getUser();
+        return data.user ? { userId: data.user.id } : null;
+      }, { kind: 'code_failed' }, request);
     }
     return NextResponse.json({ error: 'Invalid verification code. Please try again.' }, { status: 401 });
   }

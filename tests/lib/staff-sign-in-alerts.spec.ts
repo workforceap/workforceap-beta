@@ -72,7 +72,7 @@ describe('evaluateStaffSignInAlerts', () => {
 
   it('sends one alert of a kind per account an hour, without hiding other kinds or accounts', () => {
     const failures = times(6, (i) => row(A.passwordFailed, 'staff-1', i));
-    const alerted = (minutesAgo: number, targetId: string | null, alertKind: string) => row(A.alert, targetId, minutesAgo, { alertKind });
+    const alerted = (minutesAgo: number, targetId: string | null, alertKind: string) => row(A.alertSent, targetId, minutesAgo, { alertKind });
 
     expect(evaluate(A.passwordFailed, [...failures, alerted(10, 'staff-1', 'repeated_password_failures')])).toEqual([]);
     expect(evaluate(A.passwordFailed, [...failures, alerted(61, 'staff-1', 'repeated_password_failures')])).toHaveLength(1);
@@ -80,5 +80,12 @@ describe('evaluateStaffSignInAlerts', () => {
     expect(evaluate(A.signedIn, [...failures, alerted(10, 'staff-1', 'repeated_password_failures')])).toEqual([
       { kind: 'signed_in_after_failures', targetUserId: 'staff-1', count: 6 },
     ]);
+  });
+
+  it('tries again when an alert was started but its email never went out', () => {
+    const failures = times(6, (i) => row(A.passwordFailed, 'staff-1', i));
+    const started = (minutesAgo: number) => row(A.alert, 'staff-1', minutesAgo, { alertKind: 'repeated_password_failures' });
+    expect(evaluate(A.passwordFailed, [...failures, started(1)])).toEqual([]);
+    expect(evaluate(A.passwordFailed, [...failures, started(3)])).toHaveLength(1);
   });
 });

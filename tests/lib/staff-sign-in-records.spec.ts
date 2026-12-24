@@ -4,6 +4,7 @@ const state = vi.hoisted(() => ({
   pending: [] as Array<() => Promise<void>>,
   rows: [] as Array<Record<string, any>>,
   statements: [] as string[],
+  locked: true,
 }));
 
 vi.mock('next/server', async (importOriginal) => ({
@@ -17,14 +18,17 @@ vi.mock('@/lib/db/prisma', () => {
     auditLog: {
       create: vi.fn(async ({ data }: any) => {
         state.statements.push(`create:${data.action}`);
-        state.rows.push({ ...data, createdAt: new Date() });
+        state.rows.push({ ...data, id: `row-${state.rows.length}`, createdAt: new Date() });
       }),
       findMany: vi.fn(async ({ where }: any) => {
-        const actions: string[] = typeof where.action === 'string' ? [where.action] : where.action.in;
-        return state.rows.filter((r) => actions.includes(r.action) && r.createdAt >= where.createdAt.gte);
+        return state.rows.filter((r) =>
+          where.action.in.includes(r.action) && r.createdAt >= where.createdAt.gte && (!where.targetId || r.targetId === where.targetId));
       }),
     },
-    $executeRaw: vi.fn(async (sql: TemplateStringsArray) => { state.statements.push(sql.join('?').trim()); return 1; }),
+    $queryRaw: vi.fn(async (sql: TemplateStringsArray, key: string) => {
+      state.statements.push(`${sql.join('?').trim()} ${key}`);
+      return [{ locked: state.locked }];
+    }),
   };
   return { prisma: { ...tx, $transaction: vi.fn(async (fn: any) => fn(tx)) } };
 });
@@ -64,6 +68,7 @@ beforeEach(() => {
   state.pending.length = 0;
   state.rows.length = 0;
   state.statements.length = 0;
+  state.locked = true;
   vi.clearAllMocks();
   vi.mocked(sendStaffSignInAlertEmail).mockResolvedValue({ ok: true });
   vi.mocked(prisma.user.findMany).mockResolvedValue([account()] as any);
@@ -89,7 +94,8 @@ describe('recordStaffSignIn', () => {
       targetId: 'staff-1',
       metadata: { reason: 'wrong_password', ip: '203.0.113.9', userAgent: 'TestBrowser/1.0' },
     });
-    expect(state.statements[0]).toContain('pg_advisory_xact_lock');
+    // An ordinary attempt takes no lock, so a flood of them cannot queue up.
+    expect(state.statements).toEqual(['create:staff_sign_in_failed']);
   });
 
   it('records a sign-in as the person, with how they got in', async () => {
@@ -139,6 +145,10 @@ describe('recordStaffSignIn', () => {
     expect(state.rows.filter((r) => r.action === 'staff_sign_in_alert')).toEqual([
       expect.objectContaining({ targetId: 'staff-1', actorUserId: null, metadata: { alert: 'repeated_password_failures', count: 5, ip: '203.0.113.9' } }),
     ]);
+    expect(state.rows.filter((r) => r.action === 'staff_sign_in_alert_sent')).toHaveLength(1);
+    expect(state.statements.filter((s) => s.includes('pg_try_advisory_xact_lock'))).toEqual([
+      expect.stringContaining('staff-sign-in-alert:repeated_password_failures:staff-1'),
+    ]);
     expect(sendStaffSignInAlertEmail).toHaveBeenCalledTimes(1);
     expect(sendStaffSignInAlertEmail).toHaveBeenCalledWith({
       kind: 'repeated_password_failures',
@@ -158,11 +168,39 @@ describe('recordStaffSignIn', () => {
     expect(sendStaffSignInAlertEmail).not.toHaveBeenCalled();
   });
 
+  it('leaves the alert to whoever already holds its lock', async () => {
+    state.locked = false;
+    recordStaffSignIn({ userId: 'staff-1' }, { kind: 'factor_enrolled' }, request);
+    await flush();
+    expect(state.rows.map((r) => r.action)).toEqual(['staff_second_factor_enrolled']);
+    expect(sendStaffSignInAlertEmail).not.toHaveBeenCalled();
+  });
+
+  it('looks the person up after the response when asked to, and records nothing if that fails', async () => {
+    const lookup = vi.fn(async () => ({ userId: 'staff-1' }));
+    recordStaffSignIn(lookup, { kind: 'code_failed' }, request);
+    expect(lookup).not.toHaveBeenCalled();
+    await flush();
+    expect(state.rows.map((r) => r.action)).toEqual(['staff_sign_in_code_failed']);
+
+    recordStaffSignIn(async () => { throw new Error('session gone'); }, { kind: 'code_failed' }, request);
+    await flush();
+    expect(state.rows).toHaveLength(1);
+    expect(captureApiError).toHaveBeenCalledTimes(1);
+  });
+
+  it('records a sign-in from an emailed link without alerting', async () => {
+    recordStaffSignIn({ userId: 'staff-1' }, { kind: 'link_used' }, request);
+    await flush();
+    expect(state.rows.map((r) => r.action)).toEqual(['staff_sign_in_link_used']);
+  });
+
   it('reports an alert email that could not be sent', async () => {
     vi.mocked(sendStaffSignInAlertEmail).mockResolvedValue({ ok: false, error: 'provider down' });
     recordStaffSignIn({ userId: 'staff-1' }, { kind: 'factor_enrolled' }, request);
     await flush();
     expect(notifyDiscord).toHaveBeenCalledTimes(1);
+    expect(state.rows.map((r) => r.action)).not.toContain('staff_sign_in_alert_sent');
     expect(captureApiError).toHaveBeenCalledWith(
       expect.objectContaining({ message: expect.stringContaining('provider down') }),
       expect.objectContaining({ extra: { alert: 'factor_enrolled' } }),

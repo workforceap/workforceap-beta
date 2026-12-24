@@ -6,6 +6,7 @@ import {
   STAFF_SIGN_IN_ACTIONS,
   STAFF_SIGN_IN_LOOKBACK_MS,
   evaluateStaffSignInAlerts,
+  isAlreadyAlerted,
   type StaffSignInAlert,
   type StaffSignInRow,
 } from '@/lib/auth/staffSignInAlerts';
@@ -27,8 +28,8 @@ import { crossTenantOK } from '@/lib/tenant/withTenantScope';
  */
 
 const STAFF_ROLES: ReadonlySet<string> = new Set(['super_admin', 'admin', 'case_manager', 'counselor']);
-const LOCK_KEY = 'staff-sign-in-records';
 const RECENT_ATTEMPT_LIMIT = 500;
+const RECENT_OWN_ATTEMPT_LIMIT = 50;
 const RECENT_ALERT_LIMIT = 100;
 const MAX_USER_AGENT_CHARS = 300;
 
@@ -38,9 +39,13 @@ export type StaffSignInEvent =
   | { kind: 'password_accepted'; next: 'code' | 'setup' }
   | { kind: 'code_failed' }
   | { kind: 'signed_in'; method: 'password' | 'code' | 'trusted_device' }
-  | { kind: 'factor_enrolled' };
+  | { kind: 'factor_enrolled' }
+  /** Signed in from an emailed link; a second factor is still asked for. */
+  | { kind: 'link_used' };
 
 export type StaffSignInSubject = { userId: string } | { email: string };
+/** A subject that takes a lookup to find; it runs after the response too. */
+type LazySubject = () => Promise<StaffSignInSubject | null>;
 
 type StaffAccount = { id: string; email: string; fullName: string | null; role: string };
 
@@ -50,6 +55,7 @@ const ACTION_BY_KIND: Record<StaffSignInEvent['kind'], string> = {
   code_failed: STAFF_SIGN_IN_ACTIONS.codeFailed,
   signed_in: STAFF_SIGN_IN_ACTIONS.signedIn,
   factor_enrolled: STAFF_SIGN_IN_ACTIONS.factorEnrolled,
+  link_used: STAFF_SIGN_IN_ACTIONS.linkUsed,
 };
 
 const ACCOUNT_SELECT = {
@@ -92,25 +98,42 @@ function metadataText(metadata: Prisma.JsonValue | null, key: string): string | 
   return typeof value === 'string' ? value : null;
 }
 
-async function loadRecentRows(tx: Prisma.TransactionClient, since: Date): Promise<StaffSignInRow[]> {
-  const select = { action: true, targetId: true, createdAt: true, metadata: true } as const;
-  const attempts = await tx.auditLog.findMany({
+const ROW_SELECT = { id: true, action: true, targetId: true, createdAt: true, metadata: true } as const;
+
+async function loadAlertRows(tx: Prisma.TransactionClient, since: Date) {
+  return tx.auditLog.findMany({
     where: {
-      action: { in: [STAFF_SIGN_IN_ACTIONS.passwordFailed, STAFF_SIGN_IN_ACTIONS.codeFailed] },
+      action: { in: [STAFF_SIGN_IN_ACTIONS.alert, STAFF_SIGN_IN_ACTIONS.alertSent] },
       createdAt: { gte: since },
     },
-    select,
-    orderBy: { createdAt: 'desc' },
-    take: RECENT_ATTEMPT_LIMIT,
-  });
-  // Read separately so a flood of attempts cannot push earlier alerts out.
-  const alerts = await tx.auditLog.findMany({
-    where: { action: STAFF_SIGN_IN_ACTIONS.alert, createdAt: { gte: since } },
-    select,
+    select: ROW_SELECT,
     orderBy: { createdAt: 'desc' },
     take: RECENT_ALERT_LIMIT,
   });
-  return [...attempts, ...alerts].map((row) => ({
+}
+
+/** Failed attempts and alerts from the last hour. */
+async function loadRecentRows(tx: Prisma.TransactionClient, targetId: string, since: Date) {
+  const failures = {
+    action: { in: [STAFF_SIGN_IN_ACTIONS.passwordFailed, STAFF_SIGN_IN_ACTIONS.codeFailed] },
+    createdAt: { gte: since },
+  };
+  const orderBy = { createdAt: 'desc' } as const;
+  const all = await tx.auditLog.findMany({ where: failures, select: ROW_SELECT, orderBy, take: RECENT_ATTEMPT_LIMIT });
+  // Read separately so a flood on other accounts cannot push these, or the
+  // earlier alerts, out of view.
+  const own = await tx.auditLog.findMany({
+    where: { ...failures, targetType: 'user', targetId },
+    select: ROW_SELECT,
+    orderBy,
+    take: RECENT_OWN_ATTEMPT_LIMIT,
+  });
+  return [...all, ...own, ...(await loadAlertRows(tx, since))];
+}
+
+function toRows(rows: Awaited<ReturnType<typeof loadAlertRows>>): StaffSignInRow[] {
+  const unique = new Map(rows.map((row) => [row.id, row]));
+  return [...unique.values()].map((row) => ({
     action: row.action,
     targetId: row.targetId,
     createdAt: row.createdAt,
@@ -119,55 +142,84 @@ async function loadRecentRows(tx: Prisma.TransactionClient, since: Date): Promis
   }));
 }
 
-/** Write the record and claim any alert it triggers, in one transaction. */
-async function writeStaffSignIn(
+function inSystemTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return crossTenantOK(() => withSystemGuc(() => prisma.$transaction(fn)));
+}
+
+type Source = { ip: string | null; userAgent: string | null };
+
+/** Write the record. Takes no lock, so a flood of attempts does not queue up. */
+async function writeRecord(
   subject: StaffSignInSubject,
   event: StaffSignInEvent,
-  source: { ip: string | null; userAgent: string | null },
-): Promise<{ account: StaffAccount; alerts: StaffSignInAlert[] } | null> {
-  return crossTenantOK(() => withSystemGuc(() => prisma.$transaction(async (tx) => {
+  source: Source,
+): Promise<StaffAccount | null> {
+  return inSystemTransaction(async (tx) => {
     const account = await findStaffAccount(tx, subject);
     if (!account) return null;
-
-    // One at a time, so simultaneous attempts are counted together and only
-    // one of them claims the alert. Released when the transaction ends.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${LOCK_KEY}, 0))`;
-
     const { kind, ...detail } = event;
-    const action = ACTION_BY_KIND[kind];
     // A failed attempt says nothing about who made it, so it has no actor.
     const failed = kind === 'password_failed' || kind === 'code_failed';
     await auditLog({
       actorUserId: failed ? null : account.id,
       actorEmailSnapshot: failed ? null : account.email,
       actorRoleSnapshot: failed ? null : account.role,
-      action,
+      action: ACTION_BY_KIND[kind],
       targetType: 'user',
       targetId: account.id,
       metadata: { ...detail, ip: source.ip, userAgent: source.userAgent },
     }, tx);
+    return account;
+  });
+}
 
-    if (kind === 'password_accepted') return { account, alerts: [] };
+/**
+ * Find the alerts this event triggers. The record is already committed, so of
+ * several simultaneous attempts at least the last one sees them all.
+ */
+async function findAlerts(account: StaffAccount, event: StaffSignInEvent, ip: string | null): Promise<StaffSignInAlert[]> {
+  if (event.kind === 'password_accepted' || event.kind === 'link_used') return [];
+  const now = new Date();
+  const since = new Date(now.getTime() - STAFF_SIGN_IN_LOOKBACK_MS);
+  const recent = await inSystemTransaction((tx) => loadRecentRows(tx, account.id, since));
+  return evaluateStaffSignInAlerts({
+    action: ACTION_BY_KIND[event.kind],
+    targetUserId: account.id,
+    ip,
+    recent: toRows(recent),
+    now,
+  });
+}
 
+/**
+ * Claim one alert so that only one attempt sends it. The lock is tried, never
+ * waited for: whoever holds it is claiming this same alert.
+ *
+ * Preview runs transactions flattened (lib/db/prisma.ts), where the lock has
+ * no effect and a burst may send more than one email.
+ */
+async function claimAlert(alert: StaffSignInAlert, ip: string | null): Promise<boolean> {
+  const lockKey = `staff-sign-in-alert:${alert.kind}:${alert.targetUserId ?? 'several'}`;
+  return inSystemTransaction(async (tx) => {
+    const [lock] = await tx.$queryRaw<Array<{ locked: boolean }>>`
+      SELECT pg_try_advisory_xact_lock(hashtextextended(${lockKey}, 0)) AS locked`;
+    if (!lock?.locked) return false;
     const now = new Date();
-    const alerts = evaluateStaffSignInAlerts({
-      action,
-      targetUserId: account.id,
-      ip: source.ip,
-      recent: await loadRecentRows(tx, new Date(now.getTime() - STAFF_SIGN_IN_LOOKBACK_MS)),
-      now,
-    });
-    for (const alert of alerts) {
-      await auditLog({
-        actorUserId: null,
-        action: STAFF_SIGN_IN_ACTIONS.alert,
-        targetType: 'user',
-        targetId: alert.targetUserId,
-        metadata: { alert: alert.kind, count: alert.count, ip: source.ip },
-      }, tx);
-    }
-    return { account, alerts };
-  })));
+    const earlier = toRows(await loadAlertRows(tx, new Date(now.getTime() - STAFF_SIGN_IN_LOOKBACK_MS)));
+    if (isAlreadyAlerted(alert, earlier, now)) return false;
+    await writeAlertRow(STAFF_SIGN_IN_ACTIONS.alert, alert, ip, tx);
+    return true;
+  });
+}
+
+async function writeAlertRow(action: string, alert: StaffSignInAlert, ip: string | null, tx: Prisma.TransactionClient) {
+  await auditLog({
+    actorUserId: null,
+    action,
+    targetType: 'user',
+    targetId: alert.targetUserId,
+    metadata: { alert: alert.kind, count: alert.count, ip },
+  }, tx);
 }
 
 async function sendAlert(alert: StaffSignInAlert, account: StaffAccount, ip: string | null): Promise<void> {
@@ -187,7 +239,9 @@ async function sendAlert(alert: StaffSignInAlert, account: StaffAccount, ip: str
       level: 'warn',
     }),
   ]);
-  if (!email.ok && !email.skipped) {
+  if (email.ok || email.skipped) {
+    await inSystemTransaction((tx) => writeAlertRow(STAFF_SIGN_IN_ACTIONS.alertSent, alert, ip, tx));
+  } else {
     captureApiError(new Error(`Staff sign-in alert email not sent: ${email.error ?? 'unknown'}`), {
       route: 'lib/auth/staffSignInRecords',
       extra: { alert: alert.kind },
@@ -200,7 +254,11 @@ async function sendAlert(alert: StaffSignInAlert, account: StaffAccount, ip: str
  * address or user that is not staff writes nothing. Never throws and never
  * delays the response.
  */
-export function recordStaffSignIn(subject: StaffSignInSubject, event: StaffSignInEvent, request: Request): void {
+export function recordStaffSignIn(
+  subject: StaffSignInSubject | LazySubject,
+  event: StaffSignInEvent,
+  request: Request,
+): void {
   // Read from the request now; it may be gone once the response is out.
   const address = getClientIpFromRequest(request);
   const ip = address && address !== 'unknown' ? address : null;
@@ -208,9 +266,12 @@ export function recordStaffSignIn(subject: StaffSignInSubject, event: StaffSignI
 
   runAfterResponse(`staff-sign-in:${event.kind}`, async () => {
     try {
-      const result = await writeStaffSignIn(subject, event, { ip, userAgent });
-      if (!result) return;
-      for (const alert of result.alerts) await sendAlert(alert, result.account, ip);
+      const who = typeof subject === 'function' ? await subject() : subject;
+      const account = who ? await writeRecord(who, event, { ip, userAgent }) : null;
+      if (!account) return;
+      for (const alert of await findAlerts(account, event, ip)) {
+        if (await claimAlert(alert, ip)) await sendAlert(alert, account, ip);
+      }
     } catch (err) {
       captureApiError(err, { route: 'lib/auth/staffSignInRecords', extra: { kind: event.kind } });
     }
