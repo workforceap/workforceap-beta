@@ -6,10 +6,18 @@ import {
   summarizeRetentionOutcomes,
   type RetentionSummary,
 } from '@/lib/analytics/retentionOutcome';
-import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
+import { isProgramLevelCourseraId } from '@/lib/content/coursera/learningPaths';
+import {
+  LEGACY_CURRICULUM_VERSION,
+  normalizeCourseraCourseId,
+} from '@/lib/content/programCurriculumManifest';
+import { canonicalizeProgramSlug, programSlugReadCandidates } from '@/lib/content/programSlug';
+import type { ProgramCourse } from '@/lib/content/programs';
+import { loadValidatedProgramCourses } from '@/lib/coursera/programCourseList';
 import { prisma } from '@/lib/db/prisma';
 import {
   hasValidatedProgramCompletion,
+  VALIDATED_PROGRAM_COMPLETION_SPECS,
   type ValidatedProgramCompletionSpec,
 } from '@/lib/reporting/programCompletion';
 import { crossTenantOK, withTenantScope } from '@/lib/tenant/withTenantScope';
@@ -280,10 +288,92 @@ export function aggregateFunderOutcomes(
   };
 }
 
+export type DatedCourseCompletion = {
+  courseSlug: string;
+  courseId?: string | null;
+  completedAt: Date | null | undefined;
+};
+
+/**
+ * When a learner finished the last required course, from the first
+ * `completedAt` of each. Null when any required course has no dated row.
+ *
+ * Courses match by slug or Coursera id, as `reconcileProgramProgress` matches
+ * them for the rollup that decides who finished. Extra courses are ignored: an
+ * elective finished early must not move the date. Rollup `lastUpdatedAt` is
+ * `@updatedAt` and moves on every B4B/xAPI refresh, so it is not a date here.
+ */
+export function programCompletionOccurredAt(
+  requiredCourses: ReadonlyArray<Pick<ProgramCourse, 'slug' | 'courseraCourseId'>>,
+  completedRows: ReadonlyArray<DatedCourseCompletion>,
+): Date | null {
+  const firstBySlug = new Map<string, Date>();
+  const firstById = new Map<string, Date>();
+  const keepFirst = (dates: Map<string, Date>, key: string, date: Date) => {
+    const current = dates.get(key);
+    if (!current || date < current) dates.set(key, date);
+  };
+  for (const { courseSlug, courseId, completedAt } of completedRows) {
+    if (isProgramLevelCourseraId(courseId)) continue;
+    if (!(completedAt instanceof Date) || Number.isNaN(completedAt.getTime())) continue;
+    keepFirst(firstBySlug, courseSlug, completedAt);
+    const id = normalizeCourseraCourseId(courseId);
+    if (id) keepFirst(firstById, id, completedAt);
+  }
+
+  let finishedAt: Date | null = null;
+  for (const course of requiredCourses) {
+    const id = normalizeCourseraCourseId(course.courseraCourseId);
+    const dates = [firstBySlug.get(course.slug), id ? firstById.get(id) : undefined]
+      .filter((date): date is Date => date !== undefined);
+    if (dates.length === 0) return null;
+    const first = dates.reduce((a, b) => (b < a ? b : a));
+    if (!finishedAt || first > finishedAt) finishedAt = first;
+  }
+  return finishedAt;
+}
+
+function dateInPeriod(date: Date, period?: DatePeriod): boolean {
+  if (!period?.start && !period?.end) return true;
+  if (period.start && date.getTime() < period.start.getTime()) return false;
+  if (period.end && date.getTime() > period.end.getTime()) return false;
+  return true;
+}
+
+/** No one can be a completer with fewer courses than the shortest program. */
+const FEWEST_PROGRAM_COURSES = Math.min(
+  ...VALIDATED_PROGRAM_COMPLETION_SPECS.map((spec) => spec.totalCourses),
+);
+
+const COMPLETER_SELECT = {
+  id: true,
+  organizationId: true,
+  enrolledProgram: true,
+  courseEnrollments: {
+    select: { programSlug: true, curriculumVersion: true, isPrimary: true, enrolledAt: true },
+    orderBy: [{ isPrimary: 'desc' as const }, { enrolledAt: 'desc' as const }],
+  },
+  memberProgramProgress: {
+    select: { programSlug: true, coursesCompleted: true },
+  },
+  courseProgress: {
+    where: { status: 'COMPLETED' as const },
+    select: { programSlug: true, courseSlug: true, courseId: true, completedAt: true },
+  },
+} satisfies Prisma.UserSelect;
+
 /**
  * Shared Prisma helper returning validated program completers (distinct
  * userIds per canonical program slug) for a period/org without hydrating
  * entire user rosters when callers only need counts.
+ *
+ * Period membership is `completedAt` of the last required course, not rollup
+ * `lastUpdatedAt`. Coursera sync refreshes the rollup on already-complete
+ * members and would otherwise recount them every month.
+ *
+ * Some finishers cannot be dated, for example when a provider reports a
+ * completion without a date. They belong to no month, so `undatedCompleters`
+ * counts them: a period total that quietly left them out would read as complete.
  */
 export async function countValidatedCompletersForPeriod(args: {
   organizationId?: string | null;
@@ -292,66 +382,51 @@ export async function countValidatedCompletersForPeriod(args: {
 }): Promise<{
   totalCompleters: number;
   byProgram: Map<string, number>;
+  undatedCompleters: number;
 }> {
   const userWhere = funderMemberWhere(args.organizationId);
-  const progressFilter: Prisma.MemberProgramProgressWhereInput =
-    args.start || args.end
-      ? {
-          lastUpdatedAt: {
-            ...(args.start ? { gte: args.start } : {}),
-            ...(args.end ? { lte: args.end } : {}),
-          },
-        }
-      : {};
-
-  const runner = async () =>
-    prisma.user.findMany({
-      where: {
-        ...userWhere,
-        memberProgramProgress: { some: progressFilter },
-      },
-      select: {
-        id: true,
-        enrolledProgram: true,
-        courseEnrollments: {
-          select: { programSlug: true, curriculumVersion: true, isPrimary: true, enrolledAt: true },
-          orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
-        },
-        memberProgramProgress: {
-          select: { programSlug: true, coursesCompleted: true },
-        },
-      },
-    });
+  const period: DatePeriod | undefined =
+    args.start || args.end ? { start: args.start, end: args.end } : undefined;
+  // Read every finisher, not only those dated inside the period: the ones with
+  // no usable date can be found no other way.
+  const where: Prisma.UserWhereInput = {
+    ...userWhere,
+    memberProgramProgress: { some: { coursesCompleted: { gte: FEWEST_PROGRAM_COURSES } } },
+  };
 
   const rows = args.organizationId
     ? await withTenantScope(args.organizationId, (db) =>
-        db.user.findMany({
-          where: {
-            ...userWhere,
-            memberProgramProgress: { some: progressFilter },
-          },
-          select: {
-            id: true,
-            enrolledProgram: true,
-            courseEnrollments: {
-              select: { programSlug: true, curriculumVersion: true, isPrimary: true, enrolledAt: true },
-              orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
-            },
-            memberProgramProgress: {
-              select: { programSlug: true, coursesCompleted: true },
-            },
-          },
-        }),
+        db.user.findMany({ where, select: COMPLETER_SELECT }),
       )
-    : await crossTenantOK(runner);
+    : await crossTenantOK(() => prisma.user.findMany({ where, select: COMPLETER_SELECT }));
+
+  // The same list the rollup counts against (see refreshMemberProgramProgressRollup).
+  const requiredCourses = new Map<string, Promise<ProgramCourse[]>>();
+  const loadRequiredCourses = (organizationId: string, programSlug: string, curriculumVersion: string) => {
+    const key = [organizationId, programSlug, curriculumVersion].join('\0');
+    let courses = requiredCourses.get(key);
+    if (!courses) {
+      courses = loadValidatedProgramCourses({
+        organizationId, programSlug, curriculumVersion, checkB4BContents: false,
+      }).then((list) => list.courses);
+      requiredCourses.set(key, courses);
+    }
+    return courses;
+  };
 
   const completedUserIds = new Set<string>();
+  let undatedCompleters = 0;
   const byProgramSets = new Map<string, Set<string>>();
 
   for (const user of rows) {
     const assignment = user.courseEnrollments[0] ?? null;
     const programSlug = assignment?.programSlug ?? user.enrolledProgram ?? null;
-    const curriculumVersion = assignment?.curriculumVersion ?? null;
+    // CourseEnrollment is authoritative. Legacy members with only
+    // User.enrolledProgram are frozen on legacy-v1, matching
+    // validatedProgramAssignmentRowsSql.
+    const curriculumVersion =
+      assignment?.curriculumVersion ??
+      (user.enrolledProgram ? LEGACY_CURRICULUM_VERSION : null);
     if (!programSlug || !curriculumVersion) continue;
     if (
       !hasValidatedProgramCompletion(
@@ -361,6 +436,19 @@ export async function countValidatedCompletersForPeriod(args: {
       )
     ) {
       continue;
+    }
+    if (period) {
+      const canonicalSlug = canonicalizeProgramSlug(programSlug);
+      const storedSlugs = new Set(programSlugReadCandidates(canonicalSlug));
+      const occurredAt = programCompletionOccurredAt(
+        await loadRequiredCourses(user.organizationId, canonicalSlug, curriculumVersion),
+        user.courseProgress.filter((row) => storedSlugs.has(row.programSlug)),
+      );
+      if (!occurredAt) {
+        undatedCompleters += 1;
+        continue;
+      }
+      if (!dateInPeriod(occurredAt, period)) continue;
     }
     completedUserIds.add(user.id);
     const canonical = canonicalizeProgramSlug(programSlug);
@@ -375,7 +463,7 @@ export async function countValidatedCompletersForPeriod(args: {
   const byProgram = new Map<string, number>();
   for (const [slug, set] of byProgramSets) byProgram.set(slug, set.size);
 
-  return { totalCompleters: completedUserIds.size, byProgram };
+  return { totalCompleters: completedUserIds.size, byProgram, undatedCompleters };
 }
 
 export type { ValidatedProgramCompletionSpec };

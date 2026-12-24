@@ -4,7 +4,7 @@ import { logAuditEvent } from '@/lib/audit/log';
 import { getUser } from '@/lib/auth/server';
 import { requireAdmin } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
-import { createPayoutTransfer, findExistingPayoutTransfer } from '@/lib/stripe/connect';
+import { createPayoutTransfer, findExistingPayoutTransfer, isIdempotencyConflict } from '@/lib/stripe/connect';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { buildPartnerPayoutIdempotencyKey, getPartnerPlacementPayoutUsd } from '@/lib/partner/partnerPayout';
@@ -92,6 +92,7 @@ async function _POST(request: NextRequest) {
           id: true,
           userId: true,
           placedAt: true,
+          createdAt: true,
           startDateVerified: true,
           user: {
             select: {
@@ -138,7 +139,7 @@ async function _POST(request: NextRequest) {
 
     const payoutAmount = getPartnerPlacementPayoutUsd();
     const amountCents = Math.round(payoutAmount * 100);
-    const idempotencyKey = buildPartnerPayoutIdempotencyKey(partnerId, placementId);
+    const idempotencyKey = buildPartnerPayoutIdempotencyKey(placementId);
     const sentEvent = (transferId: string, extra: Record<string, unknown> = {}) => persistEvent({
       userId: placement.userId,
       eventName: 'partner_payout_sent',
@@ -150,10 +151,19 @@ async function _POST(request: NextRequest) {
 
     // Stripe's idempotency key expires after 24h. If an earlier transfer landed
     // but its `partner_payout_sent` row did not, Stripe is the record of truth:
-    // backfill the row and refuse to pay again.
-    const existingTransfer = await findExistingPayoutTransfer(partner.stripeConnectId, { partnerId, placementId });
+    // backfill the row and refuse to pay again. One bounty per placement, so the
+    // transfer may belong to a sibling referral partner: record who was paid and
+    // how much from the transfer, never from this request.
+    const existingTransfer = await findExistingPayoutTransfer(partner.stripeConnectId, {
+      placementId,
+      placementCreatedAt: placement.createdAt,
+    });
     if (existingTransfer) {
-      await sentEvent(existingTransfer.id, { reconciledFromStripe: true }).catch((err) => {
+      await sentEvent(existingTransfer.id, {
+        partnerId: existingTransfer.metadata?.partnerId || partnerId,
+        amountCents: existingTransfer.amount ?? amountCents,
+        reconciledFromStripe: true,
+      }).catch((err) => {
         console.error('[partner/payout] backfill of partner_payout_sent failed:', { placementId, transferId: existingTransfer.id, err });
       });
       return NextResponse.json({ error: 'Payout already sent for this placement' }, { status: 409 });
@@ -202,6 +212,12 @@ async function _POST(request: NextRequest) {
       amount: payoutAmount,
     });
   } catch (error) {
+    if (isIdempotencyConflict(error)) {
+      return NextResponse.json(
+        { error: 'A payout for this placement was just sent or is in progress. If it was reversed, try again after 24 hours.' },
+        { status: 409 },
+      );
+    }
     console.error('[partner/payout] error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

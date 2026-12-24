@@ -423,7 +423,10 @@ describe('same-page AI Tools navigation', () => {
     act(() => startSession.mock.calls[0][0].onMessage({ role: 'user', message: 'Late old coach message' }));
     expect(screen.queryByText('Late old coach message')).not.toBeInTheDocument();
     await startActiveConversation();
-    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(['/api/interview/session', '/api/member/resume-coach/session']);
+    // The interrupted conversation is saved with the coach it belongs to.
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+      '/api/interview/session', '/api/member/voice-interview/transcript', '/api/member/resume-coach/session',
+    ]);
   });
 
   it('resets only the session when its configured fallback endpoint changes', async () => {

@@ -18,6 +18,12 @@ export function getPartnerPlacementPayoutUsd(): number {
   return 500;
 }
 
-export function buildPartnerPayoutIdempotencyKey(partnerId: string, placementId: string) {
-  return `partner-payout:${partnerId}:${placementId}`;
+/**
+ * One key per placement, not per partner. A placement earns one bounty, and two
+ * admins can pay different referral partners for it in the same instant, before
+ * either transfer is visible. Stripe then refuses the second request, because
+ * its destination does not match the first request made with this key.
+ */
+export function buildPartnerPayoutIdempotencyKey(placementId: string) {
+  return `partner-payout:${placementId}`;
 }

@@ -11,13 +11,13 @@ describe('adminPendingApplicantsHtml', () => {
   it('uses singular grammar for one pending application', () => {
     const html = adminPendingApplicantsHtml({ pendingCount: 1 });
     assert.match(html, /<strong>1 pending application<\/strong>/);
-    assert.match(html, /that is more than 3 days old/);
+    assert.match(html, /submitted 3 to 6 days ago/);
   });
 
   it('uses plural grammar for more than one application', () => {
     const html = adminPendingApplicantsHtml({ pendingCount: 4 });
     assert.match(html, /<strong>4 pending applications<\/strong>/);
-    assert.match(html, /that are more than 3 days old/);
+    assert.match(html, /Older applications are counted in the weekly aging email/);
   });
 
   it('clamps non-numeric and negative counts to zero', () => {

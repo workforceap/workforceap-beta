@@ -138,18 +138,22 @@ describe('health labels (audit S25)', () => {
 });
 
 describe('buildStatusWhere (audit S18, S19)', () => {
-  it('"active" filters course progress on lastUpdatedAt, the column that exists', () => {
+  it('"active" uses only dates the member caused, never a staff edit, nightly stamp or Coursera sync', () => {
     const where = buildStatusWhere('active');
     const keys = keysIn(where);
-    // `updatedAt` does not exist on CourseProgress; referencing it threw
-    // PrismaClientValidationError and rendered AdminDataLoadError / a 500 CSV.
-    expect(keys.has('lastUpdatedAt')).toBe(true);
-    const courseProgress = (where.OR ?? []).find(
-      (branch) => branch && typeof branch === 'object' && 'courseProgress' in branch,
-    ) as { courseProgress: { some: Record<string, unknown> } } | undefined;
-    expect(courseProgress).toBeDefined();
-    expect(Object.keys(courseProgress!.courseProgress.some)).toContain('lastUpdatedAt');
-    expect(Object.keys(courseProgress!.courseProgress.some)).not.toContain('updatedAt');
+    // User.updatedAt moves on any edit; CourseProgress.lastUpdatedAt on every
+    // sync. (CourseProgress has no `updatedAt`: referencing it threw in production.)
+    expect(keys.has('updatedAt')).toBe(false);
+    expect(keys.has('lastUpdatedAt')).toBe(false);
+    const recent = { gte: expect.any(Date) };
+    expect(where.OR).toEqual(expect.arrayContaining([
+      { lastLoginAt: recent },
+      { courseProgress: { some: { lastActivityAt: recent } } },
+      { courseraCourseProgress: { some: { lastActivityTime: recent } } },
+      { courseraBadgeProgress: { some: { lastActivityTime: recent } } },
+      { assessmentCompletedAt: recent },
+      { aiToolResults: { some: { createdAt: recent } } },
+    ]));
   });
 
   it('"active" does not treat a nudge email as recent activity', () => {

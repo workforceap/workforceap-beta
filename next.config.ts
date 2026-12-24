@@ -17,6 +17,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Same POSTGRES_* defaults as scripts/prisma-env.js so `next build` can run Prisma without errors
 const require = createRequire(import.meta.url);
 require('./scripts/ensure-prisma-env.cjs');
+require('./scripts/normalize-site-url.cjs').normalizeSiteUrl();
 
 // Keep the PDF previews' narrow same-origin framing exceptions aligned with the
 // default policy. All other CSP directives stay identical on both routes.

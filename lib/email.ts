@@ -2147,8 +2147,9 @@ export async function sendAdminPendingApplicantsEmail(params: {
     console.warn('sendAdminPendingApplicantsEmail: RESEND_API_KEY not set');
     return { ok: false, error: 'Email not configured' };
   }
+  const applications = `application${params.pendingCount === 1 ? '' : 's'}`;
   const html = brandedEmailLayout({
-    title: `${params.pendingCount} Pending Applications Need Review`,
+    title: `${params.pendingCount} Recent ${params.pendingCount === 1 ? 'Application Needs' : 'Applications Need'} Review`,
     bodyHtml: adminPendingApplicantsHtml({ pendingCount: params.pendingCount }),
     ctaText: 'Review Applications',
     ctaUrl: `${SITE_URL}/admin/members`,
@@ -2157,7 +2158,7 @@ export async function sendAdminPendingApplicantsEmail(params: {
     await sendBrandedEmail(resend, {
       from: getFrom(),
       to: getAdminAlertRecipients(),
-      subject: sanitizeEmailSubjectLine(`Action Needed: ${params.pendingCount} pending applications over 3 days old`),
+      subject: sanitizeEmailSubjectLine(`Action Needed: ${params.pendingCount} recent ${applications} waiting 3+ days`),
       html,
       template: { name: 'admin_pending_applicants', params: { ...params } },
     });
@@ -2413,6 +2414,7 @@ export async function sendWioaReportEmail(params: {
   periodLabel: string;
   totalActiveMembers: number;
   totalCompleters: number;
+  undatedCompleters: number;
   totalPlacements: number;
   overallAvgWage: number | null;
   programs: Array<{

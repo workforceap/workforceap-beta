@@ -105,7 +105,7 @@ export const CRON_REGISTRY: CronDef[] = [
   {
     id: 'weekly-recap-email',
     name: 'Admin Weekly Recap',
-    description: 'Weekly summary to WorkforceAP staff: new applicants, placements, at-risk students, pending applications.',
+    description: 'Weekly summary to WorkforceAP staff: new applicants, placements, critical at-risk students, pending applications.',
     schedule: '19 22 * * 5',
     scheduleLabel: 'Friday 10:19 PM UTC',
     apiPath: '/api/cron/weekly-recap-email',
@@ -254,7 +254,7 @@ export const CRON_REGISTRY: CronDef[] = [
     id: 'stale-training-check',
     name: 'Stale Coursera progress flag',
     description:
-      'Flags members whose CourseEnrollment program has no fresh CourseProgress in 7 days (`User.staleTrainingDetectedAt`). Clears when progress resumes or program completes.',
+      'Flags members with a CourseEnrollment who have not studied in 7 days (`User.staleTrainingDetectedAt`). Clears when they study again or the program completes. Coursera sync times do not count as study.',
     schedule: '30 12 * * *',
     scheduleLabel: 'Daily 12:30 PM UTC',
     apiPath: '/api/cron/stale-training-check',
