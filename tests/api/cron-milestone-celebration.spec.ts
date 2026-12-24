@@ -184,6 +184,7 @@ describe('GET /api/cron/milestone-celebration', () => {
             email: true,
             fullName: true,
             organizationId: true,
+            notificationsUpdates: true,
             courseEnrollments: { select: { programSlug: true, curriculumVersion: true } },
           },
         },
@@ -191,6 +192,18 @@ describe('GET /api/cron/milestone-celebration', () => {
       take: MILESTONE_CELEBRATION_PAGE_SIZE,
       skip: 0,
     });
+  });
+
+  it('gives a member who unsubscribed the points but no email', async () => {
+    const finished = completion();
+    mocks.findMany
+      .mockResolvedValueOnce([{ ...finished, user: { ...finished.user, notificationsUpdates: false } }])
+      .mockResolvedValueOnce([{ programSlug: 'cyber', courseSlug: 'course-a' }]);
+
+    const json = await (await GET(request())).json();
+
+    expect(json).toMatchObject({ sent: 0, pointsAwardedCount: 1 });
+    expect(mocks.sendCert).not.toHaveBeenCalled();
   });
 
   it('pages past the first 100 in-window completions so a later full-program finish still gets +25', async () => {

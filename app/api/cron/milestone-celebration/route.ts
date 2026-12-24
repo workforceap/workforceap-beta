@@ -40,7 +40,8 @@ export const maxDuration = 300;
    * Idempotency: `awardPoints` is idempotent per (userId, event, entityId), and
    * `entityId` here is `canonicalProgramSlug` — so a learner receives the
    * full-program certificate celebration at most once per completed program.
-   * The email is only sent when points were freshly awarded this run.
+   * The email is only sent when points were freshly awarded this run, and
+   * never to a member who turned off "Updates from WorkforceAP".
    *
    * Vercel cron: 0 11 * * * (daily 11AM UTC). Secured by CRON_SECRET.
    */
@@ -76,6 +77,7 @@ async function handle(_req: NextRequest) {
             email: true,
             fullName: true,
             organizationId: true,
+            notificationsUpdates: true,
             courseEnrollments: { select: { programSlug: true, curriculumVersion: true } },
           },
         },
@@ -145,6 +147,7 @@ async function handle(_req: NextRequest) {
       // program certificate was already celebrated on a prior run, or the
       // award itself failed — either way, don't resend.
       if (!pointsResult.awarded) continue;
+      if (completion.user.notificationsUpdates === false) continue;
 
       // Only include real, consented testimonials in member-facing email.
       // Static testimonials are kept empty until real, consented quotes are

@@ -111,6 +111,13 @@ async function loadDuePlacementsForWave(
 ): Promise<DuePlacementRow[]> {
   const placements: DuePlacementRow[] = [];
   const where = {
+    user: { deletedAt: null },
+    // No "are you still employed?" once we know the job ended. Both columns
+    // are nullable, and a plain `not` would also drop the undecided rows.
+    AND: [
+      { OR: [{ retentionStatus: null }, { retentionStatus: { not: 'separated' } }] },
+      { OR: [{ retentionDecision: null }, { retentionDecision: { not: 'not_retained' } }] },
+    ],
     OR: [
       {
         placedAt: { gte, lte },
