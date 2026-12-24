@@ -195,6 +195,28 @@ describe('recordStaffSignIn', () => {
     expect(state.rows.map((r) => r.action)).toEqual(['staff_sign_in_link_used']);
   });
 
+  it('still marks the alert as sent when only the channel post fails', async () => {
+    vi.mocked(notifyDiscord).mockRejectedValueOnce(new Error('channel down'));
+    recordStaffSignIn({ userId: 'staff-1' }, { kind: 'factor_enrolled' }, request);
+    await flush();
+    expect(state.rows.map((r) => r.action)).toEqual(['staff_second_factor_enrolled', 'staff_sign_in_alert', 'staff_sign_in_alert_sent']);
+    expect(captureApiError).toHaveBeenCalledWith(expect.objectContaining({ message: 'channel down' }), expect.anything());
+  });
+
+  it('sends the alert again two minutes after an email that failed', async () => {
+    vi.mocked(sendStaffSignInAlertEmail).mockResolvedValueOnce({ ok: false, error: 'provider down' });
+    recordStaffSignIn({ userId: 'staff-1' }, { kind: 'factor_enrolled' }, request);
+    await flush();
+    recordStaffSignIn({ userId: 'staff-1' }, { kind: 'factor_enrolled' }, request);
+    await flush();
+    expect(sendStaffSignInAlertEmail).toHaveBeenCalledTimes(1);
+
+    for (const row of state.rows) row.createdAt = new Date(row.createdAt.getTime() - 3 * 60_000);
+    recordStaffSignIn({ userId: 'staff-1' }, { kind: 'factor_enrolled' }, request);
+    await flush();
+    expect(sendStaffSignInAlertEmail).toHaveBeenCalledTimes(2);
+  });
+
   it('reports an alert email that could not be sent', async () => {
     vi.mocked(sendStaffSignInAlertEmail).mockResolvedValue({ ok: false, error: 'provider down' });
     recordStaffSignIn({ userId: 'staff-1' }, { kind: 'factor_enrolled' }, request);

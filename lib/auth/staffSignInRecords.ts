@@ -237,6 +237,9 @@ async function sendAlert(alert: StaffSignInAlert, account: StaffAccount, ip: str
       body: 'Unusual sign-in activity on a staff account. Details are in the admin alert email.',
       category: 'security',
       level: 'warn',
+    }).catch((err: unknown) => {
+      // Must not hide that the email went out, or it would be sent again.
+      captureApiError(err, { route: 'lib/auth/staffSignInRecords', extra: { alert: alert.kind } });
     }),
   ]);
   if (email.ok || email.skipped) {
