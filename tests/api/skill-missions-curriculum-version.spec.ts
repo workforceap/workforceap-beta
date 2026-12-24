@@ -343,4 +343,53 @@ describe('Skill Mission curriculum-version mutation gates', () => {
     ) as any, { params: Promise.resolve({ courseSlug }) });
     expect(transferredQuizRes.status).toBe(403);
   });
+
+  it('orders progress-backed CourseProgress with null activity last', async () => {
+    const courseSlug = 'data-analytics-course-1';
+    await evaluateMission(missionRequest(`${PROGRAM}:curriculum:${VERSION}:mission:${courseSlug}`) as any, {
+      params: Promise.resolve({ courseSlug }),
+    });
+    const select = vi.mocked(prisma.user.findUnique).mock.calls[0]?.[0]?.select as {
+      courseProgress?: { orderBy?: unknown };
+      courseraCourseProgress?: { orderBy?: unknown };
+    };
+    expect(select.courseProgress?.orderBy).toEqual([
+      { lastActivityAt: { sort: 'desc', nulls: 'last' } },
+      { completedAt: { sort: 'desc', nulls: 'last' } },
+      { lastUpdatedAt: 'desc' },
+    ]);
+    expect(select.courseraCourseProgress?.orderBy).toEqual([
+      { lastActivityTime: { sort: 'desc', nulls: 'last' } },
+      { completionTime: { sort: 'desc', nulls: 'last' } },
+      { lastSyncedAt: 'desc' },
+    ]);
+  });
+
+  it('does not bind leftover undated Digital Literacy progress over dated Coursera activity', async () => {
+    const courseSlug = 'data-analytics-course-1';
+    const missionKey = `${PROGRAM}:mission:${courseSlug}`;
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      organizationId: 'org-a',
+      enrolledProgram: null,
+      courseEnrollments: [],
+      courseProgress: Array.from({ length: 5 }, () => ({
+        programSlug: 'digital-literacy-empowerment-class',
+        lastActivityAt: null,
+        completedAt: null,
+      })),
+      courseraCourseProgress: [{
+        organizationId: 'org-a',
+        programSlug: PROGRAM,
+        isRemovedFromProgram: false,
+        lastActivityTime: new Date('2026-12-21T12:00:00.000Z'),
+      }],
+    } as any);
+    vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue({ id: 'analytics-complete' } as any);
+
+    const evalRes = await evaluateMission(missionRequest(missionKey) as any, {
+      params: Promise.resolve({ courseSlug }),
+    });
+    expect(evalRes.status).toBe(200);
+    expect(evaluateSkillMission).toHaveBeenCalledWith(expect.objectContaining({ programSlug: PROGRAM }));
+  });
 });

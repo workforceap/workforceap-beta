@@ -88,6 +88,8 @@ export default async function LearningPage({ searchParams }: { searchParams?: Pr
             status: true,
             percentComplete: true,
             scoreScaled: true,
+            lastActivityAt: true,
+            completedAt: true,
           },
         },
         courseraCourseProgress: {
@@ -101,6 +103,8 @@ export default async function LearningPage({ searchParams }: { searchParams?: Pr
             isCompleted: true,
             isRemovedFromProgram: true,
             courseGrade: true,
+            lastActivityTime: true,
+            completionTime: true,
           },
         },
       },
