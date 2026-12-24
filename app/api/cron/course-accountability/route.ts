@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { prisma } from '@/lib/db/prisma';
 import { sendCourseAccountabilityEmail } from '@/lib/email';
 import { withCronLogging } from '@/lib/cron/withCronLogging';
@@ -21,6 +22,8 @@ export const maxDuration = 300;
  * proof of a grant award; this route never claims funding has been approved.
  * Provider progress (including missing progress) is not a funding signal.
  * Prior sends and the shared seven-day outreach cooldown remain in force.
+ * A member who turned reminders off (or unsubscribed) gets the in-app notice
+ * and the counselor follow-up, not the email.
  */
 async function handle(_request: Request) {
   const emailPacer = createBulkEmailCronPacer({ maxDurationSeconds: maxDuration });
@@ -37,7 +40,7 @@ async function handle(_request: Request) {
       createdAt: { gte: sevenDaysAgo, lte: fiveDaysAgo },
       isPrimary: true,
       fundingSource: null,
-      user: { deletedAt: null, courseraEnrollmentApproved: false },
+      user: { deletedAt: null, courseraEnrollmentApproved: false, ...MEMBER_ONLY_WHERE },
     },
     select: {
       id: true,
@@ -45,7 +48,7 @@ async function handle(_request: Request) {
       programSlug: true,
       isPrimary: true,
       fundingSource: true,
-      user: { select: { email: true, fullName: true, deletedAt: true, courseraEnrollmentApproved: true } },
+      user: { select: { email: true, fullName: true, deletedAt: true, courseraEnrollmentApproved: true, notificationsReminders: true } },
     },
     take: 500,
   });
@@ -90,24 +93,28 @@ async function handle(_request: Request) {
       const program = getProgramBySlug(enrollment.programSlug);
       const programName = program ? getProgramDisplayTitle(program) : enrollment.programSlug;
 
-      const result = await emailPacer.run(() => sendCourseAccountabilityEmail({
-        to: enrollment.user.email,
-        fullName: enrollment.user.fullName ?? enrollment.user.email,
-        programName,
-      }));
+      const wantsEmail = enrollment.user.notificationsReminders !== false;
+      const result = wantsEmail
+        ? await emailPacer.run(() => sendCourseAccountabilityEmail({
+            to: enrollment.user.email,
+            fullName: enrollment.user.fullName ?? enrollment.user.email,
+            programName,
+          }))
+        : { ok: true };
 
       if (result.ok) {
-        sent++;
+        if (wantsEmail) sent++;
+        // Also the once-per-enrollment marker, so it is written either way.
         await persistEvent({
           userId: enrollment.userId,
           eventName: 'course_accountability_sent',
           entityType: 'course_enrollment',
           entityId: enrollment.id,
-          metadata: { programSlug: enrollment.programSlug, programName },
+          metadata: { programSlug: enrollment.programSlug, programName, emailed: wantsEmail },
         }, prisma)
           .catch(() => { /* non-fatal */ });
 
-        await recordNudgeSent({ userId: enrollment.userId, tier: 'yellow', kind: 'funding_update' });
+        if (wantsEmail) await recordNudgeSent({ userId: enrollment.userId, tier: 'yellow', kind: 'funding_update' });
 
         await createNotification({
           userId: enrollment.userId,
