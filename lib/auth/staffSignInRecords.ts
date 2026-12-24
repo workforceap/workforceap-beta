@@ -70,14 +70,16 @@ async function findStaffAccount(
   tx: Prisma.TransactionClient,
   subject: StaffSignInSubject,
 ): Promise<StaffAccount | null> {
+  // Someone signing in has no organization yet, and sign-in addresses are
+  // unique across all of them, so this lookup cannot be tenant-scoped.
   const user = 'userId' in subject
-    ? await tx.user.findUnique({ where: { id: subject.userId }, select: ACCOUNT_SELECT })
+    ? await crossTenantOK(() => tx.user.findUnique({ where: { id: subject.userId }, select: ACCOUNT_SELECT }))
     : pickExactEmailMatch(
-        await tx.user.findMany({
+        await crossTenantOK(() => tx.user.findMany({
           where: { email: { equals: normalizeEmail(subject.email), mode: 'insensitive' } },
           select: ACCOUNT_SELECT,
           take: EXACT_EMAIL_CANDIDATE_LIMIT,
-        }),
+        })),
         subject.email,
       );
   if (!user) return null;
@@ -143,7 +145,7 @@ function toRows(rows: Awaited<ReturnType<typeof loadAlertRows>>): StaffSignInRow
 }
 
 function inSystemTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-  return crossTenantOK(() => withSystemGuc(() => prisma.$transaction(fn)));
+  return withSystemGuc(() => prisma.$transaction(fn));
 }
 
 type Source = { ip: string | null; userAgent: string | null };
