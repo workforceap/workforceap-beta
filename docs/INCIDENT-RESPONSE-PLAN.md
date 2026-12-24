@@ -207,7 +207,7 @@ Work in this order. Step 4 deletes records that step 3 saves, and step 8 must no
 
 2. **Lock the account (0–15 min).** A super admin opens `/admin/users` and uses **Delete** on the account. This is a reversible suspension, not an erasure.
    - Check that it worked: in Supabase → Authentication → Users, the account should show as banned. If Delete returned an error, try it again and check once more.
-   - If no other super admin is available, or the account is the only super admin, ban the user directly in Supabase → Authentication → Users and go straight on to steps 3 and 4.
+   - If no other super admin is available, or the account is the only super admin, ban the user directly in Supabase → Authentication → Users and go straight on to steps 3 and 4. In that case the app does not know the account is locked, so step 4 is what ends its access.
    - A suspended account is permanently removed after the retention period (`DELETED_ACCOUNT_RETENTION_DAYS`, 30 days). Restore it or finish collecting evidence before then.
 
 3. **Save the evidence that will not last (right after the lock).** Keep it in the private notes.
@@ -232,7 +232,8 @@ Work in this order. Step 4 deletes records that step 3 saves, and step 8 must no
 
 8. **Give the account back to its owner.** Only after steps 2–7.
    - Confirm with the person by phone or in person, not by email. Make sure their mailbox is safe first, because the reset email goes there.
-   - Restore the account from `/admin/users/deleted`, send a password reset, and have them enroll a new second factor straight away while you watch it appear in Supabase.
+   - Unlock it the way it was locked. If you used Delete, restore it from `/admin/users/deleted`. If you only banned it in Supabase, remove the ban in Authentication → Users; the app has nothing to restore.
+   - Send a password reset, and have them set up a new second factor while you watch it appear in Supabase.
    - Ask whether they reused the password anywhere and whether they approved a prompt they did not start.
 
 9. **Cover their work.** Locking a counselor does not move their caseload. If the account stays locked past the end of the day, reassign the members.
