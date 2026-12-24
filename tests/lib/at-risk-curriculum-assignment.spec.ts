@@ -67,7 +67,6 @@ describe('at-risk curriculum assignment', () => {
         },
       ],
       assessmentCompleted: true,
-      lastCourseraAutoSyncAt: null,
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
       profile: { resumeOriginalPath: 'resume.pdf', resumeEnhancedPath: null },
       _count: { jobApplications: 1 },

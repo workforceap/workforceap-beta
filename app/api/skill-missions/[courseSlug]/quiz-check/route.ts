@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
   currentOrganizationEnrollments,
+  PROGRESS_BACKED_COURSE_PROGRESS_QUERY,
+  PROGRESS_BACKED_COURSERA_PROGRESS_QUERY,
   resolveProgressBackedProgramSlug,
 } from '@/lib/member/currentOrganizationEnrollments';
 import { getUser } from '@/lib/auth/server';
@@ -68,17 +70,8 @@ export const POST = withApiGuc(
             select: { organizationId: true, programSlug: true, curriculumVersion: true, isPrimary: true },
             orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
           },
-          courseProgress: {
-            take: 5,
-            orderBy: [{ lastActivityAt: 'desc' }, { lastUpdatedAt: 'desc' }],
-            select: { programSlug: true },
-          },
-          courseraCourseProgress: {
-            where: { isRemovedFromProgram: false },
-            take: 5,
-            orderBy: [{ lastActivityTime: 'desc' }, { lastSyncedAt: 'desc' }],
-            select: { organizationId: true, programSlug: true, isRemovedFromProgram: true },
-          },
+          courseProgress: PROGRESS_BACKED_COURSE_PROGRESS_QUERY,
+          courseraCourseProgress: PROGRESS_BACKED_COURSERA_PROGRESS_QUERY,
         },
       }));
       const { enrolledProgram, enrollments } = currentOrganizationEnrollments(dbUser);

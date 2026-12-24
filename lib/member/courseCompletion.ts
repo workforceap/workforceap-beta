@@ -55,6 +55,7 @@ export async function completeMemberCourse(args: {
       email: true,
       fullName: true,
       organizationId: true,
+      notificationsUpdates: true,
       courseEnrollments: {
         select: { programSlug: true, curriculumVersion: true },
       },
@@ -246,17 +247,19 @@ export async function completeMemberCourse(args: {
       console.error('[course-completion] partner email failed:', error);
     }
 
-    try {
-      const memberDelivery = await runBulkEmailOperation(() => sendCourseCompletedEmail({
-        to: dbUser.email,
-        fullName: dbUser.fullName,
-        courseName: matchedCourse.name,
-      }));
-      if (memberDelivery && typeof memberDelivery === 'object' && 'skipped' in memberDelivery && memberDelivery.skipped) {
-        console.warn('[course-completion] member email skipped before provider acceptance');
+    if (dbUser.notificationsUpdates !== false) {
+      try {
+        const memberDelivery = await runBulkEmailOperation(() => sendCourseCompletedEmail({
+          to: dbUser.email,
+          fullName: dbUser.fullName,
+          courseName: matchedCourse.name,
+        }));
+        if (memberDelivery && typeof memberDelivery === 'object' && 'skipped' in memberDelivery && memberDelivery.skipped) {
+          console.warn('[course-completion] member email skipped before provider acceptance');
+        }
+      } catch (error) {
+        console.error('[course-completion] member email failed:', error);
       }
-    } catch (error) {
-      console.error('[course-completion] member email failed:', error);
     }
 
     await createNotification({

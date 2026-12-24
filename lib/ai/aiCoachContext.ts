@@ -259,7 +259,6 @@ export async function getAICoachContext(
         programSlug: true,
         coursesCompleted: true,
         averagePercent: true,
-        lastUpdatedAt: true,
       },
     }).catch(() => null),
     prisma.courseProgress.findFirst({
@@ -357,7 +356,7 @@ export async function getAICoachContext(
       ? (program?.courses?.find((c) => c.slug === lastCompletedCourseRow.courseSlug)?.name ??
         lastCompletedCourseRow.courseSlug.replace(/-/g, ' '))
       : null;
-    const latestTs = lastCompletedCourseRow?.lastActivityAt ?? lastCompletedCourseRow?.completedAt ?? programProgressRow?.lastUpdatedAt ?? null;
+    const latestTs = lastCompletedCourseRow?.lastActivityAt ?? lastCompletedCourseRow?.completedAt ?? null;
     const lastActivityDaysAgo = latestTs
       ? Math.max(0, Math.floor((Date.now() - latestTs.getTime()) / 86_400_000))
       : null;
