@@ -54,10 +54,10 @@ export function getStudentStatus(ctx: StudentStatusContext): StudentStatus {
  *
  * Typed `Prisma.UserWhereInput` on purpose: the previous
  * `Record<string, unknown>` return let callers cast it into a user query, and
- * hid a `courseProgress.updatedAt` reference that does not exist on the model
- * (the column is `lastUpdatedAt`). The "Active (recent activity)" filter threw
- * PrismaClientValidationError in production because of it — the roster showed
- * AdminDataLoadError and the CSV returned 500 (audit 2026-09-20, S18).
+ * hid a `courseProgress.updatedAt` reference that does not exist on the model.
+ * The "Active (recent activity)" filter threw PrismaClientValidationError in
+ * production because of it — the roster showed AdminDataLoadError and the CSV
+ * returned 500 (audit 2026-09-20, S18).
  */
 export function buildStatusWhere(status: StudentStatus): Prisma.UserWhereInput {
   const thirtyDaysAgo = new Date();
@@ -71,11 +71,18 @@ export function buildStatusWhere(status: StudentStatus): Prisma.UserWhereInput {
         deletedAt: null,
       };
 
+    // Only things the member did. `User.updatedAt` moves when staff edit the
+    // record or a nightly job stamps it (the stale-training flag does, so stalled
+    // members listed as active), and `CourseProgress.lastUpdatedAt` moves on
+    // every Coursera sync. Completion dates are left out: Coursera can report an
+    // old completion with a recent one.
     case 'active':
       return {
         deletedAt: null,
         OR: [
-          { updatedAt: { gte: thirtyDaysAgo } },
+          { lastLoginAt: { gte: thirtyDaysAgo } },
+          { assessmentCompletedAt: { gte: thirtyDaysAgo } },
+          { aiToolResults: { some: { createdAt: { gte: thirtyDaysAgo } } } },
           {
             memberEvents: {
               // Nudge emails and recap digests are sent *to* the member; they
@@ -84,12 +91,13 @@ export function buildStatusWhere(status: StudentStatus): Prisma.UserWhereInput {
             },
           },
           {
-            courseProgress: {
-              some: {
-                status: { in: ['IN_PROGRESS', 'COMPLETED'] },
-                lastUpdatedAt: { gte: thirtyDaysAgo },
-              },
-            },
+            courseProgress: { some: { lastActivityAt: { gte: thirtyDaysAgo } } },
+          },
+          {
+            courseraCourseProgress: { some: { lastActivityTime: { gte: thirtyDaysAgo } } },
+          },
+          {
+            courseraBadgeProgress: { some: { lastActivityTime: { gte: thirtyDaysAgo } } },
           },
         ],
       };

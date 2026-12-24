@@ -239,7 +239,7 @@ export const GET = withApiGuc(async (request: NextRequest) => {
             courseSlug: true,
             programSlug: true,
             status: true,
-            lastUpdatedAt: true,
+            lastActivityAt: true,
           },
           orderBy: { lastUpdatedAt: 'desc' },
           take: 100,
@@ -251,7 +251,7 @@ export const GET = withApiGuc(async (request: NextRequest) => {
         courseId: row.courseId ?? row.courseSlug,
         programSlug: row.programSlug,
         status: String(row.status),
-        lastActivityAt: row.lastUpdatedAt ? row.lastUpdatedAt.toISOString() : null,
+        lastActivityAt: row.lastActivityAt?.toISOString() ?? null,
       }));
     }
 

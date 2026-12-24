@@ -59,7 +59,7 @@ export interface HealthScoreInput {
   lastCourseActivityAt?: Date | null;
 }
 
-function mostRecent(...dates: Array<Date | null | undefined>): Date | null {
+export function mostRecent(...dates: Array<Date | null | undefined>): Date | null {
   let latest: Date | null = null;
   for (const date of dates) {
     if (!date || Number.isNaN(date.getTime())) continue;
