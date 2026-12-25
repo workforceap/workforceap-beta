@@ -14,7 +14,10 @@ import {
   type SkillMissionEmptyState,
 } from '@/lib/member/skillMissionEmptyState';
 import { programSlugsEquivalent } from '@/lib/content/programSlug';
-import { missionCompletionEvidence, missionProgressSelect } from '@/lib/member/missionCourseUnlock';
+import { missionProgressSelect } from '@/lib/member/missionCourseUnlock';
+import { missionCompletionEvidenceWithLive } from '@/lib/member/skillMissionCompletion';
+import { isReadOnlyPortalAuditHeader } from '@/lib/audit/readOnlyPortalAudit';
+import { headers } from 'next/headers';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('skillMissions');
@@ -62,7 +65,13 @@ export default async function SkillMissionsPage() {
   ) ?? null;
   const curriculumVersion = activeEnrollment?.curriculumVersion ?? 'legacy-v1';
   const evidence = dbUser && programSlug
-    ? missionCompletionEvidence(programSlug, dbUser)
+    ? await missionCompletionEvidenceWithLive({
+        programSlug,
+        user: dbUser,
+        userEmail: user.email,
+        readOnlyAudit: isReadOnlyPortalAuditHeader(await headers()),
+        curriculumVersion,
+      })
     : { completedCourseSlugs: [] };
 
   const [summary, t] = await Promise.all([

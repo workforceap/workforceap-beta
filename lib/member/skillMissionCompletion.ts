@@ -6,10 +6,11 @@ import { getDiscoveredProgram } from '@/lib/content/programs';
 import { normalizeCourseraCourseId } from '@/lib/content/programCurriculumManifest';
 import { isProgramLevelCourseraId } from '@/lib/content/coursera/learningPaths';
 import { programSlugReadCandidates } from '@/lib/content/programSlug';
-import { latestProviderCourses } from '@/lib/member/missionCourseUnlock';
+import { isMissionCourseComplete, latestProviderCourses, missionCompletionEvidence } from '@/lib/member/missionCourseUnlock';
 import { fetchLearnerProgressFromB4B } from '@/lib/coursera/learnerProgress';
 import {
   courseraCourseIdReadCandidates,
+  resolveSkillMissionsForCurriculum,
   type ResolvedSkillMission,
 } from '@/lib/member/skillMissionCurriculum';
 
@@ -25,15 +26,20 @@ function normalizeIds(ids: readonly string[]): string[] {
   return [...out];
 }
 
-async function checkB4BCompletedWithTimeout(args: {
+/**
+ * Normalized course ids that live Coursera reports complete for this program
+ * (same track and program id). Empty on error, timeout or a missing program.
+ * Pages and the API gate both call this with the same arguments, so they share
+ * the provider's cache.
+ */
+async function fetchLiveCompletedCourseIds(args: {
   userEmail: string;
   programSlug: string;
-  courseIds: readonly string[];
   timeoutMs: number;
-}): Promise<boolean> {
+}): Promise<Set<string>> {
+  const completed = new Set<string>();
   const courseraProgramId = getDiscoveredProgram(args.programSlug)?.courseraProgramId;
-  const targetIds = new Set(normalizeIds(args.courseIds));
-  if (!courseraProgramId || targetIds.size === 0) return false;
+  if (!courseraProgramId) return completed;
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -43,19 +49,88 @@ async function checkB4BCompletedWithTimeout(args: {
         timer = setTimeout(() => resolve(null), args.timeoutMs);
       }),
     ]);
-    if (!b4b) return false;
+    if (!b4b) return completed;
     for (const [contentId, entry] of b4b.entries()) {
       if (matchesLearnerTrack(args.programSlug, entry) && entry.programId === courseraProgramId
-          && targetIds.has(normalizeCourseraCourseId(contentId)) && entry.isCompleted === true) {
-        return true;
+          && entry.isCompleted === true) {
+        const id = normalizeCourseraCourseId(contentId);
+        if (id) completed.add(id);
       }
     }
-    return false;
+    return completed;
   } catch {
-    return false;
+    return new Set();
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+async function checkB4BCompletedWithTimeout(args: {
+  userEmail: string;
+  programSlug: string;
+  courseIds: readonly string[];
+  timeoutMs: number;
+}): Promise<boolean> {
+  const targetIds = normalizeIds(args.courseIds);
+  if (targetIds.length === 0) return false;
+  const completed = await fetchLiveCompletedCourseIds(args);
+  return targetIds.some((id) => completed.has(id));
+}
+
+/**
+ * Saved mission evidence plus live Coursera completions, for pages. A live id
+ * counts unless the member's newest saved snapshot for it is removed from the
+ * program. No live call without an email and organization, in a read-only
+ * audit, or when saved evidence already unlocks every mission that a Coursera
+ * course id could unlock (pass `curriculumVersion` to enable that check).
+ */
+export async function missionCompletionEvidenceWithLive(args: {
+  programSlug: string;
+  user: Parameters<typeof missionCompletionEvidence>[1];
+  userEmail?: string | null;
+  readOnlyAudit?: boolean;
+  curriculumVersion?: string | null;
+  b4bTimeoutMs?: number;
+}) {
+  const saved = missionCompletionEvidence(args.programSlug, args.user);
+  const email = args.userEmail?.trim();
+  const orgId = args.user.organizationId;
+  if (args.readOnlyAudit || !email || !orgId) return saved;
+
+  const savedIds = new Set(saved.completedCourseraCourseIds);
+  const candidates = new Set<string>();
+  const missions = args.curriculumVersion === undefined ? null : resolveSkillMissionsForCurriculum({
+    programSlug: args.programSlug,
+    curriculumVersion: args.curriculumVersion,
+  });
+  if (missions) {
+    for (const mission of missions) {
+      const unlocked = isMissionCourseComplete(mission.unlockSlugs, saved.completedCourseSlugs)
+        || normalizeIds(mission.unlockCourseraCourseIds).some((id) => savedIds.has(id));
+      if (unlocked) continue;
+      for (const id of normalizeIds(mission.unlockCourseraCourseIds)) candidates.add(id);
+    }
+    if (candidates.size === 0) return saved;
+  }
+
+  const live = await fetchLiveCompletedCourseIds({
+    userEmail: email,
+    programSlug: args.programSlug,
+    timeoutMs: args.b4bTimeoutMs ?? DEFAULT_B4B_TIMEOUT_MS,
+  });
+  if (live.size === 0) return saved;
+
+  const own = (args.user.courseraCourseProgress ?? []).filter((row) => row.organizationId === orgId);
+  const removed = new Set<string>();
+  for (const [id, row] of latestProviderCourses(args.programSlug, own)) {
+    if (row.isRemovedFromProgram) removed.add(id);
+  }
+  const ids = new Set(savedIds);
+  for (const id of live) {
+    if (removed.has(id) || (missions && !candidates.has(id))) continue;
+    ids.add(id);
+  }
+  return { ...saved, completedCourseraCourseIds: [...ids] };
 }
 
 /**

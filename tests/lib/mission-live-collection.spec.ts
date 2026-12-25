@@ -18,7 +18,7 @@ vi.mock('@/lib/coursera/learnerProgress', () => ({
   fetchLearnerProgressFromB4B: mocks.fetchLearnerProgressFromB4B,
 }));
 
-import { isSkillMissionCourseUnlocked } from '@/lib/member/skillMissionCompletion';
+import { isSkillMissionCourseUnlocked, missionCompletionEvidenceWithLive } from '@/lib/member/skillMissionCompletion';
 
 const PROGRAM = 'it-support-and-entry-level-cyber-security-certificate';
 const CONTENT_ID = 'f6gZrWUIEe2piwrmyBNtEQ';
@@ -108,5 +108,59 @@ describe('live provider fallback for courses shared across tracks', () => {
     mocks.fetchLearnerProgressFromB4B.mockResolvedValue(live(CONTENT_ID));
     expect(await unlocked([CONTENT_ID], false)).toBe(false);
     expect(mocks.fetchLearnerProgressFromB4B).not.toHaveBeenCalled();
+  });
+
+  describe('page helper missionCompletionEvidenceWithLive', () => {
+    type PageUser = Parameters<typeof missionCompletionEvidenceWithLive>[0]['user'];
+    const user = (rows: unknown[], organizationId: string | null = 'org'): PageUser => ({
+      organizationId, courseProgress: [],
+      courseraCourseProgress: rows.map((r) => ({ organizationId: 'org', ...(r as object) })),
+    }) as unknown as PageUser;
+    const page = (rows: unknown[], over: object = {}) => missionCompletionEvidenceWithLive({
+      programSlug: PROGRAM, user: user(rows), userEmail: 'learner@example.com', curriculumVersion: 'legacy-v1', ...over,
+    });
+
+    it('agrees with the API gate: incomplete snapshot plus live complete', async () => {
+      mocks.findMany.mockResolvedValueOnce([row(CONTENT_ID)]);
+      mocks.fetchLearnerProgressFromB4B.mockResolvedValueOnce(live(CONTENT_ID));
+      expect(await unlocked([CONTENT_ID])).toBe(true);
+      mocks.fetchLearnerProgressFromB4B.mockResolvedValueOnce(live(CONTENT_ID));
+      expect((await page([row(CONTENT_ID)])).completedCourseraCourseIds).toEqual([CONTENT_ID]);
+      expect(mocks.fetchLearnerProgressFromB4B).toHaveBeenLastCalledWith('learner@example.com', {
+        programId: 'TpIlAogTQ8-SJQKIE8PP9w', programSlug: PROGRAM,
+      });
+    });
+
+    it('agrees with the API gate: newest snapshot removed stays locked', async () => {
+      mocks.findMany.mockResolvedValueOnce([row(CONTENT_ID, { isRemovedFromProgram: true })]);
+      expect(await unlocked([CONTENT_ID])).toBe(false);
+      mocks.fetchLearnerProgressFromB4B.mockResolvedValueOnce(live(CONTENT_ID));
+      expect((await page([row(CONTENT_ID, { isRemovedFromProgram: true })])).completedCourseraCourseIds).toEqual([]);
+    });
+
+    it('ignores another organization\'s snapshot rows', async () => {
+      mocks.fetchLearnerProgressFromB4B.mockResolvedValueOnce(live(CONTENT_ID));
+      const rows = [{ ...row(CONTENT_ID, { isRemovedFromProgram: true }), organizationId: 'other-org' }];
+      expect((await page(rows)).completedCourseraCourseIds).toEqual([CONTENT_ID]);
+    });
+
+    it('returns saved evidence on live error or timeout', async () => {
+      const saved = [row(OTHER_ID, { isCompleted: true })];
+      mocks.fetchLearnerProgressFromB4B.mockRejectedValueOnce(new Error('down'));
+      expect((await page(saved)).completedCourseraCourseIds).toEqual([OTHER_ID]);
+      mocks.fetchLearnerProgressFromB4B.mockReturnValueOnce(new Promise(() => {}));
+      expect((await page(saved, { b4bTimeoutMs: 5 })).completedCourseraCourseIds).toEqual([OTHER_ID]);
+    });
+
+    it('makes no live call in a read-only audit, without an email or without an organization', async () => {
+      mocks.fetchLearnerProgressFromB4B.mockResolvedValue(live(CONTENT_ID));
+      await page([row(CONTENT_ID)], { readOnlyAudit: true });
+      await page([row(CONTENT_ID)], { userEmail: null });
+      await page([row(CONTENT_ID)], { userEmail: '  ' });
+      await missionCompletionEvidenceWithLive({
+        programSlug: PROGRAM, user: user([row(CONTENT_ID)], null), userEmail: 'learner@example.com', curriculumVersion: 'legacy-v1',
+      });
+      expect(mocks.fetchLearnerProgressFromB4B).not.toHaveBeenCalled();
+    });
   });
 });

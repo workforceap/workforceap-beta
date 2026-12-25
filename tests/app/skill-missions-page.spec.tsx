@@ -6,6 +6,7 @@ import es from '@/messages/es.json';
 
 const catalogs: Record<string, unknown> = { en, es };
 const activeLocale = vi.hoisted(() => ({ value: 'en' }));
+const live = vi.hoisted(() => ({ fetch: vi.fn(), audit: { value: false } }));
 
 /**
  * /dashboard/missions resolves the member's program through the shared
@@ -25,6 +26,10 @@ vi.mock('next-intl/server', () => ({
   ),
 }));
 vi.mock('@/app/seo', () => ({ buildPageMetadataAsync: vi.fn(async (input: unknown) => input) }));
+vi.mock('next/headers', () => ({
+  headers: vi.fn(async () => new Headers(live.audit.value ? { 'x-workforceap-read-only-audit': '1' } : {})),
+}));
+vi.mock('@/lib/coursera/learnerProgress', () => ({ fetchLearnerProgressFromB4B: live.fetch }));
 vi.mock('@/lib/auth/server', () => ({ getUser: vi.fn() }));
 vi.mock('@/lib/db/prisma', () => ({ prisma: { user: { findUnique: vi.fn() } } }));
 vi.mock('@/lib/member/getActiveProgramForDashboard', () => ({ getActiveProgramForDashboard: vi.fn() }));
@@ -53,6 +58,8 @@ describe('/dashboard/missions page', () => {
     cleanup();
     vi.clearAllMocks();
     activeLocale.value = 'en';
+    live.fetch.mockReset();
+    live.audit.value = false;
     vi.mocked(getUser).mockResolvedValue({ id: 'user-1' } as never);
     vi.mocked(prisma.user.findUnique).mockResolvedValue({ courseProgress: [] } as never);
     vi.mocked(loadSkillMissionSummary).mockResolvedValue(null);
@@ -220,6 +227,97 @@ describe('/dashboard/missions page', () => {
     vi.mocked(getUser).mockResolvedValue(null as never);
     await expect(SkillMissionsPage()).rejects.toThrow('REDIRECT:/login?redirectTo=/dashboard/missions');
     expect(loadSkillMissionSummary).not.toHaveBeenCalled();
+  });
+
+  describe('live Coursera completions', () => {
+    const programSlug = 'it-support-and-entry-level-cyber-security-certificate';
+    const COURSE = 'f6gZrWUIEe2piwrmyBNtEQ';
+    const OTHER = 'PeAVvmUJEe2NnA4jep2fLw';
+    const row = (over: Record<string, unknown> = {}) => ({
+      organizationId: 'org-a', programSlug, collectionId: 'tEMYo', courseraCourseId: COURSE,
+      isCompleted: false, isRemovedFromProgram: false, ...over,
+    });
+    const liveMap = () => new Map([[COURSE, {
+      contentId: COURSE, contentType: 'Course' as const, collectionId: 'tEMYo',
+      programId: 'TpIlAogTQ8-SJQKIE8PP9w', isCompleted: true, overallProgress: 100, lastActivityAt: null,
+    }]]);
+    const setup = (rows: unknown[], email: string | null = 'learner@example.com') => {
+      vi.mocked(getUser).mockResolvedValue({ id: 'user-1', email } as never);
+      vi.mocked(getActiveProgramForDashboard).mockResolvedValue(view({ activeProgramSlug: programSlug }));
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({
+        organizationId: 'org-a', courseProgress: [], courseraCourseProgress: rows,
+      } as never);
+    };
+    const passedIds = () => vi.mocked(loadSkillMissionSummary).mock.calls[0]![0].completedCourseraCourseIds;
+
+    it('counts a live completion when the newest snapshot is incomplete, with the same call the API gate makes', async () => {
+      setup([row()]);
+      live.fetch.mockResolvedValueOnce(liveMap());
+      render(await SkillMissionsPage());
+      expect(passedIds()).toEqual([COURSE]);
+      expect(live.fetch).toHaveBeenCalledWith('learner@example.com', { programId: 'TpIlAogTQ8-SJQKIE8PP9w', programSlug });
+    });
+
+    it('does not count a live completion for a course whose newest snapshot is removed', async () => {
+      setup([row({ isRemovedFromProgram: true }), row({ isCompleted: true })]);
+      live.fetch.mockResolvedValueOnce(liveMap());
+      render(await SkillMissionsPage());
+      expect(passedIds()).toEqual([]);
+    });
+
+    it('ignores another organization snapshot, removed or not', async () => {
+      setup([row({ organizationId: 'org-b', isRemovedFromProgram: true })]);
+      live.fetch.mockResolvedValueOnce(liveMap());
+      render(await SkillMissionsPage());
+      expect(passedIds()).toEqual([COURSE]);
+    });
+
+    it('renders with saved evidence when live Coursera fails or times out', async () => {
+      setup([row({ courseraCourseId: OTHER, isCompleted: true })]);
+      live.fetch.mockRejectedValueOnce(new Error('down'));
+      render(await SkillMissionsPage());
+      expect(passedIds()).toEqual([OTHER]);
+
+      vi.mocked(loadSkillMissionSummary).mockClear();
+      cleanup();
+      vi.useFakeTimers();
+      try {
+        live.fetch.mockReturnValueOnce(new Promise(() => {}));
+        const pending = SkillMissionsPage();
+        await vi.advanceTimersByTimeAsync(1100);
+        render(await pending);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(passedIds()).toEqual([OTHER]);
+    });
+
+    it('skips the live call when saved evidence already unlocks every mission', async () => {
+      const all = ['76WGD1CXEe6T2Q7n3ko4Dw', 'R6HowJ7zEfCQWhJnHfeigQ', 'zKDPJ53-EfCozQ6GZcbqBQ', 'YlfzdXJKEeyKjA79ESMRTQ',
+        'sgUmXKaiEfCPbwr_73Z1yw', COURSE, OTHER, '0FMl8S8GEemvsQrYkluC5g', 'ZTCxCE0jEfGWtRJ02S6Hnw',
+        'Ns_65Av8EfGaeQr_0lkuzQ', 'dkcUhxxaEfGQ2w5GCXwtVw', 'J_dVmgTOEfCd-gr_6GMchQ'];
+      setup(all.map((id) => row({ courseraCourseId: id, isCompleted: true })));
+      render(await SkillMissionsPage());
+      expect(live.fetch).not.toHaveBeenCalled();
+    });
+
+    it('makes no live call in a read-only audit, without an email, or in staff preview', async () => {
+      setup([row()]);
+      live.audit.value = true;
+      render(await SkillMissionsPage());
+      expect(live.fetch).not.toHaveBeenCalled();
+      expect(passedIds()).toEqual([]);
+
+      live.audit.value = false;
+      setup([row()], null);
+      render(await SkillMissionsPage());
+      expect(live.fetch).not.toHaveBeenCalled();
+
+      setup([row()]);
+      vi.mocked(getActiveProgramForDashboard).mockResolvedValue(view({ activeProgramSlug: 'preview', staffPreview: true }));
+      render(await SkillMissionsPage());
+      expect(live.fetch).not.toHaveBeenCalled();
+    });
   });
 
   it('reads the signed-in member only', async () => {

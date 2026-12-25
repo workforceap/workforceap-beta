@@ -35,6 +35,7 @@ vi.mock('next/navigation', () => ({
   redirect: (href: string) => { throw new Error(`redirect:${href}`); },
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
 }));
+vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }));
 vi.mock('@/lib/content/learningPathways', () => ({ getPathwayForProgram: () => null }));
 vi.mock('@/lib/member/curriculumAssignment', () => ({ getProgramCoursesForCurriculumVersion: mocks.getCourses }));
