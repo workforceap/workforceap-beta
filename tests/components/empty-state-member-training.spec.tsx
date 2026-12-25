@@ -32,6 +32,7 @@ vi.mock('@/lib/member/skillMissions', () => ({ loadSkillMissionSummary: vi.fn(as
 vi.mock('@/lib/coursera/memberSkillsetProgress', () => ({ loadMemberSkillsetProgress: vi.fn(async () => []) }));
 vi.mock('@/lib/content/careerBriefPersonalization', () => ({ getCareerBriefContext: vi.fn(async () => ({ recommendedActions: [] })) }));
 vi.mock('@/lib/content/programResources', () => ({ getResourcesForCategory: vi.fn(() => []) }));
+vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('next-intl/server', () => ({
   getTranslations: vi.fn(async (ns: string) => (key: string) => {
     let node: unknown = (en as Record<string, unknown>)[ns];
