@@ -6,6 +6,7 @@ import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { programDisplayTitle } from '@/lib/content/programTitle';
 import { handleAdminDraftPdf } from '@/lib/attendance/admin-draft';
+import { ATTENDANCE_COURSERA_READINGS_CAP } from '@/lib/db/scanCaps';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,8 +58,11 @@ async function _POST(request: Request) {
       const rows = await db.courseraLearningHoursSnapshot.findMany({
         where: { organizationId, userId: memberId, snapshotDate: { gte: new Date(`${fromDate}T00:00:00Z`), lte: new Date(`${toDate}T00:00:00Z`) } },
         select: { courseraCourseId: true, snapshotDate: true, learningHours: true },
-        take: 5000,
+        orderBy: [{ snapshotDate: 'asc' }, { courseraCourseId: 'asc' }],
+        take: ATTENDANCE_COURSERA_READINGS_CAP,
       });
+      // A cut-off read would print a short sheet; refuse it instead.
+      if (rows.length >= ATTENDANCE_COURSERA_READINGS_CAP) throw new Error('TIMESHEET_READINGS_TRUNCATED');
       return rows.map((row) => ({
         courseraCourseId: row.courseraCourseId,
         snapshotDate: row.snapshotDate.toISOString().slice(0, 10),

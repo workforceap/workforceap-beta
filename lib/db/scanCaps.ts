@@ -48,6 +48,13 @@ export const ONET_SYNC_OCCUPATION_CAP = 25;
 /** Cron work-queue rows (alerts, surveys) scoped to an already-capped candidate set. */
 export const CRON_SCOPED_LOOKUP_CAP = 500;
 
+/**
+ * Nightly Coursera readings for one member's attendance draft period: one row
+ * per course per Central day. A full year of ten courses is 3,660 rows. The
+ * caller refuses a result that reaches the cap instead of printing a short sheet.
+ */
+export const ATTENDANCE_COURSERA_READINGS_CAP = 4000;
+
 /** Refuse any leftover list take at or above this — the old silent 5k/10k/20k pattern. */
 export const UNBOUNDED_SCAN_TAKE_FLOOR = 5000;
 
