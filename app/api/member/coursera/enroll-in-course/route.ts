@@ -16,6 +16,7 @@ import { buildB4BPort, CourseraRosterIncompleteError, writeEnrollAudit } from '@
 import { captureApiError } from '@/lib/observability/captureApiError';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { getProgramBySlug } from '@/lib/content/programs';
+import { loadLastWioaStaffDecision } from '@/lib/wioa/reviewSnapshot';
 import { isMemberWioaVerified } from '@/lib/platform/trainingEnrollmentGate';
 import { resolveActiveDashboardProgram } from '@/lib/member/resolveActiveDashboardProgram';
 import { canonicalizeProgramSlug, programSlugsEquivalent } from '@/lib/content/programSlug';
@@ -200,7 +201,13 @@ async function _POST(request: Request) {
     // confirmation, so a pending or missing review does not strand an
     // approved learner; a recorded negative review still stops the seat.
     if ((program.fundingSource ?? 'WIOA') === 'WIOA') {
+      // Read from the permanent review history, tenant-scoped; a failed read
+      // reaches the outer handler (500) and is never treated as "no decision".
+      const lastStaffDecision = await withTenantScope(orgId, (db) =>
+        loadLastWioaStaffDecision(db, user.id, orgId),
+      );
       const wioa = isMemberWioaVerified({
+        lastStaffDecision,
         wioaReviewStatus: dbUser.wioaReviewStatus,
         enrolledByAdminId: enrollment?.enrolledByAdminId,
       });
