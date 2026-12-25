@@ -121,4 +121,19 @@ describe('subgroup leader member responses', () => {
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: 'Member not found in your subgroup' });
   });
+
+  it('deduplicates members who belong to multiple managed subgroups', async () => {
+    h.subgroups = [
+      { subgroupId: 'subgroup-1', subgroup: { id: 'subgroup-1', name: 'Group 1', type: 'church' } },
+      { subgroupId: 'subgroup-2', subgroup: { id: 'subgroup-2', name: 'Group 2', type: 'cohort' } },
+    ];
+    h.findMany.mockResolvedValue([{ member }, { member }]);
+
+    const response = await listGET(new Request('http://localhost/api/subgroup/members'));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.members).toHaveLength(1);
+    expect(body.members[0].id).toBe('member-1');
+  });
 });

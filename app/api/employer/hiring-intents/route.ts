@@ -6,6 +6,7 @@ import { prisma } from '@/lib/db/prisma';
 import { captureApiError } from '@/lib/observability/captureApiError';
 import { auditLog } from '@/lib/audit';
 import { logAuditEvent } from '@/lib/audit/log';
+import { isHttpOrHttpsUrl } from '@/lib/validation/safeHttpUrl';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 
@@ -17,7 +18,7 @@ const createSchema = z.object({
     .max(32)
     .optional()
     .nullable(),
-  mouUrl: z.string().url().max(2000).optional().nullable().or(z.literal('')),
+  mouUrl: z.string().max(2000).refine((v) => v === '' || isHttpOrHttpsUrl(v), 'Enter a valid http(s) URL').optional().nullable(),
   notes: z.string().max(4000).optional().nullable(),
 });async function _GET() {
   try {

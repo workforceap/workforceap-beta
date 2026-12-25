@@ -58,10 +58,14 @@ vi.mock('@/lib/db/prisma', () => ({
 }));
 vi.mock('@/lib/email', () => ({ getResend: vi.fn(() => ({})) }));
 vi.mock('@/lib/email/send', () => ({ sendBrandedEmailOrThrowOnSkip: vi.fn(async () => undefined) }));
+vi.mock('@/lib/audit', () => ({ auditLog: vi.fn(async () => undefined) }));
+vi.mock('@/lib/audit/log', () => ({ logAuditEvent: vi.fn(async () => undefined) }));
 
 import { POST } from '@/app/api/counselor/sessions/email-packet/route';
 import { SESSION_PACKET_PORTAL_PATH, sessionPacketHtml } from '@/emails/session-packet';
 import { sendBrandedEmailOrThrowOnSkip } from '@/lib/email/send';
+import { auditLog } from '@/lib/audit';
+import { logAuditEvent } from '@/lib/audit/log';
 
 function request(): Request {
   return new Request('http://localhost/api/counselor/sessions/email-packet', {
@@ -74,6 +78,17 @@ function request(): Request {
 describe('session packet portal link', () => {
   beforeEach(() => {
     vi.mocked(sendBrandedEmailOrThrowOnSkip).mockClear();
+    vi.mocked(auditLog).mockClear();
+    vi.mocked(logAuditEvent).mockClear();
+    tx.aIToolResult.findMany.mockResolvedValue([
+      {
+        id: 'result-1',
+        toolType: 'linkedin_about',
+        inputSummary: 'IT support',
+        output: 'I help teams keep their computers running.',
+        createdAt: new Date('2026-09-20T15:00:00.000Z'),
+      },
+    ]);
   });
 
   it('points at the AI tool history page', () => {
@@ -142,5 +157,40 @@ describe('session packet portal link', () => {
       expect(new URL(href).pathname).toBe('/dashboard/ai-tools/history');
     }
     expect(html).toContain('See what we built');
+  });
+
+  it('normalizes non-WinAnsi characters in AI output without crashing PDF generation and logs audit events', async () => {
+    tx.aIToolResult.findMany.mockResolvedValueOnce([
+      {
+        id: 'result-1',
+        toolType: 'linkedin_about',
+        inputSummary: 'IT support → Cloud ✓',
+        output: '● Tabbed\tprogress: 65% → 80% ✓ 🚀',
+        createdAt: new Date('2026-09-20T15:00:00.000Z'),
+      },
+    ]);
+
+    const res = await POST(request());
+    expect(res.status).toBe(200);
+    expect(sendBrandedEmailOrThrowOnSkip).toHaveBeenCalledTimes(1);
+
+    const [, message] = vi.mocked(sendBrandedEmailOrThrowOnSkip).mock.calls[0]!;
+    const attachments = (message as { attachments: { filename: string; content: Buffer }[] }).attachments;
+    expect(attachments).toHaveLength(1);
+    expect(attachments[0]!.content.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+
+    expect(auditLog).toHaveBeenCalledWith({
+      actorUserId: 'counselor-1',
+      action: 'counselor_session_packet_emailed',
+      targetType: 'User',
+      targetId: MEMBER_ID,
+      metadata: { sectionCount: 1 },
+    });
+    expect(logAuditEvent).toHaveBeenCalledWith({
+      user: { id: 'counselor-1', role: 'counselor' },
+      verb: 'created',
+      object: { type: 'CounselorSessionEmailPacket', id: MEMBER_ID },
+      result: { success: true },
+    });
   });
 });

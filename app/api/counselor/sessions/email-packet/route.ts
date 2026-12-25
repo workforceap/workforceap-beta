@@ -10,6 +10,9 @@ import { getResend } from '@/lib/email';
 import { sendBrandedEmailOrThrowOnSkip } from '@/lib/email/send';
 import { SESSION_PACKET_PORTAL_PATH, sessionPacketHtml, type SessionPacketSection } from '@/emails/session-packet';
 import { resolveActOnBehalf } from '@/lib/auth/actAsSubject';
+import { auditLog } from '@/lib/audit';
+import { logAuditEvent } from '@/lib/audit/log';
+import { normalizePdfExportText, sanitizeLine } from '@/lib/pdf/winAnsiText';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -109,13 +112,13 @@ async function generatePdfBuffer(title: string, text: string): Promise<Buffer> {
     return lines;
   };
 
-  const bodyLines = wrapText(text.replace(/\*\*/g, ''), font, bodyFontSize, maxWidth);
+  const bodyLines = wrapText(normalizePdfExportText(text), font, bodyFontSize, maxWidth);
 
   let page = pdfDoc.addPage([PAGE_W, PAGE_H]);
   drawHeader(page);
   let y = BODY_TOP;
 
-  const cleanTitle = title.replace(/\*\*/g, '');
+  const cleanTitle = sanitizeLine(title);
   page.drawText(cleanTitle, { x: MARGIN, y, font: boldFont, size: 15, color: ACCENT });
   y -= 22;
 
@@ -372,6 +375,20 @@ async function generatePdfBuffer(title: string, text: string): Promise<Buffer> {
       console.error('[session-packet] resend failed', err);
       return NextResponse.json({ ok: false, error: 'Email service error' }, { status: 502 });
     }
+
+    auditLog({
+      actorUserId: user.id,
+      action: 'counselor_session_packet_emailed',
+      targetType: 'User',
+      targetId: member.id,
+      metadata: { sectionCount: sections.length },
+    }).catch(() => {});
+    logAuditEvent({
+      user: { id: user.id, role: 'counselor' },
+      verb: 'created',
+      object: { type: 'CounselorSessionEmailPacket', id: member.id },
+      result: { success: true },
+    }).catch(() => {});
 
     return NextResponse.json({ ok: true, sectionCount: sections.length, to: member.email });
   } catch (error) {
