@@ -6,6 +6,9 @@
 import { ZodError, z } from 'zod';
 import { createDraft, importDatedAdminEvidence, renderAuthorizedDraft, type Actor, type Scope } from './workflow';
 import type { TrustedEnrollment } from './repository';
+import { periodDates } from './evidence';
+import { courseraTimesheetDays, dayBefore, MAX_LAB_HOURS_PER_DAY } from './coursera-daily';
+import type { LearningHoursSnapshotPoint } from '@/lib/coursera/learningHoursDaily';
 
 const id = z.string().uuid();
 const entry = z.object({
@@ -19,6 +22,11 @@ export const adminDraftRequestSchema = z.object({
   kind: z.enum(['weekly', 'monthly', 'yearly']),
   selectedDate: z.string().max(10),
   rows: z.array(entry).min(1).max(366),
+  /** Lab line: hours added for study outside Coursera, at most one entry per date. */
+  lab: z.array(z.object({
+    date: z.string().max(10),
+    hours: z.number().min(0).max(MAX_LAB_HOURS_PER_DAY).multipleOf(0.25),
+  }).strict()).max(366).optional(),
 }).strict();
 
 export type AdminDraftDeps = {
@@ -28,6 +36,11 @@ export type AdminDraftDeps = {
   resolveAdminActor(userId: string): Promise<Actor | null>;
   /** Must look the enrollment up inside the actor's organization only. */
   loadEnrollment(organizationId: string, enrollmentId: string): Promise<TrustedEnrollment | null>;
+  /**
+   * Nightly Coursera learning-hours readings for the member between two Central-time dates,
+   * inclusive, inside the actor's organization only. Without it the draft has no timesheet page.
+   */
+  loadCourseraReadings?(organizationId: string, memberId: string, fromDate: string, toDate: string): Promise<LearningHoursSnapshotPoint[]>;
 };
 export type AdminDraftResult =
   | { status: 200; pdf: Uint8Array; headers: Record<string, string> }
@@ -65,14 +78,23 @@ export async function handleAdminDraftPdf(method: string, rawBody: string, deps:
       reference: 'admin-entered-draft-request',
       reason: 'Entered by an attendance admin for an unsaved draft; not independently verified',
     })));
+    let timesheet: ReturnType<typeof courseraTimesheetDays> | undefined;
+    if (deps.loadCourseraReadings || body.lab) {
+      const dates = periodDates(body.kind, body.selectedDate, trusted.startMonth);
+      // The reading from the day before the period is the first day's baseline.
+      const readings = deps.loadCourseraReadings
+        ? await deps.loadCourseraReadings(actor.organizationId, scope.memberId, dayBefore(dates[0]), dates.at(-1)!)
+        : [];
+      timesheet = courseraTimesheetDays(dates, readings, body.lab ?? []);
+    }
     const draft = createDraft(actor, scope, { kind: body.kind, selectedDate: body.selectedDate, startMonth: trusted.startMonth,
-      profile: trusted.profile, enrollment: trusted.enrollment, evidence, coursera: trusted.coursera ?? null });
+      profile: trusted.profile, enrollment: trusted.enrollment, evidence, coursera: trusted.coursera ?? null, timesheet });
     return { status: 200, pdf: await renderAuthorizedDraft(actor, draft), headers: { ...DRAFT_PDF_HEADERS } };
   } catch (error) {
     if (error instanceof ZodError) return fail(400, 'INVALID_REQUEST');
     const message = error instanceof Error ? error.message : 'ERROR';
     if (message === 'ATTENDANCE_FORBIDDEN') return fail(403, message);
-    if (/^(INVALID_|CONFLICTING_|AMBIGUOUS_|VERIFIER_|CODE_IS_|EVIDENCE_|UNSUPPORTED_|ENROLLMENT_START_|PARTICIPANT_|PDF_)/.test(message)) return fail(422, message);
+    if (/^(INVALID_|CONFLICTING_|AMBIGUOUS_|VERIFIER_|CODE_IS_|EVIDENCE_|UNSUPPORTED_|ENROLLMENT_START_|PARTICIPANT_|PDF_|LAB_|DUPLICATE_LAB_|TIMESHEET_)/.test(message)) return fail(422, message);
     return fail(500, 'INTERNAL_ERROR');
   }
 }

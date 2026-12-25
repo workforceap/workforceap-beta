@@ -82,6 +82,8 @@ export function createDraft(actor: Actor, scope: Scope, input: {
   profile: AttendanceSnapshot['profile']; enrollment: AttendanceSnapshot['enrollment']; evidence: Evidence[];
   /** Stored Coursera progress, loaded by the caller. Absent means the sheet prints "not stored". */
   coursera?: AttendanceSnapshot['coursera'];
+  /** Daily Coursera hours and Lab line, built by the caller for exactly this period. */
+  timesheet?: AttendanceSnapshot['timesheet'];
 }): Draft {
   authorize(actor, scope);
   const dates = periodDates(input.kind, input.selectedDate, input.startMonth);
@@ -89,7 +91,12 @@ export function createDraft(actor: Actor, scope: Scope, input: {
   const snapshot: AttendanceSnapshot = { schemaVersion: 1, kind: input.kind,
     provenance: { evidenceDigest: digest(input.evidence), evidenceRevision: digest(input.evidence), ruleVersion: DRAFT_RULE.version, pMinimumMinutes: DRAFT_RULE.pMinimumMinutes, ruleApproved: false, reportingTimezone: REPORTING_TIMEZONE, templateVersion: TEMPLATE_VERSION },
     academicLabel: `${dates[0]} to ${dates.at(-1)}`, profile: input.profile, enrollment: input.enrollment,
-    days: summarize(dates, input.evidence), coursera: input.coursera ?? null };
+    days: summarize(dates, input.evidence), coursera: input.coursera ?? null,
+    // Only present when supplied, so drafts made without readings hash exactly as before.
+    ...(input.timesheet ? { timesheet: input.timesheet } : {}) };
+  if (input.timesheet && (input.timesheet.length !== dates.length || input.timesheet.some((day, i) => day.date !== dates[i]))) {
+    throw new Error('TIMESHEET_PERIOD_MISMATCH');
+  }
   const detached = JSON.parse(JSON.stringify({ scope, snapshot, evidence: input.evidence })) as Omit<Draft, 'hash'>;
   return { ...detached, hash: digest(detached) };
 }
