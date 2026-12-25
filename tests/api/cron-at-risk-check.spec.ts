@@ -131,6 +131,7 @@ describe('GET /api/cron/at-risk-check', () => {
       { id: 'alert-2' },
     ] as any);
     vi.mocked(prisma.user.findMany).mockResolvedValue([] as any);
+    vi.mocked(prisma.atRiskAlert.updateMany).mockResolvedValue({ count: 2 } as any);
 
     const res = await atRiskGET(makeAuthorizedCronRequest());
     expect(res.status).toBe(200);
@@ -199,6 +200,7 @@ describe('GET /api/cron/at-risk-check', () => {
         factors: [{ name: 'no_login_7_days', weight: 25, description: 'No login in 7 days' }],
       },
     ] as any);
+    vi.mocked(prisma.atRiskAlert.updateMany).mockResolvedValue({ count: 1 } as any);
 
     const res = await atRiskGET(makeAuthorizedCronRequest());
     expect(res.status).toBe(200);
@@ -206,9 +208,56 @@ describe('GET /api/cron/at-risk-check', () => {
     expect(json.alertsResolved).toBe(1);
     expect(prisma.atRiskAlert.updateMany).toHaveBeenCalledTimes(1);
     expect(prisma.atRiskAlert.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ['alert-scorer-only'] } },
+      where: expect.objectContaining({ id: { in: ['alert-scorer-only'] } }),
       data: { status: 'resolved', resolvedAt: expect.any(Date) },
     });
+  });
+
+  it('guards the resolve with updatedAt < run start on both calls and repeats every condition at write time', async () => {
+    const before = Date.now();
+    mockScores([{ userId: 'user-keep', score: 85, factors: [], recommendedAction: '' }], ['unscored-1']);
+    vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([
+      { id: 'a1', factors: [] },
+      { id: 'a2', factors: [] },
+    ] as any);
+    vi.mocked(prisma.atRiskAlert.updateMany).mockResolvedValue({ count: 2 } as any);
+
+    await atRiskGET(makeAuthorizedCronRequest());
+    const after = Date.now();
+
+    const findWhere = (vi.mocked(prisma.atRiskAlert.findMany).mock.calls[0]?.[0] as any).where;
+    const updateWhere = (vi.mocked(prisma.atRiskAlert.updateMany).mock.calls[0]?.[0] as any).where;
+
+    for (const where of [findWhere, updateWhere]) {
+      expect(where.updatedAt.lt).toBeInstanceOf(Date);
+      expect(where.updatedAt.lt.getTime()).toBeGreaterThanOrEqual(before);
+      expect(where.updatedAt.lt.getTime()).toBeLessThanOrEqual(after);
+    }
+    expect(updateWhere.updatedAt).toEqual(findWhere.updatedAt);
+    expect(updateWhere).toEqual({
+      status: { in: ['open', 'acknowledged'] },
+      userId: { notIn: ['user-keep', 'unscored-1'] },
+      NOT: {
+        OR: [
+          { factors: { array_contains: [{ name: 'first90_trouble_reported' }] } },
+          { factors: { array_contains: [{ name: 'placement_survey_job_loss_reported' }] } },
+        ],
+      },
+      updatedAt: { lt: expect.any(Date) },
+      id: { in: ['a1', 'a2'] },
+    });
+  });
+
+  it('reports alertsResolved from the updateMany count, not the number of candidates read', async () => {
+    mockScores([]);
+    vi.mocked(prisma.atRiskAlert.findMany).mockResolvedValue([
+      { id: 'a1', factors: [] },
+      { id: 'a2', factors: [] },
+    ] as any);
+    vi.mocked(prisma.atRiskAlert.updateMany).mockResolvedValue({ count: 1 } as any);
+
+    const json = await (await atRiskGET(makeAuthorizedCronRequest())).json();
+    expect(json.alertsResolved).toBe(1);
   });
 
   it('does not call updateMany when every returned row is member-reported', async () => {

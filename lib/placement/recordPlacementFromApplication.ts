@@ -43,11 +43,13 @@ import { withTenantScope } from '@/lib/tenant/withTenantScope';
  * `startDateVerified: false` with `placedBy: null` (auto-created, not
  * staff-entered), and the source is recorded in `notes` plus the audit log.
  *
- * When the employer confirms a hire the member already reported, the SAME
- * row is corroborated in place — employer name and job title take the
- * employer's values (authoritative over the member's free-typed tracker
- * strings) and a dated line is appended to `notes`. A row a counselor or
- * admin entered (`placedBy` set) or already verified is never touched.
+ * When the employer confirms a hire the member already reported at the
+ * same employer, the SAME row is corroborated in place — employer name and
+ * job title take the employer's values (authoritative over the member's
+ * free-typed tracker strings) and a dated line is appended to `notes`. A
+ * row a counselor or admin entered (`placedBy` set) or already verified is
+ * never touched. A still-running row that names a different employer is
+ * also left alone (`reported_to_staff`); corroboration must not overwrite it.
  *
  * ## A hire the row does not match
  *
@@ -256,11 +258,12 @@ function isUniqueViolation(err: unknown): boolean {
 
 /**
  * The member already has a row. An employer 'hired' on the member's own
- * unverified, still-running self-report corroborates that row in place. A hire
- * that does not match the row (it has ended, or names another employer) leaves
- * the row alone and tells staff (`reported_to_staff`). Every other case
- * (staff-entered, verified, already corroborated, or a repeat of the same job)
- * leaves the row alone and reports `unchanged`.
+ * unverified, still-running self-report corroborates that row in place only
+ * when it names the same employer. A hire that does not match the row (it has
+ * ended, or names another employer) leaves the row alone and tells staff
+ * (`reported_to_staff`). Every other case (staff-entered, verified, already
+ * corroborated, or a repeat of the same job) leaves the row alone and reports
+ * `unchanged`.
  */
 async function reconcileExistingPlacement(
   existing: ExistingPlacement,
@@ -271,8 +274,9 @@ async function reconcileExistingPlacement(
   const alreadyCorroborated = (existing.notes ?? '').includes(EMPLOYER_CORROBORATION_MARKER);
   const staffOwned = existing.placedBy !== null || existing.startDateVerified;
   const ended = existing.retentionStatus === 'separated' || existing.retentionDecision === 'not_retained';
+  const sameJob = sameEmployer(existing.employerName, employerName);
 
-  if (source === 'employer_hired' && !staffOwned && !alreadyCorroborated && !ended) {
+  if (source === 'employer_hired' && !staffOwned && !alreadyCorroborated && !ended && sameJob) {
     const corroborationLine = `${EMPLOYER_CORROBORATION_MARKER} on ${now.toISOString().slice(0, 10)} (application ${applicationId}); the member had reported it as ${existing.employerName} / ${existing.jobTitle}.`;
     const placement = await prisma.placementRecord.update({
       where: { id: existing.id },
@@ -312,7 +316,7 @@ async function reconcileExistingPlacement(
     return { outcome: 'corroborated', placement };
   }
 
-  if (ended || !sameEmployer(existing.employerName, employerName)) {
+  if (ended || !sameJob) {
     // The row is one per member and this hire is not that job. Change nothing;
     // tell staff so they can record the new job (or dismiss it).
     const reported = `${employerName} (${jobTitle})`;
