@@ -65,6 +65,10 @@ async function checkB4BCompletedWithTimeout(args: {
  *   2. `CourseProgress` (`status = COMPLETED`) by normalized `courseraCourseId`
  *   3. `CourseraCourseProgress` (`isCompleted = true`, not removed from program)
  *   4. Optional cached/best-effort B4B `enrollmentReports` lookup with strict timeout
+ *
+ * Live Coursera data counts: an incomplete saved snapshot does not block step 4.
+ * A course whose newest snapshot says it was removed from the program stays
+ * locked and is never sent to the live check.
  */
 export async function isSkillMissionCourseUnlocked(args: {
   userId: string;
@@ -105,7 +109,9 @@ export async function isSkillMissionCourseUnlocked(args: {
     if (byCourseId) return true;
   }
 
-  // Keep removals and partial rows in the read: the newest snapshot wins.
+  // Keep removals and partial rows in the read: the newest snapshot wins. A
+  // removed newest row blocks that course; an incomplete one defers to live data.
+  const removedIds = new Set<string>();
   if (args.organizationId && idCandidates.length > 0) {
     const raw = await prisma.$transaction((tx) => tx.courseraCourseProgress.findMany({
       where: {
@@ -122,15 +128,19 @@ export async function isSkillMissionCourseUnlocked(args: {
     }));
     const latest = latestProviderCourses(args.programSlug, raw);
     if ([...latest.values()].some((row) => row.isCompleted && !row.isRemovedFromProgram)) return true;
-    if (latest.size) return false;
+    for (const [id, row] of latest) {
+      if (row.isRemovedFromProgram) removedIds.add(id);
+    }
   }
 
   // 4. Optional cached/best-effort B4B fallback with strict timeout (never blocks slow routes)
   if (args.organizationId && args.allowB4BFallback && args.userEmail?.trim() && args.resolvedMission.unlockCourseraCourseIds.length > 0) {
+    const liveIds = normalizeIds(args.resolvedMission.unlockCourseraCourseIds).filter((id) => !removedIds.has(id));
+    if (liveIds.length === 0) return false;
     return checkB4BCompletedWithTimeout({
       userEmail: args.userEmail.trim(),
       programSlug: args.programSlug,
-      courseIds: args.resolvedMission.unlockCourseraCourseIds,
+      courseIds: liveIds,
       timeoutMs: args.b4bTimeoutMs ?? DEFAULT_B4B_TIMEOUT_MS,
     });
   }
