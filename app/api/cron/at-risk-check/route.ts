@@ -56,24 +56,30 @@ async function handle(request: Request) {
   // loss) are never auto-resolved: a counselor must see them and staff close
   // them. They are excluded IN THE QUERY so preserved rows cannot fill the
   // take:100 batch and starve real stale alerts, then re-checked per row.
-  const staleCandidates = await prisma.atRiskAlert.findMany({
-    where: {
-      status: { in: ['open', 'acknowledged'] },
-      userId: { notIn: keepAlertUserIds },
-      NOT: {
-        OR: MEMBER_REPORTED_FACTOR_NAMES.map((name) => ({
-          factors: { array_contains: [{ name }] },
-        })),
-      },
+  const resolveFilter = {
+    status: { in: ['open', 'acknowledged'] },
+    userId: { notIn: keepAlertUserIds },
+    NOT: {
+      OR: MEMBER_REPORTED_FACTOR_NAMES.map((name) => ({
+        factors: { array_contains: [{ name }] },
+      })),
     },
+    // Only rows untouched since this run began: a later acknowledge, escalation
+    // or member-reported factor bumps updatedAt, so the write skips that row.
+    updatedAt: { lt: new Date(startTime) },
+  };
+  const staleCandidates = await prisma.atRiskAlert.findMany({
+    where: resolveFilter,
     select: { id: true, factors: true },
     take: 100,
   });
   const staleAlerts = staleCandidates.filter((a) => !hasMemberReportedFactor(a.factors));
 
+  let alertsResolved = 0;
   if (staleAlerts.length > 0) {
-    await prisma.atRiskAlert.updateMany({
+    const result = await prisma.atRiskAlert.updateMany({
       where: {
+        ...resolveFilter,
         id: { in: staleAlerts.map((a) => a.id) },
       },
       data: {
@@ -81,6 +87,7 @@ async function handle(request: Request) {
         resolvedAt: new Date(),
       },
     });
+    alertsResolved = result.count;
   }
 
   const durationMs = Date.now() - startTime;
@@ -92,7 +99,7 @@ async function handle(request: Request) {
     high: highCount,
     medium: mediumCount,
     alertsCreated: atRiskScores.length,
-    alertsResolved: staleAlerts.length,
+    alertsResolved,
     durationMs,
   };
   await setCronRecordsProcessed(runResult.alertsCreated);
