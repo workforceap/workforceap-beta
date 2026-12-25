@@ -64,6 +64,7 @@ vi.mock('@/lib/audit/log', () => ({ logAuditEvent: vi.fn(async () => undefined) 
 import { POST } from '@/app/api/counselor/sessions/email-packet/route';
 import { SESSION_PACKET_PORTAL_PATH, sessionPacketHtml } from '@/emails/session-packet';
 import { sendBrandedEmailOrThrowOnSkip } from '@/lib/email/send';
+import { resolveActOnBehalf } from '@/lib/auth/actAsSubject';
 import { auditLog } from '@/lib/audit';
 import { logAuditEvent } from '@/lib/audit/log';
 
@@ -188,6 +189,26 @@ describe('session packet portal link', () => {
     });
     expect(logAuditEvent).toHaveBeenCalledWith({
       user: { id: 'counselor-1', role: 'counselor' },
+      verb: 'created',
+      object: { type: 'CounselorSessionEmailPacket', id: MEMBER_ID },
+      result: { success: true },
+    });
+  });
+
+  it('logs the resolved actor role when an admin sends a session packet on behalf of a member', async () => {
+    vi.mocked(resolveActOnBehalf).mockResolvedValueOnce({
+      ok: true,
+      subjectUserId: MEMBER_ID,
+      isOnBehalf: true,
+      actorUserId: 'counselor-1',
+      actorName: 'Taylor Admin',
+      actorRole: 'admin',
+    });
+
+    const res = await POST(request());
+    expect(res.status).toBe(200);
+    expect(logAuditEvent).toHaveBeenCalledWith({
+      user: { id: 'counselor-1', role: 'admin' },
       verb: 'created',
       object: { type: 'CounselorSessionEmailPacket', id: MEMBER_ID },
       result: { success: true },

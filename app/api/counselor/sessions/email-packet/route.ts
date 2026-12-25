@@ -384,7 +384,7 @@ async function generatePdfBuffer(title: string, text: string): Promise<Buffer> {
       metadata: { sectionCount: sections.length },
     }).catch(() => {});
     logAuditEvent({
-      user: { id: user.id, role: 'counselor' },
+      user: { id: user.id, role: onBehalf.actorRole ?? 'counselor' },
       verb: 'created',
       object: { type: 'CounselorSessionEmailPacket', id: member.id },
       result: { success: true },
