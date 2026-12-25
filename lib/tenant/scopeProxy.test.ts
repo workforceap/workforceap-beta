@@ -80,6 +80,7 @@ function makeFakePrisma() {
     employerSubscription: makeModel('employerSubscription'),
     xapiStatement: makeModel('xapiStatement'),
     courseraCourseProgress: makeModel('courseraCourseProgress'),
+    courseraLearningHoursSnapshot: makeModel('courseraLearningHoursSnapshot'),
     courseraBadgeProgress: makeModel('courseraBadgeProgress'),
     // NOT tenant-scoped and not parent-FK scoped — pass through unchanged
     blogPost: makeModel('blogPost'),
@@ -791,6 +792,7 @@ const LATE_SCOPED_MODELS = [
   'employerSubscription',
   'xapiStatement',
   'courseraCourseProgress',
+  'courseraLearningHoursSnapshot',
   'courseraBadgeProgress',
 ] as const;
 

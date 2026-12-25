@@ -697,6 +697,33 @@ describe('collision planning (the duplicate key never reaches PostgreSQL)', () =
     expect(primaryRow.completed).toBe(true);
   });
 
+  it('moves study history to the survivor and keeps the survivor\'s reading on the same course and day', async () => {
+    const day = () => new Date('2026-12-23T00:00:00.000Z');
+    const rows = {
+      courseraLearningHoursSnapshot: [
+        { id: 's-primary', userId: 'primary', courseraCourseId: 'c1', snapshotDate: day(), learningHours: 3 },
+        // Same course and day: the primary's row stays, the duplicate stays on the archived account.
+        { id: 's-dup', userId: 'secondary', courseraCourseId: 'c1', snapshotDate: day(), learningHours: 5 },
+        // Different day and a different course: both follow the member.
+        { id: 's-next-day', userId: 'secondary', courseraCourseId: 'c1', snapshotDate: new Date('2026-12-24T00:00:00.000Z'), learningHours: 6 },
+        { id: 's-other-course', userId: 'secondary', courseraCourseId: 'c2', snapshotDate: day(), learningHours: 1 },
+      ],
+    };
+    const tx = makeMockTx({ rows });
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+
+    const owner = (id: string) => rows.courseraLearningHoursSnapshot.find((row) => row.id === id)?.userId;
+    expect(owner('s-primary')).toBe('primary');
+    expect(owner('s-dup')).toBe('secondary');
+    expect(owner('s-next-day')).toBe('primary');
+    expect(owner('s-other-course')).toBe('primary');
+    // The primary's own reading is untouched.
+    expect(rows.courseraLearningHoursSnapshot.find((row) => row.id === 's-primary')?.learningHours).toBe(3);
+    expect(result.repointed).toContain(
+      'courseraLearningHoursSnapshot.userId(2, 1 kept on the merged account)',
+    );
+  });
+
   it('reports which relation failed instead of calling everything a constraint conflict', async () => {
     const tx = makeMockTx();
     (tx as unknown as Record<string, unknown>).userCertification = {

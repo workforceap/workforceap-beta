@@ -16,6 +16,8 @@ export const VITEST_LIBRARY_SPECS = Object.freeze([
   'lib/counselor/soleCounselorOps.test.ts',
   'lib/counselor/templates.test.ts',
   'lib/coursera/learnerProgress.test.ts',
+  'lib/coursera/learningHoursNightly.test.ts',
+  'lib/coursera/learningHoursSnapshot.test.ts',
   'lib/coursera/progressQueries.xapiTableProbe.test.ts',
   'lib/cron/wioa-report.test.ts',
   'lib/email/safeHttpHref.test.ts',

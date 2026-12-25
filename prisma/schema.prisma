@@ -3366,18 +3366,20 @@ model CourseraCourseProgress {
   @@map("coursera_course_progress")
 }
 
-/// One cumulative Coursera learning-hours reading per learner, course and
+/// One cumulative Coursera learning-hours reading per member, course and
 /// Central-time day. Coursera reports only a running total, so daily study
 /// minutes for the student sign-in timesheet are the difference between
 /// consecutive days (`lib/coursera/learningHoursDaily.ts`). Written by the
 /// nightly `/api/cron/coursera-hours-snapshot` and by the single-learner
 /// `syncUserFromB4B`; a second reading the same day keeps the larger total.
-/// Emails are stored lowercased. Service-role access only (RLS on, no policies).
+/// Members only: no Coursera email is stored, a learner who matches no member
+/// is not recorded, and a reading is deleted with its user (ON DELETE CASCADE).
+/// The writer only accepts a user from the same organization. Service-role
+/// access only (RLS on, no policies).
 model CourseraLearningHoursSnapshot {
   id               String   @id @default(uuid())
   organizationId   String   @map("organization_id")
-  userId           String?  @map("user_id")
-  externalEmail    String   @map("external_email")
+  userId           String   @map("user_id")
   courseraCourseId String   @map("coursera_course_id")
   snapshotDate     DateTime @map("snapshot_date") @db.Date
   learningHours    Decimal  @map("learning_hours") @db.Decimal(8, 2)
@@ -3385,11 +3387,10 @@ model CourseraLearningHoursSnapshot {
   firstCapturedAt  DateTime @default(now()) @map("first_captured_at")
   lastCapturedAt   DateTime @default(now()) @map("last_captured_at")
 
-  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([organizationId, externalEmail, courseraCourseId, snapshotDate], map: "coursera_learning_hours_snapshots_org_email_course_day_key")
-  @@index([userId, snapshotDate])
-  @@index([organizationId, snapshotDate])
+  @@unique([userId, courseraCourseId, snapshotDate], map: "coursera_learning_hours_snapshots_user_course_day_key")
+  @@index([organizationId, snapshotDate], map: "coursera_learning_hours_snapshots_org_day_idx")
   @@map("coursera_learning_hours_snapshots")
 }
 

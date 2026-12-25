@@ -190,6 +190,11 @@ export const MEMBER_MERGE_REPOINT_PLAN: RepointSpec[] = [
   { model: 'testimonial', field: 'memberId' },
   { model: 'testimonial', field: 'reviewedBy' },
   { model: 'courseraSkillsetProgress', field: 'userId', uniqueWith: ['skillsetId'], stranded: { noun: 'progress on a Coursera skillset', plural: 'Coursera skillsets with progress', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'progressPct', kind: 'number' }], copy: ['progressPct', 'lastSyncedAt'] } },
+  // Study history follows the member. One reading per course and day: on the same course and day
+  // the surviving account's reading stays (keepPrimary; the other stays on the soft-deleted account).
+  // preferStronger cannot rank it: `learningHours` is a Decimal, and the `number` comparison only
+  // reads JS numbers. Not labelled `stranded`: see STRANDING_NOT_SURFACED.
+  { model: 'courseraLearningHoursSnapshot', field: 'userId', uniqueWith: ['courseraCourseId', 'snapshotDate'], resolution: { strategy: 'keepPrimary' } },
   { model: 'subgroup', field: 'leaderId' },
   { model: 'subgroup', field: 'createdBy' },
   // Two-stage J5/J6 billing case: the live member link follows the survivor.
@@ -212,6 +217,7 @@ export const STRANDING_NOT_SURFACED: Record<string, string> = {
   'memberSubgroup.memberId': 'membership of a subgroup the primary is already in',
   'subgroupLeader.userId': 'leadership of a subgroup the primary already leads',
   'userRole.userId': 'a role the primary already holds',
+  'courseraLearningHoursSnapshot.userId': "one reading per course and day; where both accounts have one, the surviving account's stays and the other stays on the archived account, so that day can read lower than the larger of the two",
   'preScreeningDraft.userId': 'an unsubmitted draft, superseded by the submitted response, which is surfaced',
 };
 
@@ -274,9 +280,6 @@ export const USER_FK_NOT_REPOINTED: Record<string, string> = {
   'pushSubscription.userId': 'a push subscription is bound to a device and login, not worth moving',
   'savedJob.userId': 'saved jobs are not moved today',
   'userTourState.userId': 'product-tour state is per account and not worth moving',
-  'courseraLearningHoursSnapshot.userId':
-    'daily Coursera hours readings are keyed by Coursera email, not by user; the duplicate account keeps its readings. ' +
-    'Not moved today, like the other Coursera rows (see MEMBER_MERGE_PREVIEW_ONLY)',
 };
 
 /**

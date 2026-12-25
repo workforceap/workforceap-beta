@@ -212,7 +212,7 @@ export const CRON_REGISTRY: CronDef[] = [
     id: 'coursera-hours-snapshot',
     name: 'Coursera learning hours snapshot',
     description:
-      'Records each learner\'s cumulative Coursera learning hours for the Central-time day into coursera_learning_hours_snapshots, so daily study minutes can be read for the student sign-in timesheet.',
+      'Records each member\'s cumulative Coursera learning hours for the Central-time day into coursera_learning_hours_snapshots, so daily study minutes can be read for the student sign-in timesheet. Members only: no Coursera email is stored, and learners who match no member are counted, not written. Reports to error monitoring when it stops at a page limit or for time.',
     schedule: '45 4 * * *',
     scheduleLabel: 'Daily 4:45 AM UTC',
     apiPath: '/api/cron/coursera-hours-snapshot',

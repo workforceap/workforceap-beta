@@ -41,10 +41,7 @@ import { refreshMemberProgramProgressRollup } from '@/lib/member/courseProgress'
 import { invalidateLearnerProgressCacheForEmail } from '@/lib/coursera/learnerProgress';
 import { getMilestonesCrossed, trackLearningMilestoneServer } from '@/lib/analytics/track';
 import { extractGradebookCourseScoreScaled } from '@/lib/coursera/courseGradeDisplay';
-import {
-  recordLearningHoursSnapshots,
-  snapshotInputsFromGradebook,
-} from '@/lib/coursera/learningHoursSnapshot.server';
+import { recordMemberLearningHours } from '@/lib/coursera/learningHoursSnapshot.server';
 import { upsertEquivalentCourseEnrollment } from '@/lib/member/courseEnrollmentAssignment';
 import { ensureSelfServeCounselorAssigned } from '@/lib/counselor/autoAssign';
 import {
@@ -868,24 +865,17 @@ export async function syncUserFromB4B(args: {
 
   // ────────── 3.6. Today's cumulative learning-hours snapshot ──────────
   // Gradebook rows are the only Coursera source with hours. One reading per
-  // course per Central-time day; a later reading the same day keeps the
-  // larger total. The nightly cron writes the same table for every learner;
-  // this adds a fresh point whenever a single learner syncs. Non-fatal.
-  try {
-    const { inputs } = snapshotInputsFromGradebook(
-      // The gradebook query was scoped to this learner's email.
-      gradebookReports.map((row) => ({ ...row, email })),
-      (rowEmail) =>
-        rowEmail === email ? { organizationId: args.orgId, userId: args.wapUserId } : null,
-      'b4b_gradebook_user_sync',
-    );
-    await recordLearningHoursSnapshots(inputs);
-  } catch (err) {
-    console.warn(
-      `[syncUserFromB4B] learning-hours snapshot failed for user=${args.wapUserId}:`,
-      err instanceof Error ? err.message : err,
-    );
-  }
+  // course per Central-time day, keyed by this member (`args.wapUserId`, no
+  // email stored); a later reading the same day keeps the larger total. The
+  // nightly cron writes the same table for every member; this adds a fresh
+  // point whenever a single member syncs. Non-fatal.
+  // `recordMemberLearningHours` never throws and redacts any email in its warning.
+  await recordMemberLearningHours({
+    gradebookReports, // the gradebook query was scoped to this learner's email
+    email,
+    organizationId: args.orgId,
+    userId: args.wapUserId,
+  });
 
   // ────────── 4. Replay xAPI for this identity ──────────
   let xapiReplayed = 0;

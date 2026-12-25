@@ -207,6 +207,8 @@ export const POST = withApiGuc(async (
               where: { userId: id },
               data: ANONYMIZED_PROFILE_DATA,
             });
+            // The row stays, so ON DELETE CASCADE never fires: erase the study history here.
+            await db.courseraLearningHoursSnapshot.deleteMany({ where: { userId: id } });
           },
           tx,
         ),
