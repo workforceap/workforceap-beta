@@ -8,7 +8,8 @@ import { sendCourseEnrolledEmail } from '@/lib/email';
 import { maybeSendCourseKickoffEmail } from '@/lib/coursera/courseKickoff';
 import { trackEvent } from '@/lib/events/track';
 import { getActivePrograms, isProgramSlugActiveInCatalog } from '@/lib/platform/programCatalog';
-import { isMemberWioaVerified } from '@/lib/platform/trainingEnrollmentGate';
+import { loadLastWioaStaffDecision } from '@/lib/wioa/reviewSnapshot';
+import { canAssignWioaProgram } from '@/lib/platform/trainingEnrollmentGate';
 import { awardPoints } from '@/lib/member/points';
 import { invalidateMemberState } from '@/lib/member/getMemberState';
 import { cookies } from 'next/headers';
@@ -80,6 +81,7 @@ export const POST = withApiGuc(async (request: Request) => {
       select: {
         enrolledProgram: true,
         wioaReviewStatus: true,
+        organizationId: true,
         // Multi-program: the primary enrollment row is the canonical
         // assignment (resolveActiveDashboardProgram reads it first), and its
         // enrolledByAdminId tells the WIOA gate whether an admin override is
@@ -90,13 +92,24 @@ export const POST = withApiGuc(async (request: Request) => {
           select: { enrolledByAdminId: true, programSlug: true },
           take: 1,
         },
+        // WAP-165: a qualifying screening is enough to be assigned a
+        // program; counselor verification is checked at the Coursera seat.
+        applyEligibilityScreenings: { select: { qualifies: true }, take: 1 },
       },
     });
 
     if (fundingSource === 'WIOA') {
-      const gate = isMemberWioaVerified({
+      // A new screening resets the live status to pending, so the last staff
+      // decision comes from the permanent review history, in the member's
+      // own organization. A failed read throws; it is never "no decision".
+      const lastStaffDecision = existing
+        ? await loadLastWioaStaffDecision(tx, user.id, existing.organizationId)
+        : null;
+      const gate = canAssignWioaProgram({
+        lastStaffDecision,
         wioaReviewStatus: existing?.wioaReviewStatus,
         enrolledByAdminId: existing?.courseEnrollments?.[0]?.enrolledByAdminId,
+        screeningQualifies: existing?.applyEligibilityScreenings?.[0]?.qualifies,
       });
       if (!gate.ok) return { kind: 'wioa_blocked' as const, code: gate.code };
     }

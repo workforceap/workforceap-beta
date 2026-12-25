@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
   getOrg: vi.fn(),
   findUser: vi.fn(),
+  findDecision: vi.fn(),
   withTenantScope: vi.fn(),
   listUsersByEmail: vi.fn(),
   invite: vi.fn(),
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   sync: vi.fn(),
   manifest: vi.fn(),
   assignedCourses: vi.fn(),
+  programFunding: vi.fn(),
   RosterIncompleteError: class CourseraRosterIncompleteError extends Error {
     readonly code = 'COURSERA_ROSTER_INCOMPLETE';
     constructor(readonly reason: string) {
@@ -39,7 +41,10 @@ vi.mock('@/lib/content/courseraDiscoveredCatalog', () => ({
   DISCOVERED_COURSERA_PROGRAMS: { 'program-one': { courseraProgramId: 'provider-program' }, 'program-two': { courseraProgramId: 'provider-secondary' } },
 }));
 vi.mock('@/lib/content/programs', () => ({
-  getProgramBySlug: (slug: string) => ({ slug }),
+  getProgramBySlug: (slug: string) => {
+    const fundingSource = mocks.programFunding(slug) as string | undefined;
+    return fundingSource ? { slug, fundingSource } : { slug };
+  },
 }));
 vi.mock('@/lib/member/curriculumAssignment', () => ({
   getProgramCoursesForCurriculumVersion: mocks.assignedCourses,
@@ -78,6 +83,7 @@ const member = {
   fullName: 'Test Learner',
   enrolledProgram: 'program-one',
   courseraEnrollmentApproved: true,
+  wioaReviewStatus: 'verified',
   courseEnrollments: [{
     id: 'enrollment-one', programSlug: 'program-one', curriculumVersion: 'legacy-v1',
     isPrimary: true, enrolledAt: new Date('2026-08-01'),
@@ -97,7 +103,8 @@ describe('member Coursera enrollment and independent progress refresh', () => {
     mocks.getOrg.mockResolvedValue('tenant-one');
     mocks.findUser.mockResolvedValue(member);
     mocks.withTenantScope.mockImplementation(async (_org, callback) =>
-      callback({ user: { findUnique: mocks.findUser } }));
+      callback({ user: { findUnique: mocks.findUser }, wioaReviewSnapshot: { findFirst: mocks.findDecision } }));
+    mocks.findDecision.mockResolvedValue(null);
     mocks.listUsersByEmail.mockResolvedValue({ membershipProgramIds: ['provider-program'] });
     mocks.enroll.mockResolvedValue({ ok: true, status: 201, data: {} });
     mocks.invite.mockResolvedValue({ ok: true, status: 201, data: {} });
@@ -261,6 +268,121 @@ describe('member Coursera enrollment and independent progress refresh', () => {
     expect(await response.json()).toMatchObject({ code: 'NOT_APPROVED' });
     expect(mocks.listUsersByEmail).not.toHaveBeenCalled();
     expect(mocks.after).not.toHaveBeenCalled();
+  });
+
+  describe('WIOA check at the seat (WAP-165)', () => {
+    it('blocks an approved member whose WIOA review was recorded as not eligible, before any provider operation', async () => {
+      for (const wioaReviewStatus of ['not_eligible', 'needs_info']) {
+        mocks.findUser.mockResolvedValue({ ...member, wioaReviewStatus });
+        const response = await POST(request());
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({ code: 'WIOA_NOT_ELIGIBLE' });
+      }
+      expect(mocks.listUsersByEmail).not.toHaveBeenCalled();
+      expect(mocks.enroll).not.toHaveBeenCalled();
+    });
+
+    it('does not strand an approved member whose review is pending or missing', async () => {
+      for (const wioaReviewStatus of ['pending', 'in_review', null]) {
+        mocks.findUser.mockResolvedValue({ ...member, wioaReviewStatus });
+        expect((await POST(request())).status).toBe(200);
+      }
+      expect(mocks.enroll).toHaveBeenCalledTimes(3);
+    });
+
+    it('lets an admin-assigned program through as an override', async () => {
+      mocks.findUser.mockResolvedValue({
+        ...member,
+        wioaReviewStatus: 'not_eligible',
+        courseEnrollments: [{ ...member.courseEnrollments[0], enrolledByAdminId: 'admin-one' }],
+      });
+      const response = await POST(request());
+      expect(response.status).toBe(200);
+      expect(mocks.enroll).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not apply to a program funded by something other than WIOA', async () => {
+      mocks.programFunding.mockReturnValue('Grant');
+      mocks.findUser.mockResolvedValue({ ...member, wioaReviewStatus: 'not_eligible' });
+      const response = await POST(request());
+      expect(response.status).toBe(200);
+      expect(mocks.enroll).toHaveBeenCalledTimes(1);
+    });
+
+    describe('last staff decision', () => {
+      const pending = () => mocks.findUser.mockResolvedValue({ ...member, wioaReviewStatus: 'pending' });
+
+      it('blocks the seat after a staff not_eligible decision even with counselor approval and a reset (pending) status, with no Coursera call', async () => {
+        pending();
+        mocks.findDecision.mockResolvedValue({ decision: 'not_eligible' });
+        const response = await POST(request());
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({ code: 'WIOA_NOT_ELIGIBLE' });
+        expect(mocks.listUsersByEmail).not.toHaveBeenCalled();
+        expect(mocks.invite).not.toHaveBeenCalled();
+        expect(mocks.createMembership).not.toHaveBeenCalled();
+        expect(mocks.enroll).not.toHaveBeenCalled();
+      });
+
+      it('allows the seat after a needs_info decision followed by a resubmission', async () => {
+        pending();
+        mocks.findDecision.mockResolvedValue({ decision: 'needs_info' });
+        expect((await POST(request())).status).toBe(200);
+        expect(mocks.enroll).toHaveBeenCalledTimes(1);
+      });
+
+      it('allows the seat when a newer verified decision follows an earlier not_eligible one', async () => {
+        pending();
+        mocks.findDecision.mockResolvedValue({ decision: 'verified' });
+        expect((await POST(request())).status).toBe(200);
+      });
+
+      it('queries only staff decisions (pending and in_review rows cannot clear not_eligible), newest first, in the member organization', async () => {
+        pending();
+        await POST(request());
+        expect(mocks.withTenantScope).toHaveBeenCalledWith('tenant-one', expect.any(Function));
+        const args = mocks.findDecision.mock.calls[0]![0];
+        expect(args.where).toEqual({
+          userId: member.id,
+          organizationId: 'tenant-one',
+          source: 'wioa_review',
+          decision: { in: ['verified', 'not_eligible', 'needs_info'] },
+        });
+        expect(args.orderBy[0]).toEqual({ createdAt: 'desc' });
+      });
+
+      it('an admin-assigned program and a verified status are unaffected by an earlier not_eligible decision', async () => {
+        mocks.findDecision.mockResolvedValue({ decision: 'not_eligible' });
+        expect((await POST(request())).status).toBe(200);
+        mocks.findUser.mockResolvedValue({
+          ...member,
+          wioaReviewStatus: 'pending',
+          courseEnrollments: [{ ...member.courseEnrollments[0], enrolledByAdminId: 'admin-one' }],
+        });
+        expect((await POST(request())).status).toBe(200);
+      });
+
+      it('a grant-funded program does not read the review history', async () => {
+        mocks.programFunding.mockReturnValue('Grant');
+        pending();
+        mocks.findDecision.mockResolvedValue({ decision: 'not_eligible' });
+        expect((await POST(request())).status).toBe(200);
+        expect(mocks.findDecision).not.toHaveBeenCalled();
+      });
+
+      it('a failed history read returns an error with no Coursera call', async () => {
+        pending();
+        mocks.findDecision.mockRejectedValue(new Error('db down'));
+        const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const response = await POST(request());
+        errSpy.mockRestore();
+        expect(response.status).toBe(500);
+        expect(mocks.listUsersByEmail).not.toHaveBeenCalled();
+        expect(mocks.invite).not.toHaveBeenCalled();
+        expect(mocks.createMembership).not.toHaveBeenCalled();
+        expect(mocks.enroll).not.toHaveBeenCalled();
+      });
+    });
   });
 
   it('leaves the approved curriculum validation gate in place', async () => {
