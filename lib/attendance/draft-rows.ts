@@ -13,3 +13,23 @@ export function buildDraftRows(rows: DraftRowInput[]): DraftRowPayload[] {
     return { date: r.date, minutes: Number(raw) };
   });
 }
+
+export type LabRowInput = { date: string; lab: string };
+export type LabRowPayload = { date: string; hours: number };
+
+/**
+ * Lab line for the student timesheet. A blank Lab field means no Lab hours that day and is
+ * left out; anything else must be hours in quarter-hour steps from 0 to 24.
+ */
+export function buildLabRows(rows: LabRowInput[]): LabRowPayload[] {
+  const out: LabRowPayload[] = [];
+  rows.forEach((r, i) => {
+    const raw = r.lab.trim();
+    if (!raw) return;
+    if (!/^\d+(\.\d{1,2})?$/.test(raw)) throw new Error(`Row ${i + 1}: enter Lab hours as a number, like 1 or 1.5.`);
+    const hours = Number(raw);
+    if (hours > 24 || !Number.isInteger(hours * 4)) throw new Error(`Row ${i + 1}: Lab hours go in quarter hours, from 0 to 24.`);
+    out.push({ date: r.date, hours });
+  });
+  return out;
+}

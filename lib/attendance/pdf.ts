@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { digest, DRAFT_RULE, TEMPLATE_VERSION, ESTIMATE_NOTICE, REPORTING_TIMEZONE, type Day, type SheetKind } from './evidence';
 import { programCourseEstimate } from './coursera-estimate';
+import type { TimesheetDay } from './coursera-daily';
 
 export type AttendanceSnapshot = {
   schemaVersion: 1;
@@ -14,6 +15,12 @@ export type AttendanceSnapshot = {
   days: Day[];
   /** Stored Coursera progress. Cumulative estimates only: never daily attendance. */
   coursera?: { coursesCompleted: number; coursesTotal: number | null; overallProgress: number | null; learningHours: number | null } | null;
+  /**
+   * Student daily timesheet: Coursera time per day from nightly readings, rounded up to the
+   * next hour, plus the Lab line. Absent on drafts made without readings. Never attendance
+   * evidence: it does not feed actualMinutes or the P code.
+   */
+  timesheet?: TimesheetDay[] | null;
 };
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -58,6 +65,7 @@ export async function renderAttendancePdf(snapshot: AttendanceSnapshot): Promise
   if (snapshot.kind === 'weekly') drawWeekly(pdf, snapshot, font, bold, logo!);
   else if (snapshot.kind === 'yearly') drawYearly(pdf, snapshot, font, bold, logo!);
   else drawMonthly(pdf, snapshot, font, bold);
+  if (snapshot.timesheet && snapshot.timesheet.length > 0) drawTimesheet(pdf, snapshot, snapshot.timesheet, font, bold);
   return pdf.save();
 }
 
@@ -213,6 +221,64 @@ function drawWeekly(pdf: PDFDocument, snapshot: AttendanceSnapshot, font: PDFFon
   pen.text(pen.fit(legal, 620, 6), MARGIN, 96, 6);
   pen.text('10_Training Attendance Sheet.v10.20.20', 560, 84, 6);
   drawDraftFooter(pen, snapshot);
+}
+
+const TIMESHEET_DAYS_PER_PAGE = 16;
+
+/**
+ * Student daily timesheet, portrait: one row per day with Date, Hrs (Coursera, rounded up
+ * to the next whole hour) and Lab (hours the student adds). Long periods continue on more pages.
+ */
+function drawTimesheet(pdf: PDFDocument, snapshot: AttendanceSnapshot, days: TimesheetDay[], font: PDFFont, bold: PDFFont) {
+  const ink = rgb(0, 0, 0);
+  const pages = Math.ceil(days.length / TIMESHEET_DAYS_PER_PAGE);
+  let courseraTotal = 0;
+  let labTotal = 0;
+  for (const day of days) {
+    courseraTotal += day.courseraHours ?? 0;
+    labTotal += day.labHours ?? 0;
+  }
+  for (let p = 0; p < pages; p++) {
+    const pen = penFor(pdf, font, bold, [612, 792]);
+    const { page } = pen;
+    pen.text('DRAFT', 520, 750, 14, true);
+    pen.text('Student Daily Timesheet', MARGIN, 750, 16, true);
+    pen.text('not WFS approved; not institutionally approved', MARGIN, 736, 8, true);
+    pen.text(`Name: ${snapshot.profile.name}`, MARGIN, 714, 10);
+    pen.text(pen.fit(`Class: ${snapshot.enrollment.program}`, 540, 10), MARGIN, 698, 10);
+    pen.text(`Dates: ${snapshot.academicLabel}`, MARGIN, 682, 10);
+    if (pages > 1) pen.text(`Page ${p + 1} of ${pages}`, 500, 682, 8);
+
+    const cols = [
+      { label: 'Date', x: MARGIN },
+      { label: 'Hrs (Coursera)', x: 220 },
+      { label: 'Lab', x: 360 },
+      { label: 'Note', x: 430 },
+    ];
+    const headerY = 656;
+    page.drawRectangle({ x: MARGIN, y: headerY - 6, width: 540, height: 18, borderWidth: 0.6, color: rgb(0.93, 0.93, 0.93), borderColor: ink });
+    for (const col of cols) pen.text(col.label, col.x + 4, headerY, 9, true);
+    const slice = days.slice(p * TIMESHEET_DAYS_PER_PAGE, (p + 1) * TIMESHEET_DAYS_PER_PAGE);
+    slice.forEach((day, i) => {
+      const rowY = 630 - i * 26;
+      page.drawRectangle({ x: MARGIN, y: rowY - 8, width: 540, height: 26, borderWidth: 0.4, borderColor: ink });
+      for (const col of cols.slice(1)) page.drawLine({ start: { x: col.x - 4, y: rowY - 8 }, end: { x: col.x - 4, y: rowY + 18 }, thickness: 0.4, color: ink });
+      const weekday = WEEKDAYS[(utcDate(day.date).getUTCDay() + 6) % 7].slice(0, 3);
+      pen.text(`${weekday} ${day.date}`, cols[0].x + 4, rowY, 9);
+      if (day.courseraHours !== null) pen.text(String(day.courseraHours), cols[1].x + 4, rowY, 9);
+      if (day.labHours !== null) pen.text(String(day.labHours), cols[2].x + 4, rowY, 9);
+      const notes = [day.incomplete ? 'some courses not read' : '', day.spansGap ? 'covers missed nights' : ''].filter(Boolean).join('; ');
+      if (notes) pen.text(pen.fit(notes, 130, 7), cols[3].x + 4, rowY, 7);
+    });
+    if (p === pages - 1) {
+      const y = 630 - slice.length * 26 - 14;
+      pen.text(`Total Hrs (Coursera): ${courseraTotal}`, MARGIN, y, 9, true);
+      pen.text(`Total Lab: ${labTotal}`, 220, y, 9, true);
+      pen.text(pen.fit('Hrs: Coursera time from nightly readings, rounded up to the next whole hour. Blank means no reading that day, not zero.', 540, 7), MARGIN, y - 14, 7);
+      pen.text(pen.fit('Lab: hours added for study outside Coursera.', 540, 7), MARGIN, y - 24, 7);
+    }
+    drawDraftFooter(pen, snapshot);
+  }
 }
 
 function box(page: Pen['page'], x: number, y: number) {
