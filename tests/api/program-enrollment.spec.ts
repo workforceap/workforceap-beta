@@ -43,12 +43,15 @@ vi.mock('@/lib/db/prisma', () => {
   const courseProgress = {
     findMany: vi.fn(),
   };
+  const wioaReviewSnapshot = {
+    findFirst: vi.fn(async () => null),
+  };
   const $transaction = vi.fn(async (arg: any) => {
     const { prisma } = await import('@/lib/db/prisma');
     return typeof arg === 'function' ? arg(prisma) : Promise.all(arg);
   });
   const $executeRaw = vi.fn(async () => 0);
-  return { prisma: { user, courseEnrollment, courseProgress, $transaction, $executeRaw } };
+  return { prisma: { user, courseEnrollment, courseProgress, wioaReviewSnapshot, $transaction, $executeRaw } };
 });
 
 vi.mock('@/lib/platform/programCatalog', () => ({
@@ -57,7 +60,7 @@ vi.mock('@/lib/platform/programCatalog', () => ({
 }));
 
 vi.mock('@/lib/platform/trainingEnrollmentGate', () => ({
-  isMemberWioaVerified: vi.fn(() => ({ ok: true })),
+  canAssignWioaProgram: vi.fn(() => ({ ok: true })),
 }));
 
 vi.mock('@/lib/notifications/partner-notify', () => ({
@@ -83,7 +86,7 @@ import { GET as getEnrollment } from '@/app/api/member/enrollments/[id]/route';
 import { prisma } from '@/lib/db/prisma';
 import { getUser } from '@/lib/auth/server';
 import { getActivePrograms } from '@/lib/platform/programCatalog';
-import { isMemberWioaVerified } from '@/lib/platform/trainingEnrollmentGate';
+import { canAssignWioaProgram } from '@/lib/platform/trainingEnrollmentGate';
 import { NextRequest, after } from 'next/server';
 import { sendCourseEnrolledEmail } from '@/lib/email';
 
@@ -122,6 +125,7 @@ describe('POST /api/member/enroll', () => {
       id: UUIDS.user,
       enrolledProgram: null,
       wioaReviewStatus: 'verified',
+      organizationId: UUIDS.org,
       courseEnrollments: [],
     } as any);
     vi.mocked(prisma.user.update).mockResolvedValue({
@@ -151,6 +155,7 @@ describe('POST /api/member/enroll', () => {
       id: UUIDS.user,
       enrolledProgram: null,
       wioaReviewStatus: 'verified',
+      organizationId: UUIDS.org,
       courseEnrollments: [],
     } as any);
     vi.mocked(prisma.user.update).mockResolvedValue({
@@ -216,6 +221,7 @@ describe('POST /api/member/enroll', () => {
       id: UUIDS.user,
       enrolledProgram: null,
       wioaReviewStatus: null,
+      organizationId: UUIDS.org,
       courseEnrollments: [],
     } as any);
     vi.mocked(prisma.user.update).mockResolvedValue({
@@ -229,7 +235,7 @@ describe('POST /api/member/enroll', () => {
       programSlug: 'digital-literacy-empowerment-class',
       isPrimary: true,
     } as any);
-    vi.mocked(isMemberWioaVerified).mockReturnValue({ ok: false, code: 'WIOA_NOT_STARTED' });
+    vi.mocked(canAssignWioaProgram).mockReturnValue({ ok: false, code: 'WIOA_NOT_STARTED' });
 
     const res = await enrollPost(
       makePostRequest({ programSlug: 'digital-literacy-empowerment-class' })
@@ -239,7 +245,7 @@ describe('POST /api/member/enroll', () => {
       ok: true,
       programSlug: 'digital-literacy-empowerment-class',
     });
-    expect(isMemberWioaVerified).not.toHaveBeenCalled();
+    expect(canAssignWioaProgram).not.toHaveBeenCalled();
   });
 
   it('still WIOA-gates WIOA-funded programs', async () => {
@@ -255,14 +261,39 @@ describe('POST /api/member/enroll', () => {
       id: UUIDS.user,
       enrolledProgram: null,
       wioaReviewStatus: null,
+      organizationId: UUIDS.org,
       courseEnrollments: [],
     } as any);
-    vi.mocked(isMemberWioaVerified).mockReturnValue({ ok: false, code: 'WIOA_NOT_STARTED' });
+    vi.mocked(canAssignWioaProgram).mockReturnValue({ ok: false, code: 'WIOA_NOT_STARTED' });
 
     const res = await enrollPost(makePostRequest({ programSlug: 'tech-support' }));
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ code: 'WIOA_NOT_STARTED' });
-    expect(isMemberWioaVerified).toHaveBeenCalled();
+    expect(canAssignWioaProgram).toHaveBeenCalled();
+  });
+
+  it('passes the qualifying screening to the program-assignment gate (WAP-165)', async () => {
+    vi.mocked(getUser).mockResolvedValue({ id: UUIDS.user, email: 'user@example.com' } as any);
+    vi.mocked(getActivePrograms).mockResolvedValue([
+      { slug: 'tech-support', name: 'Tech Support', static: { title: 'Tech Support', fundingSource: 'WIOA' } },
+    ] as any);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      id: UUIDS.user,
+      enrolledProgram: null,
+      wioaReviewStatus: 'pending',
+      organizationId: UUIDS.org,
+      courseEnrollments: [],
+      applyEligibilityScreenings: [{ qualifies: true }],
+    } as any);
+    vi.mocked(canAssignWioaProgram).mockReturnValue({ ok: false, code: 'WIOA_PENDING' });
+
+    await enrollPost(makePostRequest({ programSlug: 'tech-support' }));
+    expect(canAssignWioaProgram).toHaveBeenCalledWith({
+      wioaReviewStatus: 'pending',
+      enrolledByAdminId: undefined,
+      lastStaffDecision: null,
+      screeningQualifies: true,
+    });
   });
 
   describe('idempotency and the NULL-pointer primary row (T02)', () => {
@@ -281,6 +312,7 @@ describe('POST /api/member/enroll', () => {
         id: UUIDS.user,
         enrolledProgram: args.pointer,
         wioaReviewStatus: 'verified',
+        organizationId: UUIDS.org,
         courseEnrollments: args.primarySlug
           ? [{ enrolledByAdminId: null, programSlug: args.primarySlug }]
           : [],
@@ -290,7 +322,7 @@ describe('POST /api/member/enroll', () => {
     beforeEach(() => {
       vi.mocked(getUser).mockResolvedValue({ id: UUIDS.user, email: 'user@example.com' } as any);
       vi.mocked(getActivePrograms).mockResolvedValue(PROGRAMS as any);
-      vi.mocked(isMemberWioaVerified).mockReturnValue({ ok: true } as any);
+      vi.mocked(canAssignWioaProgram).mockReturnValue({ ok: true } as any);
       vi.mocked(prisma.user.update).mockResolvedValue({
         email: 'user@example.com',
         fullName: 'Test User',
@@ -459,6 +491,130 @@ describe('POST /api/member/enroll', () => {
       expect(prisma.user.update).toHaveBeenCalledTimes(1);
       expect(prisma.courseEnrollment.upsert).toHaveBeenCalledTimes(1);
       expect(after).toHaveBeenCalled();
+    });
+  });
+
+  describe('last staff decision at program assignment', () => {
+    const WIOA_PROGRAMS = [
+      { slug: 'tech-support', name: 'Tech Support', static: { title: 'Tech Support', fundingSource: 'WIOA' } },
+    ];
+    const GRANT_PROGRAMS = [
+      { slug: 'digital-literacy-empowerment-class', name: 'Digital Literacy', static: { title: 'Digital Literacy', fundingSource: 'Grant' } },
+    ];
+
+    function pendingMember(courseEnrollments: unknown[] = []) {
+      return {
+        id: UUIDS.user,
+        enrolledProgram: null,
+        wioaReviewStatus: 'pending',
+        organizationId: UUIDS.org,
+        courseEnrollments,
+        applyEligibilityScreenings: [{ qualifies: true }],
+      } as any;
+    }
+
+    beforeEach(async () => {
+      const actual = await vi.importActual<typeof import('@/lib/platform/trainingEnrollmentGate')>(
+        '@/lib/platform/trainingEnrollmentGate',
+      );
+      vi.mocked(canAssignWioaProgram).mockImplementation(actual.canAssignWioaProgram);
+      vi.mocked(getUser).mockResolvedValue({ id: UUIDS.user, email: 'user@example.com' } as any);
+      vi.mocked(getActivePrograms).mockResolvedValue(WIOA_PROGRAMS as any);
+      vi.mocked(prisma.wioaReviewSnapshot.findFirst).mockReset();
+      vi.mocked(prisma.wioaReviewSnapshot.findFirst).mockResolvedValue(null as any);
+      vi.mocked(prisma.user.update).mockReset();
+      vi.mocked(prisma.user.update).mockResolvedValue({
+        email: 'user@example.com',
+        fullName: 'Test User',
+        organizationId: UUIDS.org,
+      } as any);
+      vi.mocked(prisma.courseEnrollment.upsert).mockResolvedValue({
+        id: UUIDS.enrollment,
+        userId: UUIDS.user,
+        programSlug: 'tech-support',
+        isPrimary: true,
+      } as any);
+    });
+
+    it('blocks assignment after a staff not_eligible decision even though a new screening reset the status to pending', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(pendingMember());
+      vi.mocked(prisma.wioaReviewSnapshot.findFirst).mockResolvedValue({ decision: 'not_eligible' } as any);
+
+      const res = await enrollPost(makePostRequest({ programSlug: 'tech-support' }));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: 'WIOA_NOT_ELIGIBLE' });
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.courseEnrollment.upsert).not.toHaveBeenCalled();
+    });
+
+    it('allows assignment after a needs_info decision followed by a qualifying resubmission', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(pendingMember());
+      vi.mocked(prisma.wioaReviewSnapshot.findFirst).mockResolvedValue({ decision: 'needs_info' } as any);
+
+      const res = await enrollPost(makePostRequest({ programSlug: 'tech-support' }));
+      expect(res.status).toBe(200);
+    });
+
+    it('allows assignment when the latest staff decision is verified', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(pendingMember());
+      vi.mocked(prisma.wioaReviewSnapshot.findFirst).mockResolvedValue({ decision: 'verified' } as any);
+
+      const res = await enrollPost(makePostRequest({ programSlug: 'tech-support' }));
+      expect(res.status).toBe(200);
+    });
+
+    it('allows assignment when staff never decided', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(pendingMember());
+
+      const res = await enrollPost(makePostRequest({ programSlug: 'tech-support' }));
+      expect(res.status).toBe(200);
+    });
+
+    it('reads only staff decisions (not pending or in_review rows), newest first, in the member organization', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(pendingMember());
+
+      await enrollPost(makePostRequest({ programSlug: 'tech-support' }));
+      expect(prisma.wioaReviewSnapshot.findFirst).toHaveBeenCalledTimes(1);
+      const args = vi.mocked(prisma.wioaReviewSnapshot.findFirst).mock.calls[0][0] as any;
+      expect(args.where).toEqual({
+        userId: UUIDS.user,
+        organizationId: UUIDS.org,
+        source: 'wioa_review',
+        decision: { in: ['verified', 'not_eligible', 'needs_info'] },
+      });
+      expect(args.orderBy[0]).toEqual({ createdAt: 'desc' });
+    });
+
+    it('an admin-assigned member is unaffected by an earlier not_eligible decision', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(
+        pendingMember([{ enrolledByAdminId: 'admin-1', programSlug: 'tech-support' }]),
+      );
+      vi.mocked(prisma.wioaReviewSnapshot.findFirst).mockResolvedValue({ decision: 'not_eligible' } as any);
+
+      const res = await enrollPost(makePostRequest({ programSlug: 'tech-support' }));
+      expect(res.status).toBe(200);
+    });
+
+    it('a grant-funded program does not read the review history', async () => {
+      vi.mocked(getActivePrograms).mockResolvedValue(GRANT_PROGRAMS as any);
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(pendingMember());
+      vi.mocked(prisma.wioaReviewSnapshot.findFirst).mockResolvedValue({ decision: 'not_eligible' } as any);
+
+      const res = await enrollPost(makePostRequest({ programSlug: 'digital-literacy-empowerment-class' }));
+      expect(res.status).toBe(200);
+      expect(prisma.wioaReviewSnapshot.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('a failed history read returns an error and writes no enrollment', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(pendingMember());
+      vi.mocked(prisma.wioaReviewSnapshot.findFirst).mockRejectedValue(new Error('db down'));
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const res = await enrollPost(makePostRequest({ programSlug: 'tech-support' }));
+      errSpy.mockRestore();
+      expect(res.status).toBe(500);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.courseEnrollment.upsert).not.toHaveBeenCalled();
     });
   });
 });

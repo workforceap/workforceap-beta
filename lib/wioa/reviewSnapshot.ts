@@ -166,3 +166,31 @@ export async function loadWioaReviewSnapshots(
     orderBy: { createdAt: 'desc' },
   });
 }
+
+const STAFF_DECISIONS = ['verified', 'not_eligible', 'needs_info'] as const;
+
+/**
+ * The most recent staff decision recorded for a member: `verified`,
+ * `not_eligible` or `needs_info`, or null when staff never decided.
+ * `pending` / `in_review` rows are queue states, not decisions, and are
+ * ignored. Resubmitting a screening resets the live status to `pending`, so
+ * the enrollment gates read this to remember a `not_eligible` decision.
+ * Errors propagate: a failed read must never be treated as "no decision".
+ */
+export async function loadLastWioaStaffDecision(
+  db: Pick<Prisma.TransactionClient, 'wioaReviewSnapshot'>,
+  userId: string,
+  organizationId: string,
+): Promise<string | null> {
+  const row = await db.wioaReviewSnapshot.findFirst({
+    where: {
+      userId,
+      organizationId,
+      source: 'wioa_review',
+      decision: { in: [...STAFF_DECISIONS] },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { decision: true },
+  });
+  return row?.decision ?? null;
+}
