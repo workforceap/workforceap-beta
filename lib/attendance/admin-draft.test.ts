@@ -167,3 +167,44 @@ test('synthetic route stays 404 when flag is off or VERCEL_ENV=production', asyn
     Object.assign(process.env, saved);
   }
 });
+
+test('with nightly readings the draft adds a student timesheet: Coursera hours rounded up and a Lab line', async () => {
+  const asked: Array<[string, string, string, string]> = [];
+  const res = await handleAdminDraftPdf('POST', body({ lab: [{ date: '2026-11-10', hours: 1 }] }), {
+    ...deps(),
+    loadCourseraReadings: async (orgId, memberId, from, to) => {
+      asked.push([orgId, memberId, from, to]);
+      return [
+        { courseraCourseId: 'c1', snapshotDate: '2026-11-08', learningHours: 1 },
+        { courseraCourseId: 'c1', snapshotDate: '2026-11-09', learningHours: 3.17 }, // +130 min
+        { courseraCourseId: 'c1', snapshotDate: '2026-11-10', learningHours: 3.17 }, // +0
+      ];
+    },
+  });
+  assert.equal(res.status, 200);
+  if (!('pdf' in res)) return;
+  // The week of 2026-11-09 starts Monday 11-09; the baseline is the day before.
+  assert.deepEqual(asked, [[ORG, STUDENT, '2026-11-08', '2026-11-15']]);
+  const text = await pdfText(res.pdf);
+  assert.match(text, /Student Daily Timesheet/);
+  assert.match(text, /Mon 2026-11-09\s+3/); // 2 h 10 min prints 3
+  assert.match(text, /Tue 2026-11-10\s+0\s+1/); // no Coursera time, 1 Lab hour
+  assert.match(text, /Total Hrs \(Coursera\): 3/);
+  assert.match(text, /Total Lab: 1/);
+});
+
+test('without a readings loader or Lab entries there is no timesheet page', async () => {
+  const res = await handleAdminDraftPdf('POST', body(), deps());
+  assert.equal(res.status, 200);
+  if (!('pdf' in res)) return;
+  assert.doesNotMatch(await pdfText(res.pdf), /Student Daily Timesheet/);
+});
+
+test('Lab entries outside the period, repeated or out of range never make a PDF', async () => {
+  const outside = await handleAdminDraftPdf('POST', body({ lab: [{ date: '2026-12-01', hours: 1 }] }), deps());
+  assert.equal(outside.status, 422);
+  const twice = await handleAdminDraftPdf('POST', body({ lab: [{ date: '2026-11-10', hours: 1 }, { date: '2026-11-10', hours: 2 }] }), deps());
+  assert.equal(twice.status, 422);
+  assert.equal((await handleAdminDraftPdf('POST', body({ lab: [{ date: '2026-11-10', hours: 25 }] }), deps())).status, 400);
+  assert.equal((await handleAdminDraftPdf('POST', body({ lab: [{ date: '2026-11-10', hours: 0.3 }] }), deps())).status, 400);
+});

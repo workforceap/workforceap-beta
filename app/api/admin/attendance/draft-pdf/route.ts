@@ -11,7 +11,8 @@ export const dynamic = 'force-dynamic';
 
 /**
  * Admin-only, organization-scoped draft attendance PDF returned inline.
- * Read-only: one enrollment read, no database write, no storage write.
+ * Read-only: one enrollment read, one read of the member's nightly Coursera readings for the
+ * period, no database write, no storage write.
  * An admin role in the actor's own organization maps to `attendance:admin`.
  */
 async function _POST(request: Request) {
@@ -51,6 +52,18 @@ async function _POST(request: Request) {
         configuredInstructorId: null,
         sourceMappings: [],
       };
+    }),
+    loadCourseraReadings: (organizationId, memberId, fromDate, toDate) => withTenantScope(organizationId, async (db) => {
+      const rows = await db.courseraLearningHoursSnapshot.findMany({
+        where: { organizationId, userId: memberId, snapshotDate: { gte: new Date(`${fromDate}T00:00:00Z`), lte: new Date(`${toDate}T00:00:00Z`) } },
+        select: { courseraCourseId: true, snapshotDate: true, learningHours: true },
+        take: 5000,
+      });
+      return rows.map((row) => ({
+        courseraCourseId: row.courseraCourseId,
+        snapshotDate: row.snapshotDate.toISOString().slice(0, 10),
+        learningHours: Number(row.learningHours),
+      }));
     }),
   });
   const headers = { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' };
