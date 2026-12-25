@@ -1,7 +1,7 @@
 # Incident Response Plan
 
 **Project:** WorkforceAP  
-**Last Updated:** 2026-05-13  
+**Last Updated:** 2026-12-24  
 **Audience:** Engineers, DevOps, leadership, security reviewers  
 **Purpose:** Define roles, procedures, and runbooks for handling security incidents and production outages.
 
@@ -27,6 +27,18 @@
 | Communications | TBD | TBD | — |
 | Legal / Compliance | TBD | TBD | — |
 
+Three of the four roles are still unassigned. Until they are, the Incident Commander covers them.
+
+### If you see something (all staff)
+
+You do not need to be sure, and you do not need to be technical.
+
+1. Tell the Incident Commander straight away, by phone or direct message, not only by email. Say what you saw and when.
+2. Do not investigate on your own, and do not sign in to the affected account.
+3. Do not paste logs, screenshots or exports that contain member information into chat tools, AI tools or personal accounts. Share them only with the Incident Commander.
+4. Do not describe it in a GitHub issue or pull request. This repository is public.
+5. Keep using the portal as normal unless you are told to stop.
+
 **External contacts:**
 - Supabase support: https://supabase.com/dashboard/support
 - Vercel support: https://vercel.com/help
@@ -42,6 +54,7 @@
 - Health endpoint monitoring (`/api/health`)
 - Vercel alerting (build failures, edge errors)
 - Manual reports (members, staff, partners)
+- Supabase Auth audit logs (Authentication → Audit Logs): sign-ins, second-factor attempts and new factor enrollments
 - Automated security scanning (future: Snyk, Dependabot)
 
 ### 2. Triage
@@ -160,7 +173,7 @@ Your data: <confirmation of whether partner data was affected>
 2. **Containment (15–60 min):**
    - Rotate all secrets (see Secret Rotation Runbook)
    - Force password reset for affected user accounts
-   - Revoke all active sessions (`supabase.auth.admin.signOut`)
+   - End the affected accounts' sessions (see "Compromised Staff Account", steps 3 and 4; `supabase.auth.admin.signOut` needs the user's own token, so a responder cannot use it)
    - Enable emergency rate limiting
 
 3. **Investigation (1–4 hours):**
@@ -177,6 +190,57 @@ Your data: <confirmation of whether partner data was affected>
 5. **Recovery:**
    - Re-enable services after fix verified
    - Monitor for 48 hours
+
+---
+
+### Runbook: Compromised Staff Account
+
+Use this when a counselor or admin account may be in someone else's hands: sign-ins the person did not make, a second-factor prompt they did not trigger, a factor they did not enroll, exports or changes they do not recognize, or a report of a phished password.
+
+**Severity:** SEV1 ("unauthorized admin access"), 15-minute response, for counselor accounts as well as admins.
+
+**This repository is public.** Names, evidence, account IDs and anything learned about a weakness go in the Incident Commander's private responder notes, never in this file, an issue or a pull request.
+
+Work in this order. Step 4 deletes records that step 3 saves, and step 8 must not happen before step 6.
+
+1. **Tell the Incident Commander (0–5 min).** Do not wait for proof.
+
+2. **Lock the account (0–15 min).** A super admin opens `/admin/users` and uses **Delete** on the account. This is a reversible suspension, not an erasure.
+   - Check that it worked: in Supabase → Authentication → Users, the account should show as banned. If Delete returned an error, try it again and check once more.
+   - If no other super admin is available, or the account is the only super admin, ban the user directly in Supabase → Authentication → Users and go straight on to steps 3 and 4. In that case the app does not know the account is locked, so step 4 is what ends its access.
+   - A suspended account is permanently removed after the retention period (`DELETED_ACCOUNT_RETENTION_DAYS`, 30 days). Restore it or finish collecting evidence before then.
+
+3. **Save the evidence that will not last (right after the lock).** Keep it in the private notes.
+   - Sessions, including IP address and device: `select id, created_at, updated_at, ip, user_agent from auth.sessions where user_id = '<user id>';`
+   - Enrolled second factors: `select id, friendly_name, factor_type, status, created_at from auth.mfa_factors where user_id = '<user id>';`
+   - Vercel request logs for the period. They are kept for a short time only, so export them now.
+   - Supabase → Authentication → Audit Logs, filtered to the user. An empty result is not proof that nothing happened.
+
+4. **End its sessions.** Locking does not revoke tokens that were already issued.
+   - Supabase → SQL Editor: `delete from auth.sessions where user_id = '<user id>';`
+   - A token issued before that may keep working against Supabase directly until it expires, one hour by default.
+
+5. **Check the second factor.** Remove any factor the person does not recognize. If the attacker may have passed the second factor on their own device, rotate `AUTH_TRUST_COOKIE_SECRET` in Vercel and redeploy. Every staff member then enters a code again at their next sign-in.
+
+6. **Replace the password while the account is still locked.** Restoring an account does not change its password, so the old one would work again. An engineer sets a long random password with the Supabase admin API (`auth.admin.updateUserById`) and does not share it with anyone.
+
+7. **Find out what the account did.**
+   - `select * from audit_logs where actor_user_id = '<user id>' or actor_email_snapshot ilike '<their email>' order by created_at desc;`
+   - Look for exports, changes to other accounts, password resets and counselor changes.
+   - `/admin/audit-logs?ui=legacy` (super admin) shows the account's recent sign-ins and portal activity.
+   - Not every read or export leaves a record. Unless you can show otherwise, assume that everything the account could open was read.
+
+8. **Give the account back to its owner.** Only after steps 2–7.
+   - Confirm with the person by phone or in person, not by email. Make sure their mailbox is safe first, because the reset email goes there.
+   - Unlock it the way it was locked. If you used Delete, restore it from `/admin/users/deleted`. If you only banned it in Supabase, remove the ban in Authentication → Users; the app has nothing to restore.
+   - Send a password reset, and have them set up a new second factor while you watch it appear in Supabase.
+   - Ask whether they reused the password anywhere and whether they approved a prompt they did not start.
+
+9. **Cover their work.** Locking a counselor does not move their caseload. If the account stays locked past the end of the day, reassign the members.
+
+10. **Notify.** Follow "Suspected Data Breach", step 4. Legal counsel within 24 hours if member information was within reach; affected members within 72 hours; partners and funders as their agreements require.
+
+11. **Afterwards.** Post-mortem within 48 hours. Record what slowed the response in the private notes.
 
 ---
 
@@ -338,3 +402,4 @@ SEV1:      Engineer → Incident Commander + Legal → Contain → Fix → Discl
 | Date | Change |
 |------|--------|
 | 2026-05-13 | Initial incident response plan — created to address SEC-BLOCK-006 |
+| 2026-12-24 | Added the compromised staff account runbook and the "If you see something" steps for all staff. Corrected the session-revocation step, which could not be carried out as written. Roles marked TBD are still unassigned. |
