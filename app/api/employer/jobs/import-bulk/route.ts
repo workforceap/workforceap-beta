@@ -22,6 +22,7 @@ import { collectDraftInputsFromPageText, type ImportedDraftInput } from '@/lib/e
 import { checkEmployerJobImportRateLimit } from '@/lib/rate-limit';
 import { recordWorkflowDiagnostic } from '@/lib/diagnostics';
 import { trackEvent } from '@/lib/events/track';
+import { assertPublicHttpUrl, UnsafeUrlError } from '@/lib/http/safeOutboundFetch';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 
@@ -128,6 +129,20 @@ async function parseSingleJobUrl(url: string): Promise<{ extracted: ParsedJob; p
     const parsed = bulkSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.errors[0]?.message ?? 'Invalid body' }, { status: 400 });
+    }
+
+    try {
+      if (parsed.data.jobUrls?.length) {
+        parsed.data.jobUrls = parsed.data.jobUrls.map((u) => assertPublicHttpUrl(u).toString());
+      }
+      if (parsed.data.careersPageUrl) {
+        parsed.data.careersPageUrl = assertPublicHttpUrl(parsed.data.careersPageUrl).toString();
+      }
+    } catch (err) {
+      if (err instanceof UnsafeUrlError) {
+        return NextResponse.json({ error: 'Provide a valid public job posting URL.' }, { status: 400 });
+      }
+      throw err;
     }
 
     const created: { id: string; title: string; provider?: string }[] = [];

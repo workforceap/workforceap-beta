@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { auditLog } from '@/lib/audit';
 import { logAuditEvent } from '@/lib/audit/log';
+import { isHttpOrHttpsUrl } from '@/lib/validation/safeHttpUrl';
 
 const updateSchema = z.object({
   company: z.string().min(1).max(200).optional(),
@@ -16,7 +17,7 @@ const updateSchema = z.object({
   status: z.enum(['SAVED', 'APPLIED', 'PHONE_SCREEN', 'INTERVIEWING', 'OFFER', 'ACCEPTED', 'REJECTED']).optional(),
   appliedAt: z.string().optional().nullable(),
   notes: z.string().max(2000).optional().nullable(),
-  url: z.string().url().optional().nullable().or(z.literal('')),
+  url: z.string().refine((v) => v === '' || isHttpOrHttpsUrl(v), 'Enter a valid http(s) URL').optional().nullable(),
 });async function _PATCH(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }

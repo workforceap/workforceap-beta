@@ -11,6 +11,7 @@ import { invalidateJobListings } from '@/lib/jobs/listingCache';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { auditLog } from '@/lib/audit';
 import { logAuditEvent } from '@/lib/audit/log';
+import { isHttpOrHttpsUrl } from '@/lib/validation/safeHttpUrl';
 
 const jobUpdateSchema = z.object({
   title: z.string().min(1).max(200).optional(),
@@ -20,7 +21,7 @@ const jobUpdateSchema = z.object({
   salaryMin: z.number().int().min(0).optional().nullable(),
   salaryMax: z.number().int().min(0).optional().nullable(),
   description: z.string().min(1).max(10000).optional(),
-  sourceUrl: z.string().url().optional().nullable(),
+  sourceUrl: z.string().refine((v) => isHttpOrHttpsUrl(v), 'Enter a valid http(s) URL').optional().nullable(),
   importProvider: z.string().max(100).optional().nullable(),
   importMethod: z.string().max(100).optional().nullable(),
   requirements: z.array(z.string().max(500)).max(50).optional(),

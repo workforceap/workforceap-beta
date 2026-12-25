@@ -7,7 +7,7 @@
  */
 
 import { sanitizeScrapedJobText } from '@/lib/ai/parseJob';
-import { safeFetch, UnsafeUrlError } from '@/lib/http/safeOutboundFetch';
+import { assertPublicHttpUrl, safeFetch, UnsafeUrlError } from '@/lib/http/safeOutboundFetch';
 
 export interface ATSJob {
   title: string;
@@ -474,6 +474,13 @@ export type FetchPageError = {
 };
 
 async function fetchWithFirecrawl(url: string, options?: { waitFor?: number }): Promise<{ text: string } | null> {
+  try {
+    url = assertPublicHttpUrl(url).toString();
+  } catch (err) {
+    if (err instanceof UnsafeUrlError) return null;
+    throw err;
+  }
+
   const apiKey = process.env.FIRECRAWL_API_KEY;
   if (!apiKey) {
     console.warn('[Firecrawl] FIRECRAWL_API_KEY not set — skipping scrape (use paste or direct job URLs)');
