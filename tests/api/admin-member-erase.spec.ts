@@ -48,12 +48,14 @@ const remove = vi.fn();
 const agreementUpdateMany = vi.fn();
 const queryRaw = vi.fn();
 const profileUpdateMany = vi.fn();
+const snapshotDeleteMany = vi.fn();
 
 vi.mock('@/lib/tenant/withTenantScope', () => ({
   withTenantScope: vi.fn((_orgId: string, fn: (db: unknown) => Promise<unknown>) =>
     fn({
       user: { findFirst, update, delete: remove },
       profile: { updateMany: profileUpdateMany },
+      courseraLearningHoursSnapshot: { deleteMany: snapshotDeleteMany },
       $queryRaw: queryRaw,
       enrollmentAgreementSubmission: { updateMany: agreementUpdateMany },
     }),
@@ -149,6 +151,7 @@ describe('POST /api/admin/members/[id]/erase', () => {
     findFirst.mockResolvedValue(member());
     update.mockResolvedValue({ id: MEMBER_ID });
     profileUpdateMany.mockResolvedValue({ count: 1 });
+    snapshotDeleteMany.mockResolvedValue({ count: 0 });
     remove.mockResolvedValue({ id: MEMBER_ID });
     queryRaw.mockResolvedValue([{ present: false }]);
     agreementUpdateMany.mockResolvedValue({ count: 2 });
@@ -224,6 +227,36 @@ describe('POST /api/admin/members/[id]/erase', () => {
     expect(transaction).toHaveBeenCalledTimes(1);
     const scopedInTransaction = vi.mocked(withTenantScope).mock.calls.filter(([, , client]) => (client as unknown) === transactionClient);
     expect(scopedInTransaction).toHaveLength(1);
+  });
+
+  it('deletes the Coursera learning-hours readings of the member in the anonymize transaction, after the profile scrub', async () => {
+    findFirst.mockResolvedValue(member({ courseEnrollments: [{ id: 'enr-1' }] }));
+    snapshotDeleteMany.mockResolvedValue({ count: 3 });
+
+    const res = await POST(eraseReq(), { params: Promise.resolve({ id: MEMBER_ID }) });
+
+    expect(res.status).toBe(200);
+    expect(snapshotDeleteMany).toHaveBeenCalledExactlyOnceWith({ where: { userId: MEMBER_ID } });
+    expect(profileUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(snapshotDeleteMany.mock.invocationCallOrder[0]);
+    // Same transaction as the rest of the anonymize.
+    expect(transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not report an anonymize that failed to delete the readings', async () => {
+    findFirst.mockResolvedValue(member({ courseEnrollments: [{ id: 'enr-1' }] }));
+    snapshotDeleteMany.mockRejectedValue(new Error('delete failed'));
+
+    const res = await POST(eraseReq(), { params: Promise.resolve({ id: MEMBER_ID }) });
+
+    expect(res.status).toBe(500);
+  });
+
+  it('relies on ON DELETE CASCADE for a hard delete', async () => {
+    findFirst.mockResolvedValue(member());
+    const res = await POST(eraseReq(), { params: Promise.resolve({ id: MEMBER_ID }) });
+    expect(res.status).toBe(200);
+    expect(remove).toHaveBeenCalled();
+    expect(snapshotDeleteMany).not.toHaveBeenCalled();
   });
 
   it('keeps enrollments when a completed anonymize is posted again', async () => {

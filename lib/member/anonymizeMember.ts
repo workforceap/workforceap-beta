@@ -30,6 +30,11 @@ import { DELETED_ACCOUNT_RETENTION_DAYS, getCutoffDate } from '@/lib/retention/c
  *     actor email snapshot is pinned to NULL so `auditLog` cannot copy the
  *     address into the three-year log.
  *
+ * Coursera learning-hours readings (`coursera_learning_hours_snapshots`) are
+ * deleted in the same transaction: the row stays (soft-deleted) so the
+ * `ON DELETE CASCADE` never fires, and the owner's rule is that this study
+ * history is kept for members only.
+ *
  * Enrollment agreements retain their PDFs, identity snapshots and reviews,
  * with only the live member link detached. No agreement retention duration
  * is derived from the account purge window.
@@ -174,6 +179,9 @@ export async function anonymizeMember(
       where: { userId },
       data: ANONYMIZED_PROFILE_DATA,
     });
+
+    // Study history is erased with the member; the cascade only fires on a hard delete.
+    await tx.courseraLearningHoursSnapshot.deleteMany({ where: { userId } });
 
     // Agreements are retained records: keep every PDF, review and identity
     // snapshot, but detach them from the anonymized live account.

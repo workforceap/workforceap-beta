@@ -30,6 +30,7 @@ function fakeDb(user: { email: string; deletedAt: Date | null } | null) {
       update: vi.fn(async (_args: Call) => ({})),
     },
     profile: { updateMany: vi.fn(async (_args: Call) => ({ count: 1 })) },
+    courseraLearningHoursSnapshot: { deleteMany: vi.fn(async (_args: { where: unknown }) => ({ count: 4 })) },
     $queryRaw: vi.fn(async (sql: TemplateStringsArray): Promise<Array<{ present: boolean } | { id: string }>> =>
       sql.join('?').includes('FOR UPDATE') ? [{ id: USER_ID }] : [{ present: false }]),
     enrollmentAgreementSubmission: { updateMany: vi.fn(async () => ({ count: 2 })) },
@@ -74,6 +75,26 @@ describe('anonymizeMember', () => {
 
     expect(tx.profile.updateMany).toHaveBeenCalledWith({ where: { userId: USER_ID }, data: ANONYMIZED_PROFILE_DATA });
     expect(tx.enrollmentAgreementSubmission.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each(['member_self_delete', 'gdpr_account_delete', 'retention_purge_blocked'] as const)(
+    'deletes the Coursera learning-hours readings of the member in the same transaction during %s',
+    async (reason) => {
+      const { tx, $transaction, db } = fakeDb({ email: ORIGINAL_EMAIL, deletedAt: null });
+      await anonymizeMember(USER_ID, { reason, actorUserId: null, now: NOW }, db);
+      expect($transaction).toHaveBeenCalledTimes(1);
+      expect(tx.courseraLearningHoursSnapshot.deleteMany).toHaveBeenCalledWith({ where: { userId: USER_ID } });
+      // Before the audit row, so a failure leaves no success record.
+      expect(tx.courseraLearningHoursSnapshot.deleteMany.mock.invocationCallOrder[0])
+        .toBeLessThan(tx.auditLog.create.mock.invocationCallOrder[0]);
+    },
+  );
+
+  it('fails the whole anonymisation, with no success audit, when the readings cannot be deleted', async () => {
+    const { tx, db } = fakeDb({ email: ORIGINAL_EMAIL, deletedAt: null });
+    tx.courseraLearningHoursSnapshot.deleteMany.mockRejectedValue(new Error('delete failed'));
+    await expect(anonymizeMember(USER_ID, { reason: 'gdpr_account_delete', now: NOW }, db)).rejects.toThrow('delete failed');
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
   });
 
   it.each(['member_self_delete', 'gdpr_account_delete'] as const)('retains every agreement revision during %s', async (reason) => {
