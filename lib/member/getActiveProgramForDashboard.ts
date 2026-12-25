@@ -1,5 +1,12 @@
 import 'server-only';
 
+import {
+  currentOrganizationEnrollments,
+  PROGRESS_BACKED_COURSE_PROGRESS_QUERY,
+  PROGRESS_BACKED_COURSERA_PROGRESS_QUERY,
+  resolveProgressBackedProgramSlug,
+} from './currentOrganizationEnrollments';
+
 import { canBypassMemberAssessment } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
 import { getProgramBySlug } from '@/lib/content/programs';
@@ -58,8 +65,10 @@ export type ActiveProgramForDashboard = {
    *  enrollment slug. Surfacing this lets the dashboard log the drift; we
    *  do NOT auto-reconcile (admin call). */
   legacyEnrolledProgramMismatch: boolean;
-  /** Coursera progress exists, but staff has not assigned a WAP program. */
+  /** A progress or navigation fallback without a confirmed WAP assignment. */
   noProgram: boolean;
+  /** A staff catalog preview is not authority to submit an enrolled mission. */
+  staffPreview: boolean;
 };
 
 export async function getActiveProgramForDashboard(args: {
@@ -71,10 +80,12 @@ export async function getActiveProgramForDashboard(args: {
   const dbUser = await prisma.user.findUnique({
     where: { id: args.userId },
     select: {
+      organizationId: true,
       enrolledProgram: true,
       courseEnrollments: {
         select: {
           id: true,
+          organizationId: true,
           programSlug: true,
           curriculumVersion: true,
           isPrimary: true,
@@ -82,16 +93,20 @@ export async function getActiveProgramForDashboard(args: {
         },
         orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
       },
-      courseProgress: {
-        take: 1,
-        orderBy: [{ lastActivityAt: 'desc' }, { lastUpdatedAt: 'desc' }],
-        select: { programSlug: true },
-      },
+      courseProgress: PROGRESS_BACKED_COURSE_PROGRESS_QUERY,
+      courseraCourseProgress: PROGRESS_BACKED_COURSERA_PROGRESS_QUERY,
     },
   });
 
-  const enrollments = dbUser?.courseEnrollments ?? [];
-  const legacyEnrolledProgram = dbUser?.enrolledProgram ?? null;
+  const scoped = currentOrganizationEnrollments(dbUser);
+  const enrollments = scoped.enrollments.map(({ id, programSlug, curriculumVersion, isPrimary, enrolledAt }) =>
+    ({ id, programSlug, curriculumVersion, isPrimary, enrolledAt }),
+  );
+  // Program Start has always allowed the local legacy pointer alongside
+  // an unmarked secondary. A transfer must never enable that fallback.
+  const legacyEnrolledProgram = enrollments.length === dbUser?.courseEnrollments?.length
+    ? dbUser?.enrolledProgram ?? null
+    : scoped.enrolledProgram;
 
   const { activeProgramSlug: resolvedActive, primaryProgramSlug: resolvedPrimary, legacyEnrolledProgramMismatch } =
     resolveActiveDashboardProgram({
@@ -102,22 +117,22 @@ export async function getActiveProgramForDashboard(args: {
 
   let activeProgramSlug = resolvedActive;
   let primaryProgramSlug = resolvedPrimary;
-  let noProgram = false;
+  // A navigation-only fallback is not a confirmed mission assignment.
+  let noProgram = Boolean(resolvedActive && !scoped.enrolledProgram && !enrollments.some((row) => row.isPrimary));
+  let staffPreview = false;
 
-  if (!activeProgramSlug) {
-    const progressOnlySlug = dbUser?.courseProgress?.[0]?.programSlug;
+  if (!activeProgramSlug && !dbUser?.courseEnrollments?.length) {
+    const progressOnlySlug = resolveProgressBackedProgramSlug(dbUser);
     if (progressOnlySlug) {
-      const canonical = canonicalizeProgramSlug(progressOnlySlug);
-      if (getProgramBySlug(canonical)) {
-        activeProgramSlug = canonical;
-        noProgram = true;
-      }
+      activeProgramSlug = progressOnlySlug;
+      noProgram = true;
     }
   }
 
   if (!activeProgramSlug && (await canBypassMemberAssessment(args.userId))) {
     const preview = await resolveStaffTrainingPreviewProgramSlug(args.userId);
     if (preview) {
+      staffPreview = true;
       activeProgramSlug = preview;
       primaryProgramSlug = preview;
       noProgram = false;
@@ -135,5 +150,6 @@ export async function getActiveProgramForDashboard(args: {
     programTitle,
     legacyEnrolledProgramMismatch,
     noProgram,
+    staffPreview,
   };
 }

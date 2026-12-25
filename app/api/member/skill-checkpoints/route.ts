@@ -1,9 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  currentOrganizationEnrollments,
+  PROGRESS_BACKED_COURSE_PROGRESS_QUERY,
+  PROGRESS_BACKED_COURSERA_PROGRESS_QUERY,
+  resolveProgressBackedProgramSlug,
+} from '@/lib/member/currentOrganizationEnrollments';
 import { getUser } from '@/lib/auth/server';
 import { ensureUserInDb } from '@/lib/auth/ensureUser';
 import { trackEvent } from '@/lib/events/track';
 import { captureApiError } from '@/lib/observability/captureApiError';
-import { getCheckpointById } from '@/lib/content/checkpoints';
+import { getCheckpointById, getPackByProgram } from '@/lib/content/checkpoints';
+import { crossTenantOK } from '@/lib/tenant/withTenantScope';
+import { prisma } from '@/lib/db/prisma';
+import { getProgramBySlug } from '@/lib/content/programs';
+import { programSlugsEquivalent } from '@/lib/content/programSlug';
+import { getProgramCoursesForCurriculumVersion } from '@/lib/member/curriculumAssignment';
+import { resolveSkillMissionAssignment, resolveSkillMissionForCurriculum } from '@/lib/member/skillMissionCurriculum';
+import { isSkillMissionCourseUnlocked } from '@/lib/member/skillMissionCompletion';
+import { normalizeCourseName } from '@/lib/member/missionCourseUnlock';
+import { normalizeCourseraCourseId } from '@/lib/content/programCurriculumManifest';
 import { z } from 'zod';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
@@ -38,6 +53,80 @@ async function _POST(request: NextRequest) {
     if (!checkpoint) {
       return NextResponse.json({ error: 'Checkpoint not found' }, { status: 400 });
     }
+    if (!programSlugsEquivalent(checkpoint.programSlug, programSlug)) {
+      return NextResponse.json({ error: 'Checkpoint does not belong to this program' }, { status: 403 });
+    }
+
+    if (courseSlug !== checkpoint.courseSlug) {
+      return NextResponse.json({ error: 'Checkpoint does not belong to this course' }, { status: 403 });
+    }
+
+    // Own-user PK lookup scoped to authenticated user.id.
+    const dbUser = await crossTenantOK(() => prisma.$transaction((tx) => tx.user.findUnique({
+      where: { id: user.id },
+      select: {
+        organizationId: true,
+        enrolledProgram: true,
+        courseEnrollments: {
+          select: { organizationId: true, programSlug: true, curriculumVersion: true, isPrimary: true },
+          orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
+        },
+        courseProgress: PROGRESS_BACKED_COURSE_PROGRESS_QUERY,
+        courseraCourseProgress: PROGRESS_BACKED_COURSERA_PROGRESS_QUERY,
+      },
+    })));
+    const { enrolledProgram, enrollments } = currentOrganizationEnrollments(dbUser);
+    const assignment = resolveSkillMissionAssignment({
+      enrolledProgram,
+      enrollments,
+      requestedProgramSlug: checkpoint.programSlug,
+      progressProgramSlug: resolveProgressBackedProgramSlug(dbUser),
+    });
+    if (!assignment) {
+      return NextResponse.json(
+        { error: 'You must be enrolled in this program to record checkpoints.' },
+        { status: 403 },
+      );
+    }
+
+    const program = getProgramBySlug(assignment.programSlug);
+    const assignedCourses = program
+      ? getProgramCoursesForCurriculumVersion(program, assignment.curriculumVersion)
+      : [];
+    const mission = resolveSkillMissionForCurriculum({
+      ...assignment, missionCourseSlug: checkpoint.courseSlug,
+    });
+    const checkpointSet = getPackByProgram(checkpoint.programSlug)?.courses.find(
+      (course) => course.courseSlug === checkpoint.courseSlug,
+    );
+    const matches = assignedCourses.filter((course) =>
+      course.slug === checkpoint.courseSlug
+      || (checkpointSet && normalizeCourseName(course.name) === normalizeCourseName(checkpointSet.courseName)),
+    );
+    const matchedCourse = matches.length === 1 ? matches[0] : null;
+    if (!mission && !matchedCourse) {
+      return NextResponse.json({ error: 'Checkpoint is not in the assigned curriculum' }, { status: 403 });
+    }
+    const evidence = mission ?? {
+      unlockSlugs: [matchedCourse!.slug],
+      unlockCourseraCourseIds: matchedCourse?.courseraCourseId
+        ? [normalizeCourseraCourseId(matchedCourse.courseraCourseId)] : [],
+    };
+    const unlocked = await isSkillMissionCourseUnlocked({
+      userId: user.id,
+      programSlug: assignment.programSlug,
+      organizationId: dbUser?.organizationId ?? null,
+      resolvedMission: evidence,
+      userEmail: user.email ?? null,
+      allowB4BFallback: true,
+      b4bTimeoutMs: 800,
+    });
+    if (!unlocked) {
+      return NextResponse.json(
+        { error: 'You must complete this course before recording its checkpoint.' },
+        { status: 403 },
+      );
+    }
 
     try {
       await ensureUserInDb(user);
@@ -46,7 +135,12 @@ async function _POST(request: NextRequest) {
         eventName: 'skill_checkpoint_completed',
         entityType: 'skill_checkpoint',
         entityId: checkpointId,
-        metadata: { programSlug, courseSlug, passed, demonstratedSkill: checkpoint.demonstratedSkill },
+        metadata: {
+          programSlug: assignment.programSlug,
+          courseSlug: mission?.assignedCourseSlug ?? matchedCourse!.slug,
+          passed,
+          demonstratedSkill: checkpoint.demonstratedSkill,
+        },
         sourcePage: '/dashboard/ai-tools/skill-checkpoints',
       });
 

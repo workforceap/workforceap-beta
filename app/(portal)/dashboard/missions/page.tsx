@@ -14,6 +14,7 @@ import {
   type SkillMissionEmptyState,
 } from '@/lib/member/skillMissionEmptyState';
 import { programSlugsEquivalent } from '@/lib/content/programSlug';
+import { missionCompletionEvidence, missionProgressSelect } from '@/lib/member/missionCourseUnlock';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('skillMissions');
@@ -51,32 +52,25 @@ export default async function SkillMissionsPage() {
     getActiveProgramForDashboard({ userId: user.id }),
     prisma.user.findUnique({
       where: { id: user.id },
-      select: {
-        courseProgress: {
-          where: { status: 'COMPLETED' },
-          select: { programSlug: true, courseSlug: true },
-        },
-      },
+      select: missionProgressSelect,
     }),
   ]);
 
-  const programSlug = activeProgram.activeProgramSlug;
+  const programSlug = activeProgram.staffPreview ? null : activeProgram.activeProgramSlug;
   const activeEnrollment = activeProgram.allEnrollments.find((enrollment) =>
     programSlug ? programSlugsEquivalent(enrollment.programSlug, programSlug) : false,
   ) ?? null;
   const curriculumVersion = activeEnrollment?.curriculumVersion ?? 'legacy-v1';
-  const completedCourseSlugs = programSlug
-    ? dbUser?.courseProgress
-        .filter((row) => programSlugsEquivalent(row.programSlug, programSlug))
-        .map((row) => row.courseSlug) ?? []
-    : [];
+  const evidence = dbUser && programSlug
+    ? missionCompletionEvidence(programSlug, dbUser)
+    : { completedCourseSlugs: [] };
 
   const [summary, t] = await Promise.all([
     loadSkillMissionSummary({
       userId: user.id,
       programSlug,
       curriculumVersion,
-      completedCourseSlugs,
+      ...evidence,
     }),
     getTranslations('skillMissions'),
   ]);
@@ -87,6 +81,13 @@ export default async function SkillMissionsPage() {
           title={t('title')}
           meta={skillMissionHeaderSentence(summary, t)}
         />
+
+        {activeProgram.noProgram && programSlug ? (
+          <div className="wa-kit-card" role="status">
+            <strong>Your Coursera progress is saved.</strong>{' '}
+            You can complete Skill Missions for your finished courses while a counselor finalizes your WorkforceAP program enrollment.
+          </div>
+        ) : null}
 
         {summary ? (
           <SkillMissionPanel summary={summary} hideTitle />

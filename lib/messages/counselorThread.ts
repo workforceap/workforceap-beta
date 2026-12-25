@@ -134,6 +134,30 @@ export async function assertStaffCanAccessThread(staffUserId: string, threadId: 
   });
   if (assigned) return thread;
 
+  // Safety net: allow an active same-org WorkforceAP staff counselor to open
+  // and reply to a genuinely unassigned member thread (zero active non-deleted
+  // counselor assignments). Cross-org or already-owned threads stay denied.
+  const staffWapCounselor = await prisma.counselor.findFirst({
+    where: {
+      userId: staffUserId,
+      active: true,
+      affiliation: 'wap_staff',
+      user: { organizationId: memberOrgId, deletedAt: null },
+    },
+    select: { id: true },
+  });
+  if (staffWapCounselor) {
+    const anyActiveOwner = await prisma.counselorAssignment.findFirst({
+      where: {
+        memberId: thread.memberId,
+        active: true,
+        counselor: { active: true, user: { organizationId: memberOrgId, deletedAt: null } },
+      },
+      select: { id: true },
+    });
+    if (!anyActiveOwner) return thread;
+  }
+
   return null;
 }
 

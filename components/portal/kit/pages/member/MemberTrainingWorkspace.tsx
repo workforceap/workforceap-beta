@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { ArrowRight, BookOpen, CalendarDays, Check, ChevronRight, Clock3, FileCheck2, MessageCircle, Save } from 'lucide-react';
+import { ArrowRight, BookOpen, CalendarDays, Check, ChevronRight, Clock3, FileCheck2 } from 'lucide-react';
 import { Button } from '@astryxdesign/core/Button';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { TextArea } from '@astryxdesign/core/TextArea';
@@ -17,6 +17,8 @@ import { MemberTrainingNav, type MemberTrainingNavHrefs } from '@/components/por
 import { MemberContextNote, MemberDisclosure } from './MemberDisclosure';
 import TrackedCourseraLaunchLink from '@/components/portal/TrackedCourseraLaunchLink';
 import SkillMissionChallenge from '@/components/portal/SkillMissionChallenge';
+import { SyncFreshnessLine, type SyncFreshnessLineProps } from '@/components/portal/kit/SyncFreshnessLine';
+import { LearningLoopStrip, type LearningLoopStep } from '@/components/portal/kit/LearningLoopStrip';
 import type { TrainingCoursePractice } from '@/lib/member/trainingCoursePractice';
 import { buildTrainingSchedule, isValidPlanDate, type TrainingWorkspace } from '@/lib/member/trainingWorkspace';
 import { IT_SUPPORT_LAB_SCOPE, listPracticeLabsForAssignment } from '@/lib/content/itSupportLabs';
@@ -91,6 +93,8 @@ export interface MemberTrainingWorkspaceProps {
   syllabusBreakdown?: string;
   /** How the course count is made up (e.g. "17 courses: 16 on Coursera's learning path plus the WorkforceAP Lab…"). */
   modulesNote?: string | null;
+  /** Optional honest Coursera sync freshness status shown under the progress bar. */
+  courseraSync?: SyncFreshnessLineProps | null;
   trainingEmail?: string | null;
   practiceMissions?: TrainingCoursePractice[];
   practiceUnavailable?: boolean;
@@ -112,7 +116,7 @@ function addDays(date: string, days: number) {
 }
 
 /** The member's assigned curriculum, study schedule, and durable work in one place. */
-export function MemberTrainingWorkspace({ workspace: initialWorkspace, programTitle, completedSlugs, destinations, initialCourseSlug, syllabusHours, syllabusBreakdown, modulesNote, trainingEmail, practiceMissions = [], practiceUnavailable = false, trainingNavHrefs, secondaryActionHrefs }: MemberTrainingWorkspaceProps) {
+export function MemberTrainingWorkspace({ workspace: initialWorkspace, programTitle, completedSlugs, destinations, initialCourseSlug, syllabusHours, syllabusBreakdown, modulesNote, courseraSync, trainingEmail, practiceMissions = [], practiceUnavailable = false, trainingNavHrefs, secondaryActionHrefs }: MemberTrainingWorkspaceProps) {
   const router = useRouter();
   const te = useTranslations('empty');
   const tw = useTranslations('memberWorkspace.training');
@@ -234,6 +238,7 @@ export function MemberTrainingWorkspace({ workspace: initialWorkspace, programTi
             {modulesNote ? <p className="wa-kit-training-muted" data-testid="program-courses-note">{modulesNote}</p> : null}
             <ProgressBar label="Assigned courses completed" value={workspace.courses.length ? Math.round(completedCount / workspace.courses.length * 100) : 0} hasValueLabel />
             <p className="wa-kit-training-muted">{completedCount} of {workspace.courses.length} complete · {hoursRemaining} planned hours in unfinished courses</p>
+            {courseraSync ? <SyncFreshnessLine {...courseraSync} testId="workspace-coursera-sync" /> : null}
           </VStack>
           <aside className="wa-kit-training-next">
             <p className="wa-kit-training-eyebrow">{nextCourse ? 'Your next step' : 'Training milestone reached'}</p>
@@ -336,12 +341,72 @@ export function MemberTrainingWorkspace({ workspace: initialWorkspace, programTi
                     <p className="wa-kit-training-muted">Saving work keeps your draft. It does not submit an assessment or mark the course complete.</p>
                   </VStack>
                 </form>
-                <footer className="wa-kit-training-tools">
-                  <h3>Put this learning to work</h3>
-                  <Link href={secondaryActionHrefs?.missions ?? '/dashboard/missions'}><FileCheck2 size={18} aria-hidden="true" /><span><strong>Practice with Skill Missions</strong><small>Apply your skills and get feedback.</small></span><ArrowRight size={16} aria-hidden="true" /></Link>
-                  <Link href={secondaryActionHrefs?.resume ?? '/dashboard/resume'}><Save size={18} aria-hidden="true" /><span><strong>Build your resume</strong><small>Turn the work into a career story.</small></span><ArrowRight size={16} aria-hidden="true" /></Link>
-                  <Link href={secondaryActionHrefs?.feedback ?? `/dashboard/messages?${new URLSearchParams({ program: workspace.programSlug, course: selected.slug, curriculum: workspace.curriculumVersion }).toString()}`}><MessageCircle size={18} aria-hidden="true" /><span><strong>Ask for feedback on this course</strong><small>Review a message with this course and your saved project link.</small></span><ArrowRight size={16} aria-hidden="true" /></Link>
-                </footer>
+                {(() => {
+                  const isCourseDone = completed.has(selected.slug);
+                  const missionHref = secondaryActionHrefs?.missions ?? '/dashboard/missions';
+                  const resumeHref = secondaryActionHrefs?.resume ?? '/dashboard/resume';
+                  const feedbackHref = secondaryActionHrefs?.feedback ?? `/dashboard/messages?${new URLSearchParams({ program: workspace.programSlug, course: selected.slug, curriculum: workspace.curriculumVersion }).toString()}`;
+                  const missionState: LearningLoopStep['state'] = selectedPractice
+                    ? selectedPractice.status === 'passed'
+                      ? 'done'
+                      : selectedPractice.status === 'locked'
+                        ? 'locked'
+                        : 'current'
+                    : isCourseDone
+                      ? 'current'
+                      : 'todo';
+                  const loopSteps: LearningLoopStep[] = [
+                    {
+                      key: 'course',
+                      label: 'Course',
+                      detail: isCourseDone ? 'Completion recorded.' : 'Complete this module in your training track.',
+                      state: isCourseDone ? 'done' : 'current',
+                      href: !isCourseDone ? (selectedDestination?.launchHref ?? selectedDestination?.moduleHref) : undefined,
+                      ctaLabel: !isCourseDone ? (selectedDestination?.launchHref ? 'Open course' : 'Open lessons') : undefined,
+                      external: Boolean(selectedDestination?.launchHref),
+                    },
+                    {
+                      key: 'mission',
+                      label: 'Skill Mission',
+                      detail: selectedPractice
+                        ? selectedPractice.status === 'passed'
+                          ? `${selectedPractice.missionName} passed.`
+                          : selectedPractice.status === 'locked'
+                            ? 'Unlocks once this course completion is recorded.'
+                            : `${selectedPractice.missionName} is ready (${selectedPractice.estimatedMinutes} min).`
+                        : 'Apply your skills and get feedback.',
+                      state: missionState,
+                      onAction: selectedPractice && selectedPractice.status !== 'locked'
+                        ? () => setActiveMission(selectedPractice)
+                        : undefined,
+                      href: !selectedPractice ? missionHref : undefined,
+                      ctaLabel: selectedPractice
+                        ? selectedPractice.status === 'locked'
+                          ? undefined
+                          : selectedPractice.status === 'passed'
+                            ? 'Practice again'
+                            : 'Start mission'
+                        : 'Practice with Skill Missions',
+                    },
+                    {
+                      key: 'ai-tool',
+                      label: 'AI Tool',
+                      detail: 'Turn this course work into a resume bullet or interview story.',
+                      state: selectedPractice?.status === 'passed' || isCourseDone ? 'current' : 'todo',
+                      href: resumeHref,
+                      ctaLabel: 'Build your resume',
+                    },
+                    {
+                      key: 'job-ready',
+                      label: 'Job Ready',
+                      detail: 'Review this course and your saved project link with your counselor.',
+                      state: 'todo',
+                      href: feedbackHref,
+                      ctaLabel: 'Ask for feedback on this course',
+                    },
+                  ];
+                  return <LearningLoopStrip steps={loopSteps} testId="workspace-learning-loop" />;
+                })()}
               </VStack> : (
                 // `empty.assignedCourses`: a workspace exists only for a pinned
                 // enrollment, so no selectable course means the curriculum has no

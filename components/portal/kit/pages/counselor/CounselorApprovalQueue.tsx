@@ -16,6 +16,7 @@ import {
   type ApprovalQueueRow,
 } from '@/lib/counselor/approvalQueue';
 import { programDisplayTitle } from '@/lib/content/programTitle';
+import styles from './CounselorApprovalQueue.module.css';
 
 /**
  * Counselor Today — "Waiting on your decision".
@@ -113,24 +114,21 @@ function ApprovalRow({ row, href }: { row: ApprovalQueueRow; href: string }) {
   const toned = row.tone !== 'muted';
   const tagTone: KitTone = row.tone;
   return (
-    <li>
+    <li className={styles.listItem}>
       <PortalRecordLink
         href={href}
-        className={cx('wa-kit-card wa-kit-card--sm wa-kit-focus', toned && toneClass(row.tone), 'wa-kit-tone-edge')}
+        className={cx('wa-kit-card wa-kit-card--sm wa-kit-focus', styles.row, toned && toneClass(row.tone), 'wa-kit-tone-edge')}
         data-testid="approval-row"
         data-kind={row.kind}
         data-tone={row.tone}
         aria-label={`${row.awaiting} for ${row.memberName}, ${row.ageLabel}`}
-        style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', textDecoration: 'none', color: 'inherit' }}
       >
-        <span className="wa-kit-tone-icon">
+        <span className={cx('wa-kit-tone-icon', styles.icon)}>
           <Icon size={16} aria-hidden />
         </span>
-        <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
-          <strong style={{ color: 'var(--wa-text)' }}>{row.memberName}</strong>
-          <span className="wa-kit-meta" style={{ color: 'var(--wa-muted)' }}>{rowMeta(row)}</span>
-        </span>
-        <StatusTag tone={tagTone} style={{ flexShrink: 0 }}>{row.ageLabel}</StatusTag>
+        <strong className={styles.name}>{row.memberName}</strong>
+        <span className={cx('wa-kit-meta', styles.meta)}>{rowMeta(row)}</span>
+        <StatusTag tone={tagTone} className={styles.age}>{row.ageLabel}</StatusTag>
       </PortalRecordLink>
     </li>
   );
@@ -199,9 +197,9 @@ export function CounselorApprovalQueue({
       data-count={loadedCount}
       data-total={waiting}
       data-filter={filter}
-      style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}
+      className={styles.section}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+      <div className={styles.headingRow}>
         <h2 id={headingId} className="wa-text-xl wa-font-extrabold" style={{ letterSpacing: '-0.02em', margin: 0 }}>
           {APPROVAL_QUEUE_TITLE}
         </h2>
@@ -243,6 +241,25 @@ export function CounselorApprovalQueue({
               <SegmentedControlItem value="intake" label={`WIOA pending · ${filterCounts.intake}`} />
             </SegmentedControl>
           </div>
+          {truncated ? (
+            <p className="wa-kit-meta" data-testid="approval-queue-truncated" style={{ margin: 0, color: 'var(--wa-muted)' }}>
+              Showing the {loadedCount} oldest of {plural(waiting, 'decision')}.
+              {moreLinks && moreLinks.length > 0 ? (
+                <>
+                  {' '}The rest are in{' '}
+                  {moreLinks.map((link, index) => (
+                    <span key={link.href}>
+                      {index > 0 ? (index === moreLinks.length - 1 ? ' and ' : ', ') : null}
+                      <Link href={link.href} className="wa-kit-focus" style={{ color: 'var(--wa-accent)', fontWeight: 600 }}>
+                        {link.label}
+                      </Link>
+                    </span>
+                  ))}
+                  .
+                </>
+              ) : null}
+            </p>
+          ) : null}
           {filteredRows.length === 0 ? (
             <KitEmptyState
               kind="clear"
@@ -252,7 +269,7 @@ export function CounselorApprovalQueue({
             />
           ) : (
             <>
-              <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: '0.75rem' }}>
+              <ul className={styles.list}>
                 {pageRows.map((row) => (
                   <ApprovalRow key={row.key} row={row} href={rowHrefs?.[row.key] ?? approvalReviewHref(row.memberId, memberHrefBase)} />
                 ))}
@@ -290,25 +307,6 @@ export function CounselorApprovalQueue({
               ) : null}
             </>
           )}
-          {truncated ? (
-            <p className="wa-kit-meta" data-testid="approval-queue-truncated" style={{ margin: 0, color: 'var(--wa-muted)' }}>
-              Showing the {loadedCount} oldest of {plural(waiting, 'decision')}.
-              {moreLinks && moreLinks.length > 0 ? (
-                <>
-                  {' '}The rest are in{' '}
-                  {moreLinks.map((link, index) => (
-                    <span key={link.href}>
-                      {index > 0 ? (index === moreLinks.length - 1 ? ' and ' : ', ') : null}
-                      <Link href={link.href} className="wa-kit-focus" style={{ color: 'var(--wa-accent)', fontWeight: 600 }}>
-                        {link.label}
-                      </Link>
-                    </span>
-                  ))}
-                  .
-                </>
-              ) : null}
-            </p>
-          ) : null}
         </>
       )}
     </section>

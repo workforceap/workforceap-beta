@@ -44,6 +44,7 @@ const view = (overrides: Partial<Awaited<ReturnType<typeof getActiveProgramForDa
   programTitle: null,
   legacyEnrolledProgramMismatch: false,
   noProgram: false,
+  staffPreview: false,
   ...overrides,
 });
 
@@ -103,6 +104,63 @@ describe('/dashboard/missions page', () => {
     expect(empty.dataset.tone).toBe('info');
     expect(empty).not.toHaveAttribute('role');
     expect(screen.queryByRole('link', { name: 'Choose program' })).toBeNull();
+  });
+
+  it('does not offer a graded mission from an unassigned staff preview', async () => {
+    vi.mocked(getActiveProgramForDashboard).mockResolvedValue(view({ activeProgramSlug: 'preview', staffPreview: true }));
+    render(await SkillMissionsPage());
+    expect(loadSkillMissionSummary).toHaveBeenCalledWith(expect.objectContaining({ programSlug: null, completedCourseSlugs: [] }));
+  });
+
+  it('shows missions with a synced-progress notice for Coursera progress-backed learners awaiting formal enrollment', async () => {
+    const programSlug = 'comptia-network-and-security-professional-certificate';
+    vi.mocked(getActiveProgramForDashboard).mockResolvedValue(
+      view({
+        activeProgramSlug: programSlug,
+        programTitle: 'Network+ & Security+ Certification Prep',
+        noProgram: true,
+      }),
+    );
+    vi.mocked(loadSkillMissionSummary).mockResolvedValue({
+      totalMissions: 18,
+      passedCount: 1,
+      readyCount: 2,
+      retryCount: 0,
+      missions: [],
+    } as never);
+
+    render(await SkillMissionsPage());
+
+    expect(loadSkillMissionSummary).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user-1', programSlug, curriculumVersion: 'legacy-v1' }),
+    );
+    expect(screen.getByText('Mission panel fixture')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Your Coursera progress is saved.');
+    expect(screen.queryByRole('heading', { name: 'No program enrolled' })).toBeNull();
+  });
+
+  it('uses provider identity and the newest same-organization collection result', async () => {
+    const programSlug = 'cybersecurity-professional-certificate-google';
+    vi.mocked(getActiveProgramForDashboard).mockResolvedValue(view({ activeProgramSlug: programSlug }));
+    const raw = {
+      organizationId: 'org-a', programSlug, collectionId: '81uci',
+      isCompleted: true, isRemovedFromProgram: false,
+    };
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      organizationId: 'org-a',
+      courseProgress: [{ programSlug, courseId: 'new-id', courseSlug: 'reused' }],
+      courseraCourseProgress: [
+        { ...raw, courseraCourseId: 'Course~retired', isRemovedFromProgram: true },
+        { ...raw, courseraCourseId: 'retired' },
+        { ...raw, courseraCourseId: 'foreign', organizationId: 'org-b' },
+        { ...raw, courseraCourseId: 'other-track', collectionId: 'sxbNZ' },
+        { ...raw, courseraCourseId: 'Course~linux' },
+      ],
+    } as never);
+    render(await SkillMissionsPage());
+    expect(loadSkillMissionSummary).toHaveBeenCalledWith(expect.objectContaining({
+      completedCourseSlugs: [], completedCourseraCourseIds: ['new-id', 'linux'],
+    }));
   });
 
   it('renders the mission panel instead of the empty shell when a summary exists', async () => {

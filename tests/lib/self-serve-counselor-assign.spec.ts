@@ -8,6 +8,7 @@ const {
   findUniqueUser,
   findFirstPartnerReferral,
   findFirstCounselor,
+  countCounselors,
   findUniqueProfile,
   findManyUserRoles,
   assignMemberCounselor,
@@ -21,6 +22,7 @@ const {
   findUniqueUser: vi.fn(),
   findFirstPartnerReferral: vi.fn(),
   findFirstCounselor: vi.fn(),
+  countCounselors: vi.fn(),
   findUniqueProfile: vi.fn(),
   findManyUserRoles: vi.fn(),
   assignMemberCounselor: vi.fn(),
@@ -39,7 +41,7 @@ vi.mock('@/lib/notifications/create', () => ({
 vi.mock('@/lib/db/prisma', () => ({
   prisma: {
     $transaction: transaction,
-    counselor: { findMany: findManyCounselors, findFirst: findFirstCounselor },
+    counselor: { findMany: findManyCounselors, findFirst: findFirstCounselor, count: countCounselors },
     counselorAssignment: { groupBy: groupByAssignments, findFirst: findFirstAssignment },
     user: { updateMany: updateManyUsers, findUnique: findUniqueUser },
     partnerReferral: { findFirst: findFirstPartnerReferral },
@@ -236,7 +238,8 @@ describe('ensureSelfServeCounselorAssigned', () => {
 
   it('leaves partner-referred members to their partner without writing', async () => {
     findFirstAssignment.mockResolvedValue(null);
-    findFirstPartnerReferral.mockResolvedValue({ id: 'ref-1' });
+    findFirstPartnerReferral.mockResolvedValue({ id: 'ref-1', partnerId: 'partner-1' });
+    countCounselors.mockResolvedValue(1);
     findManyCounselors.mockResolvedValue([
       { id: 'cns-1', userId: 'counselor-1', createdAt: new Date('2025-01-01') },
     ]);
@@ -264,7 +267,8 @@ describe('ensureSelfServeCounselorAssigned', () => {
     findFirstAssignment.mockResolvedValue({
       counselor: { userId: 'partner-counselor', active: true },
     });
-    findFirstPartnerReferral.mockResolvedValue({ id: 'ref-1' });
+    findFirstPartnerReferral.mockResolvedValue({ id: 'ref-1', partnerId: 'partner-1' });
+    countCounselors.mockResolvedValue(1);
 
     await expect(
       ensureSelfServeCounselorAssigned({ memberId: 'member-1', organizationId: 'org-1' }),

@@ -1,17 +1,18 @@
 import { NextResponse } from 'next/server';
+import { randomUUID } from 'crypto';
 import { getUser } from '@/lib/auth/server';
 import { prisma } from '@/lib/db/prisma';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
 import { chatCompletion } from '@/lib/ai/groq';
 import { ifAiUnconfigured } from '@/lib/ai/aiUnavailableResponse';
-import { randomUUID } from 'crypto';
-import { z } from 'zod';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { loadCoachContextBlock } from '@/lib/ai/coachContextBlock';
-import { interviewSessions } from '../_sessionStore';
-import { interviewStartResponseSchema } from '@/lib/validation/aiInterview';
+import { saveInterviewSession } from '../_sessionStore';
+import {
+  interviewStartRequestSchema,
+  interviewStartResponseSchema,
+} from '@/lib/validation/aiInterview';
 
-// In-memory session store (replace with Redis/DB for production)
 export const POST = withApiGuc(async (request: Request) => {
   try {
     const user = await getUser();
@@ -26,11 +27,10 @@ export const POST = withApiGuc(async (request: Request) => {
     if (!success) {
       return NextResponse.json(
         { error: 'Rate limit exceeded. Please try again in a few minutes.' },
-        { status: 429 }
+        { status: 429 },
       );
     }
 
-    // Verify member profile exists
     const member = await prisma.$transaction((tx) => tx.user.findUnique({
       where: { id: user.id },
       select: { id: true, fullName: true, enrolledProgram: true },
@@ -39,17 +39,23 @@ export const POST = withApiGuc(async (request: Request) => {
       return NextResponse.json({ error: 'Member profile not found' }, { status: 404 });
     }
 
-    let body: unknown;
+    let rawBody: unknown;
     try {
-      body = await request.json();
+      rawBody = await request.json();
     } catch {
       return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
     }
 
-    const { role, experienceLevel } = (body as Record<string, string>) || {};
+    const reqParsed = interviewStartRequestSchema.safeParse(rawBody);
+    if (!reqParsed.success) {
+      return NextResponse.json(
+        { error: reqParsed.error.errors[0]?.message ?? 'Invalid request body' },
+        { status: 400 },
+      );
+    }
+    const { role, experienceLevel } = reqParsed.data;
 
     const sessionId = randomUUID();
-
     const systemPrompt = `You are a career coach conducting a mock behavioral interview. Generate a warm, professional opening and the first interview question. Use the candidate context below to keep the opening encouraging and to tailor the question to where they are — but do NOT mention sensitive personal barriers out loud in the interview.${await loadCoachContextBlock(user.id)}
 
 Return ONLY a JSON object with these exact keys:
@@ -65,11 +71,11 @@ Return ONLY a JSON object with these exact keys:
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      { maxTokens: 800, temperature: 0.7 }
+      { maxTokens: 800, temperature: 0.7 },
     );
 
     if (!raw) {
-      return NextResponse.json({ error: 'We could not start the interview. Please try again.' }, { status: 500 });
+      return NextResponse.json({ error: 'We could not start the interview. Please try again.' }, { status: 503 });
     }
 
     let parsed: {
@@ -101,11 +107,11 @@ Return ONLY a JSON object with these exact keys:
       };
     }
 
-    interviewSessions.set(sessionId, {
+    await saveInterviewSession(sessionId, {
       userId: user.id,
       questions: [{ question: parsed.question, type: parsed.type }],
       responses: [],
-      startedAt: new Date(),
+      startedAt: new Date().toISOString(),
     });
 
     return NextResponse.json({

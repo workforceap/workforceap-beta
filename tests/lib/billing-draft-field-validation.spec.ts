@@ -33,6 +33,7 @@ function field(value: string | null, source: ContactSource = 'draft'): Sourced {
 function values(overrides: Partial<Record<DraftField, Sourced>> = {}): Record<DraftField, Sourced> {
   return {
     boardName: field('Gulf Coast Workforce Board'),
+    minimumRequirements: field('', 'none'),
     'student.name': field('Ada Student'),
     'student.email': field('student@example.test'),
     'counselor.name': field('Casey Counselor'),

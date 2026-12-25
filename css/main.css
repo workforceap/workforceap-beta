@@ -2608,7 +2608,7 @@ button.btn-primary {
 .btn-primary:hover {
     background: var(--color-accent-dark);
     transform: translateY(-2px);
-    box-shadow: 0 20px 40px rgba(28, 27, 27, 0.06);
+    box-shadow: 0 14px 28px -10px rgba(140, 15, 55, 0.34);
 }
 .btn-primary:focus-visible {
     outline: 2px solid transparent;
@@ -2658,7 +2658,7 @@ a.btn-secondary:hover,
 a.btn-outline:hover {
     border-color: var(--color-accent);
     color: var(--color-accent);
-    background: rgba(173, 44, 77, 0.04);
+    background: rgba(173, 44, 77, 0.055);
 }
 .btn-secondary:focus-visible,
 a.btn-secondary:focus-visible,

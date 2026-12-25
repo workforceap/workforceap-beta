@@ -2,7 +2,7 @@ import 'server-only';
 
 import { claudeChat } from './anthropicChat';
 import { saveAIToolResult } from '@/lib/ai/saveResult';
-import { prisma } from '@/lib/db/prisma';
+import type { Prisma } from '@prisma/client';
 
 // ---------------------------------------------------------------------------
 // Shared types (also exported so the route and other callers can reference them)
@@ -57,6 +57,8 @@ export type MissionEvalErrorCode =
   | 'mission_not_found'
   | 'not_enrolled'
   | 'course_incomplete'
+  | 'curriculum_version_mismatch'
+  | 'invalid_request'
   | 'attempt_cap'
   | 'coach_unavailable'
   | 'save_failed'
@@ -225,7 +227,7 @@ function parseEvalJson(raw: string, allowedSkills: string[]): MissionResult | nu
  * catalog skills demonstrated AND a model "passed" verdict.
  *
  * Evaluation is pure: nothing is stored here. The route stores the verdict
- * under the per-mission lock and only then saves the Resume Studio artifact
+ * under the per-mission lock along with the Resume Studio artifact
  * (`saveMissionArtifact`), so a retry or a lost race cannot save it twice.
  *
  * @throws MissionEvalUnavailableError when the AI chain fails — nothing is
@@ -280,9 +282,9 @@ export async function evaluateSkillMission(
 
 /**
  * Save a passed mission's STAR story and resume bullet to the member's
- * Resume Studio history. Returns the saved row's id, or null when the save
- * fails: the pass itself is stored separately, so a failed artifact save is
- * logged and never turns a real pass into an error.
+ * Resume Studio history inside the verdict transaction. A savepoint lets
+ * an optional artifact fail without aborting the pass or leaving a partial
+ * history row. A broken transaction still fails closed in the caller.
  */
 export async function saveMissionArtifact(args: {
   userId: string;
@@ -291,26 +293,22 @@ export async function saveMissionArtifact(args: {
   skillLabels: string[];
   starStory: string;
   resumeBullet: string;
-}): Promise<string | null> {
+}, tx: Prisma.TransactionClient): Promise<string | null> {
+  await tx.$executeRaw`SAVEPOINT mission_artifact`;
   try {
     return await saveAIToolResult(
       args.userId,
       'skill_mission',
       `${args.courseTitle} | ${args.programSlug} | ${args.skillLabels.slice(0, 3).join(', ')}`,
       `STAR Story:\n${args.starStory}\n\nResume Bullet:\n${args.resumeBullet}`,
+      undefined,
+      tx,
     );
   } catch (saveErr) {
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT mission_artifact`;
     console.error('[skillMissionEval] saveAIToolResult failed:', saveErr instanceof Error ? saveErr.message : saveErr);
     return null;
-  }
-}
-
-/** Best-effort cleanup for an artifact saved by a request that then lost the
-    race to store the pass (see commitMissionVerdict). Never throws. */
-export async function discardMissionArtifact(userId: string, aiToolResultId: string): Promise<void> {
-  try {
-    await prisma.aIToolResult.deleteMany({ where: { id: aiToolResultId, userId } });
-  } catch (err) {
-    console.error('[skillMissionEval] discardMissionArtifact failed:', err instanceof Error ? err.message : err);
+  } finally {
+    await tx.$executeRaw`RELEASE SAVEPOINT mission_artifact`;
   }
 }

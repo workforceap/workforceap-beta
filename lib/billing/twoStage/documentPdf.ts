@@ -3,6 +3,7 @@ import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import { getProgramSyllabus } from '@/shared/programSyllabi';
 import { CONTENT_VERSION, DOCUMENT_TITLES, J5_KIND, J6_KIND, TUITION_AND_FEES_CENTS, TUITION_AND_FEES_LABEL, type ContentVersion } from './constants';
 import { classEndDate } from './dates';
+import { MINIMUM_REQUIREMENTS_MAX_LINES, MINIMUM_REQUIREMENTS_MAX_LINE_LENGTH } from './minimumRequirements';
 import { BLOCKING_REVIEW_REASONS } from './stateMachine';
 
 /**
@@ -105,6 +106,9 @@ type CommonFacts = {
 
 export type J5QuoteVoucherRequestFacts = CommonFacts & {
   readonly stage: 'j5';
+  readonly minimumRequirements?: readonly string[];
+  /** Server-computed WAPAT Total percent (0-100), never the legacy points score. Absent prints nothing. */
+  readonly wapatTotalPct?: number;
 };
 
 export type J6InvoiceVoucherCoverLetterFacts = CommonFacts & {
@@ -151,6 +155,9 @@ export type BillingDocumentPreviewFacts = {
   className: string | null;
   /** Approved syllabus description for J5; never inferred from a missing program. */
   classDescription?: string | null;
+  minimumRequirements?: readonly string[];
+  /** J5 only: server-computed WAPAT Total percent; unusable values print nothing. */
+  wapatTotalPct?: number;
   classHours: number | null;
   classStartDate: string | null;
   classEndDate: string | null;
@@ -219,6 +226,22 @@ function longDate(value: string): string {
   return `${MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}, ${date.getUTCFullYear()}`;
 }
 
+export const WAPAT_SCORE_LABEL = 'WAPAT Assessment Score';
+
+/** True for a usable WAPAT Total percent (0 is a real score). */
+export function isWapatTotalPct(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+type DetailRow = readonly [string, string] | readonly [string, string, string, string];
+
+/** The Training hours row; a usable WAPAT score adds the typed second pair on its right half. */
+function trainingHoursRow(hours: string, wapatTotalPct: number | null | undefined): DetailRow {
+  return isWapatTotalPct(wapatTotalPct)
+    ? ['Training hours', hours, WAPAT_SCORE_LABEL, `${wapatTotalPct}%`]
+    : ['Training hours', hours];
+}
+
 /** A draft or explicit mock has no signature image; only a signed render accepts one. */
 type RenderMode = { readonly kind: 'draft' | 'mock' } | { readonly kind: 'signed'; readonly signaturePng: Uint8Array };
 
@@ -269,6 +292,7 @@ function validateFacts(input: TwoStageDocumentFacts, signed: boolean): Date {
   required(input.letterhead.website, 'letterhead.website', L.website);
   if (input.stage === 'j5') {
     if ('signedVoucher' in input || 'financePerson' in input) throw new Error('J5 must precede the voucher and finance stage');
+    if (input.wapatTotalPct !== undefined && !isWapatTotalPct(input.wapatTotalPct)) throw new Error('wapatTotalPct must be a number from 0 to 100');
   } else {
     required(input.financePerson?.name, 'financePerson.name', L.personName);
     required(input.financePerson?.email, 'financePerson.email', L.email);
@@ -345,14 +369,22 @@ function recipientRow(page: PDFPage, fonts: Fonts, label: string, value: string,
   return y - 15;
 }
 
-function details(page: PDFPage, fonts: Fonts, rows: ReadonlyArray<readonly [string, string]>, top: number): number {
+function details(page: PDFPage, fonts: Fonts, rows: ReadonlyArray<DetailRow>, top: number): number {
   const rowH = 22;
   const bottom = top - rows.length * rowH - 10;
   page.drawRectangle({ x: LEFT, y: bottom, width: CONTENT_W, height: top - bottom, color: PALE });
-  rows.forEach(([label, value], index) => {
+  rows.forEach((row, index) => {
+    const [label, value] = row;
     const y = top - 18 - index * rowH;
     drawText(page, fonts, label, LEFT + 12, y, 116, 8.7, false, MUTED);
-    drawText(page, fonts, value, LEFT + 132, y, CONTENT_W - 144, 9.3, true);
+    if (row.length === 4) {
+      // Right half of the same row: same baseline, so nothing below shifts.
+      drawText(page, fonts, value, LEFT + 132, y, 120, 9.3, true);
+      drawText(page, fonts, row[2], LEFT + 258, y, 120, 8.7, false, MUTED);
+      drawText(page, fonts, row[3], LEFT + 380, y, RIGHT - 12 - (LEFT + 380), 9.3, true);
+    } else {
+      drawText(page, fonts, value, LEFT + 132, y, CONTENT_W - 144, 9.3, true);
+    }
     if (index < rows.length - 1) {
       const lineY = y - 7;
       page.drawLine({ start: { x: LEFT + 12, y: lineY }, end: { x: RIGHT - 12, y: lineY }, thickness: 0.5, color: RULE });
@@ -389,6 +421,82 @@ function previewClassDescription(page: PDFPage, fonts: Fonts, value: string | nu
     return classDescription(page, fonts, '[Description exceeds preview layout]', top);
   }
   return classDescription(page, fonts, normalized, top);
+}
+
+export const MINIMUM_REQUIREMENTS_HEADING = 'MINIMUM REQUIREMENTS';
+export const REQUIREMENT_BULLET = '•';
+export class MinimumRequirementsPrintError extends Error {}
+
+/** Shared by the draft validator and all J5 render modes; never rewrites frozen lines. */
+export function minimumRequirementsPrintIssue(lines: readonly string[]): string | null {
+  if (!Array.isArray(lines) || lines.length > MINIMUM_REQUIREMENTS_MAX_LINES) {
+    return `Enter at most ${MINIMUM_REQUIREMENTS_MAX_LINES} minimum requirements, one per line.`;
+  }
+  for (const [index, line] of lines.entries()) {
+    if (typeof line !== 'string' || !line || line.length > MINIMUM_REQUIREMENTS_MAX_LINE_LENGTH) {
+      return `Minimum requirement ${index + 1} must be 1–${MINIMUM_REQUIREMENTS_MAX_LINE_LENGTH} characters.`;
+    }
+    if (line !== line.trim() || /[^\S ]| {2}/u.test(line) || !isWinAnsiPrintable(line)) {
+      return `Minimum requirement ${index + 1} contains characters or spacing the PDF cannot print.`;
+    }
+  }
+  return null;
+}
+
+/** Use the open space beside the signature, leaving all approved blocks in place. */
+function drawMinimumRequirements(page: PDFPage, fonts: Fonts, lines: readonly string[] | undefined, top: number): void {
+  if (lines === undefined) return;
+  const issue = minimumRequirementsPrintIssue(lines);
+  if (issue) throw new MinimumRequirementsPrintError(issue);
+  if (lines.length === 0) return;
+
+  const left = LEFT + 260; // clear of the 245pt signature rule and image
+  const width = RIGHT - left;
+  const gutter = 10;
+  const indent = 7;
+  const colWidth = (width - gutter) / 2;
+  const firstBaseline = top - 10;
+  const maxRows = Math.floor((firstBaseline - 96) / DESCRIPTION_LINE_H) + 1; // clear of the badge at y=85
+  const wrapLines = (w: number) => lines.map((line) => wrap(line, fonts.regular, DESCRIPTION_SIZE, w - indent, Infinity));
+  const rows = (items: string[][]) => items.reduce((count, item) => count + item.length, 0);
+  const overflow = () => new MinimumRequirementsPrintError('Minimum requirements do not fit on one page. Shorten or remove some lines.');
+
+  // Prefer a single column for short lists. Otherwise balance consecutive
+  // groups so bullet order is preserved, and never split a bullet across columns.
+  let columns: string[][][];
+  try {
+    const single = wrapLines(width);
+    if (rows(single) <= maxRows) {
+      columns = [single];
+    } else {
+      const items = wrapLines(colWidth);
+      let split = 0;
+      let best = maxRows + 1;
+      for (let i = 1; i < items.length; i++) {
+        const height = Math.max(rows(items.slice(0, i)), rows(items.slice(i)));
+        if (height < best) { best = height; split = i; }
+      }
+      if (!split) throw overflow();
+      columns = [items.slice(0, split), items.slice(split)];
+    }
+  } catch (error) {
+    if (error instanceof MinimumRequirementsPrintError) throw error;
+    throw overflow();
+  }
+
+  drawText(page, fonts, MINIMUM_REQUIREMENTS_HEADING, left, top, width, 7, true, MUTED);
+  columns.forEach((items, column) => {
+    const x = left + column * (colWidth + gutter);
+    const textWidth = (columns.length === 1 ? width : colWidth) - indent;
+    let y = firstBaseline;
+    for (const item of items) {
+      drawText(page, fonts, REQUIREMENT_BULLET, x, y, indent, DESCRIPTION_SIZE);
+      for (const line of item) {
+        drawText(page, fonts, line, x + indent, y, textWidth, DESCRIPTION_SIZE);
+        y -= DESCRIPTION_LINE_H;
+      }
+    }
+  });
 }
 
 function costBox(page: PDFPage, fonts: Fonts, stage: 'j5' | 'j6', top: number, tuitionCents: number, tuitionLabel: string): number {
@@ -508,10 +616,10 @@ async function renderTwoStagePdf(input: TwoStageDocumentFacts, mode: RenderMode)
   y -= 9;
   drawText(page, fonts, 'TRAINING DETAILS', LEFT, y, CONTENT_W, 8.1, true, MUTED);
   y -= 11;
-  const rows: Array<readonly [string, string]> = [
+  const rows: DetailRow[] = [
     ['Student', facts.student.name],
     ['Class', facts.className],
-    ['Training hours', `${facts.classHours} hours`],
+    trainingHoursRow(`${facts.classHours} hours`, facts.stage === 'j5' ? facts.wapatTotalPct : undefined),
     ['Class start', longDate(facts.classStartDate)],
     ['Class end', longDate(facts.classEndDate)],
   ];
@@ -539,6 +647,7 @@ async function renderTwoStagePdf(input: TwoStageDocumentFacts, mode: RenderMode)
     y -= (enclosure.length - 1) * 11;
   }
   drawSignature(page, fonts, facts, y - 21, signatureImage, mode.kind === 'mock');
+  if (facts.stage === 'j5') drawMinimumRequirements(page, fonts, facts.minimumRequirements, y - 21);
   if (mode.kind === 'mock') drawCentered(page, fonts, MOCK_BADGE, 85, 9, true, RED);
   return doc.save({ useObjectStreams: false });
 }
@@ -604,9 +713,9 @@ export async function renderBillingDocumentPreviewPdf(input: BillingDocumentPrev
   drawText(page, fonts, 'TRAINING DETAILS', LEFT, y, CONTENT_W, 8.1, true, MUTED);
   y -= 11;
   const dateText = (value: string | null) => value ? longDate(value) : '[Not provided]';
-  const rows: Array<readonly [string, string]> = [
+  const rows: DetailRow[] = [
     ['Class', display(facts.className, CONTENT_W - 144, 9.3)],
-    ['Training hours', facts.classHours === null ? '[Not provided]' : `${facts.classHours} hours`],
+    trainingHoursRow(facts.classHours === null ? '[Not provided]' : `${facts.classHours} hours`, facts.stage === 'j5' ? facts.wapatTotalPct : undefined),
     ['Class start', dateText(facts.classStartDate)],
     ['Class end', dateText(facts.classEndDate)],
   ];
@@ -622,6 +731,7 @@ export async function renderBillingDocumentPreviewPdf(input: BillingDocumentPrev
   page.drawLine({ start: { x: LEFT, y: y - 30 }, end: { x: LEFT + 245, y: y - 30 }, thickness: 0.7, color: MUTED });
   drawText(page, fonts, facts.signer.name, LEFT, y - 44, CONTENT_W, 9, true);
   drawText(page, fonts, `${facts.signer.title}, ${facts.letterhead.organizationName}`, LEFT, y - 57, CONTENT_W, 8.4);
+  if (facts.stage === 'j5') drawMinimumRequirements(page, fonts, facts.minimumRequirements, y);
   drawCentered(page, fonts, PREVIEW_BADGE, 85, 9, true, RED);
   return doc.save({ useObjectStreams: false });
 }

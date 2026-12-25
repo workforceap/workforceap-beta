@@ -1,5 +1,7 @@
+import { Prisma } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
 
+import { isReadOnlyPortalAuditHeader } from '@/lib/audit/readOnlyPortalAudit';
 import { getUser } from '@/lib/auth/server';
 import { isAdminInOrg, isSuperAdmin } from '@/lib/auth/roles';
 import {
@@ -10,9 +12,11 @@ import {
   type B4BGradebookReport,
   type B4BUser,
 } from '@/lib/coursera/b4bClient';
+import { formatProgressPercent, readProgressPercent } from '@/lib/coursera/inspectProgress';
+import { emptyXapiReview, getXapiReview, type XapiReview } from '@/lib/coursera/xapiReview';
+import { EXACT_EMAIL_CANDIDATE_LIMIT, pickExactEmailMatch } from '@/lib/db/exactEmailMatch';
 import { prisma } from '@/lib/db/prisma';
-import { ensureCourseraMappingTables } from '@/lib/xapi/mappings';
-import { getActorOrganizationId } from '@/lib/tenant/organization';
+import { getActorOrganizationId, getDefaultOrganizationId } from '@/lib/tenant/organization';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { captureApiError } from '@/lib/observability/captureApiError';
 
@@ -32,7 +36,7 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
  *   - Coursera enrollmentReports                (per-course progress)
  *   - Coursera courseGradebookReports           (per-course grading)
  *   - XapiStatement counts                      (local DB)
- *   - coursera_xapi_events unprocessed counts   (local DB)
+ *   - coursera_xapi_events review and processing counts (local DB)
  *
  * Then returns a clear `diagnosis: string[]` narrative explaining
  * the state in human terms (e.g. "User is a super-admin; no member-side
@@ -40,12 +44,14 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
  *
  * Auth:
  *   - signed in
- *   - admin in the actor's organization (super_admin bypasses tenant)
+ *   - admin in the actor's organization (super_admin may see cross-org xAPI)
+ *   - Business data only in the provider org, outside read-only audits;
+ *     ordinary admins also need an exact local user match
  *
  * Pagination cap:
  *   - Coursera roster pagination capped at `ROSTER_PAGE_CAP` pages of
  *     1000 - if the email isn't found within that window we report
- *     `foundInRoster=false` plus a soft "did-not-find-within-cap" note
+ *     `foundInRoster=null` plus a soft "did-not-find-within-cap" note
  *     in `diagnosis` rather than throwing.
  */
 
@@ -78,6 +84,7 @@ type InspectResponse = {
       lastActivityAt: string | null;
     }>;
   };
+  mappingUnavailable: boolean;
   identityMappings: Array<{
     id: string;
     courseraEmail: string | null;
@@ -88,7 +95,7 @@ type InspectResponse = {
     lastSeenAt: string | null;
   }>;
   coursera: {
-    foundInRoster: boolean;
+    foundInRoster: boolean | null;
     rosterEntry:
       | {
           externalId: string;
@@ -108,7 +115,7 @@ type InspectResponse = {
       programId: string;
       courseId: string;
       collectionName: string;
-      overallProgress: number;
+      overallProgress: number | null;
       approxTotalLearningHrs: number;
       lastActivityAt: string | null;
     }>;
@@ -116,13 +123,24 @@ type InspectResponse = {
   xapiActivity: {
     statementCount: number;
     latestStatementAt: string | null;
-    unprocessedCount: number;
+    unprocessedCount: number | null;
+    review: XapiReview | null;
   };
   diagnosis: string[];
 };
 
 function normEmail(value: string | null | undefined): string {
   return (value ?? '').trim().toLowerCase();
+}
+
+// Some db:push databases lack the migration-only tables or tenant columns.
+// Inspection must never initialize them, bypass scope, or hide other errors.
+function unavailableIfMissingSchema(error: unknown): null {
+  const failure = error as { code?: string; meta?: { code?: string } } | null;
+  if (failure?.code === 'P2010' && (failure.meta?.code === '42P01' || failure.meta?.code === '42703')) {
+    return null;
+  }
+  throw error;
 }
 
 function epochToIso(value: number | null | undefined): string | null {
@@ -134,7 +152,9 @@ function epochToIso(value: number | null | undefined): string | null {
   } catch {
     return null;
   }
-}export const GET = withApiGuc(async (request: NextRequest) => {
+}
+
+export const GET = withApiGuc(async (request: NextRequest) => {
   try {
     const user = await getUser();
     if (!user) {
@@ -169,20 +189,21 @@ function epochToIso(value: number | null | undefined): string | null {
       DEFAULT_PROGRAM_ID;
 
     // ────────────── WAP side ──────────────
-    // Tenant-scoped lookup against the actor's org. Use findFirst with case-
-    // insensitive equals because the emails Coursera returns may not match
-    // the case stored on the User row.
-    const wapUser = await withTenantScope(orgId, (db) =>
-      db.user.findFirst({
+    // Prisma's case-insensitive email filter uses ILIKE; only an exact
+    // candidate may authorize local evidence or a provider lookup.
+    const candidates = await withTenantScope(orgId, (db) =>
+      db.user.findMany({
         where: {
           deletedAt: null,
           email: { equals: email, mode: 'insensitive' },
         },
+        take: EXACT_EMAIL_CANDIDATE_LIMIT,
         select: {
           id: true,
           email: true,
           fullName: true,
           organizationId: true,
+          enrolledProgram: true,
           profile: { select: { role: true } },
           userRoles: { include: { role: { select: { name: true } } } },
           // Multi-program: pull all the user's enrollments (primary first) for
@@ -191,6 +212,7 @@ function epochToIso(value: number | null | undefined): string | null {
           // a future PR will surface the full enrollment list.
           courseEnrollments: {
             select: {
+              organizationId: true,
               programSlug: true,
               isPrimary: true,
               enrolledAt: true,
@@ -201,6 +223,8 @@ function epochToIso(value: number | null | undefined): string | null {
         },
       }),
     );
+
+    const wapUser = pickExactEmailMatch(candidates, email);
 
     // CourseProgress + MemberProgramProgress: pulled per-user (these tables
     // inherit tenant via the User FK; once we have the userId it's safe).
@@ -215,7 +239,7 @@ function epochToIso(value: number | null | undefined): string | null {
             courseSlug: true,
             programSlug: true,
             status: true,
-            lastUpdatedAt: true,
+            lastActivityAt: true,
           },
           orderBy: { lastUpdatedAt: 'desc' },
           take: 100,
@@ -227,7 +251,7 @@ function epochToIso(value: number | null | undefined): string | null {
         courseId: row.courseId ?? row.courseSlug,
         programSlug: row.programSlug,
         status: String(row.status),
-        lastActivityAt: row.lastUpdatedAt ? row.lastUpdatedAt.toISOString() : null,
+        lastActivityAt: row.lastActivityAt?.toISOString() ?? null,
       }));
     }
 
@@ -236,14 +260,17 @@ function epochToIso(value: number | null | undefined): string | null {
       ? wapUser.userRoles.map((ur) => ur.role.name).filter(Boolean)
       : [];
     const isMember = (wapEnrollments.length > 0) || memberProgramProgressCount > 0;
+    // Imported progress is not proof that a counselor assigned this program.
+    const hasAssignment = wapUser && (wapUser.courseEnrollments.length
+      ? wapUser.courseEnrollments.some((row) => row.organizationId === orgId)
+      : Boolean(wapUser.enrolledProgram));
 
     // ────────────── Identity mappings ──────────────
     // Only return identity mappings for users in the caller's organization.
     // If no WAP user exists in this org, local mapping/xAPI data is empty
     // (super-admins bypass and see all data).
     const isSuper = await isSuperAdmin(user.id);
-    await ensureCourseraMappingTables();
-    let mappingRows: IdentityMappingRow[] = [];
+    let mappingRows: IdentityMappingRow[] | null = [];
     if (wapUser || isSuper) {
       if (isSuper) {
         mappingRows = await prisma.$transaction((tx) => tx.$queryRaw<IdentityMappingRow[]>`
@@ -260,7 +287,7 @@ function epochToIso(value: number | null | undefined): string | null {
              OR (${wapUser?.id ?? null}::text IS NOT NULL AND user_id = ${wapUser?.id ?? null}::text)
           ORDER BY created_at DESC
           LIMIT 50
-        `);
+        `).catch(unavailableIfMissingSchema);
       } else {
         mappingRows = await prisma.$transaction((tx) => tx.$queryRaw<IdentityMappingRow[]>`
           SELECT
@@ -272,144 +299,119 @@ function epochToIso(value: number | null | undefined): string | null {
             created_at AS "createdAt",
             last_seen_at AS "lastSeenAt"
           FROM coursera_identity_mappings
-          WHERE user_id IN (SELECT id FROM users WHERE organization_id = ${orgId} AND deleted_at IS NULL)
+          WHERE organization_id = ${orgId}
+            AND user_id IN (SELECT id FROM users WHERE organization_id = ${orgId} AND deleted_at IS NULL)
             AND (
               LOWER(coursera_email) = ${email}
               OR (${wapUser?.id ?? null}::text IS NOT NULL AND user_id = ${wapUser?.id ?? null}::text)
             )
           ORDER BY created_at DESC
           LIMIT 50
-        `);
+        `).catch(unavailableIfMissingSchema);
       }
     }
 
-    // ────────────── Coursera roster lookup ──────────────
-    let rosterMatch: B4BUser | null = null;
-    let rosterCapHit = false;
-    let rosterError: string | null = null;
-    try {
-      const roster = await listAllUsers({ pageLimit: 1000, safetyCap: ROSTER_PAGE_CAP });
-      rosterMatch = roster.elements.find((u) => normEmail(u.email) === email) ?? null;
-      if (!rosterMatch && roster.pagesFetched >= ROSTER_PAGE_CAP) {
-        // We exhausted the cap. Caller should be told this is a soft miss.
-        rosterCapHit = roster.elements.length >= 1000 * ROSTER_PAGE_CAP;
-      }
-    } catch (err) {
-      captureApiError(err, {
-        route: 'admin/coursera/inspect-by-email',
-        extra: { stage: 'roster' },
-      });
-      rosterError = err instanceof Error ? err.message : 'Coursera roster fetch failed';
-    }
-
-    // ────────────── Coursera enrollment + gradebook reports ──────────────
-    let enrollmentReports: B4BEnrollmentReport[] = [];
-    let gradebookReports: B4BGradebookReport[] = [];
-    let courseraReportsError: string | null = null;
-    try {
-      // Enrollment reports: prefer byUserProgramId for the configured program;
-      // also fall back to byProgramId so we can client-side-filter for any
-      // additional programs the learner is in.
-      const [byUser, byProgram, gradebook] = await Promise.allSettled([
-        getEnrollmentReports({
-          byUserProgramId: true,
-          programId,
-          externalId: email,
-          limit: 200,
-        }),
-        getEnrollmentReports({ byProgramId: true, programId, limit: 1000 }),
-        getCourseGradebookReports({ emailOrExternalId: email, limit: 200 }),
-      ]);
-
-      if (byUser.status === 'fulfilled') {
-        enrollmentReports.push(...byUser.value.elements);
-      }
-      if (byProgram.status === 'fulfilled') {
-        // Filter the program-wide pull down to this learner's email/externalId.
-        const filtered = byProgram.value.elements.filter((r) => {
-          const reportEmail = normEmail(r.email ?? r.externalId ?? '');
-          return reportEmail === email || normEmail(r.externalId) === email;
+    // One provider account serves the default org. Super-admins may inspect
+    // provider-only users there; an audit must never contact the provider.
+    let canReadProvider = false;
+    if (!isReadOnlyPortalAuditHeader(request.headers) && (isSuper || wapUser)) {
+      try {
+        canReadProvider = orgId === await getDefaultOrganizationId({ readOnlyAudit: true });
+      } catch (err) {
+        captureApiError(err, {
+          route: 'admin/coursera/inspect-by-email',
+          extra: { stage: 'provider-org' },
         });
-        // Avoid duplicating rows already returned by byUser.
-        const seen = new Set(
-          enrollmentReports.map((r) => `${r.programId}:${r.contentId}`),
-        );
-        for (const row of filtered) {
-          const key = `${row.programId}:${row.contentId}`;
-          if (!seen.has(key)) {
-            enrollmentReports.push(row);
-            seen.add(key);
+      }
+    }
+
+    let rosterMatch: B4BUser | null = null;
+    let rosterIncomplete = false;
+    let rosterUnavailable = !canReadProvider;
+    const enrollmentReports: B4BEnrollmentReport[] = [];
+    let gradebookReports: B4BGradebookReport[] = [];
+    let reportsIncomplete = false;
+    if (canReadProvider) {
+      try {
+        const roster = await listAllUsers({ pageLimit: 1000, safetyCap: ROSTER_PAGE_CAP });
+        rosterMatch = roster.elements.find((u) => normEmail(u.email) === email) ?? null;
+        rosterIncomplete = !rosterMatch && !roster.complete;
+      } catch (err) {
+        captureApiError(err, {
+          route: 'admin/coursera/inspect-by-email',
+          extra: { stage: 'roster' },
+        });
+        rosterUnavailable = true;
+      }
+
+      try {
+        // Enrollment reports: prefer byUserProgramId for the configured program;
+        // also fall back to byProgramId so we can client-side-filter for any
+        // additional programs the learner is in.
+        const [byUser, byProgram, gradebook] = await Promise.allSettled([
+          getEnrollmentReports({
+            byUserProgramId: true,
+            programId,
+            externalId: email,
+            limit: 200,
+          }),
+          getEnrollmentReports({ byProgramId: true, programId, limit: 1000 }),
+          getCourseGradebookReports({ emailOrExternalId: email, limit: 200 }),
+        ]);
+
+        if (byUser.status === 'fulfilled') {
+          enrollmentReports.push(...byUser.value.elements);
+        }
+        if (byProgram.status === 'fulfilled') {
+          // Filter the program-wide pull down to this learner's email/externalId.
+          const filtered = byProgram.value.elements.filter((r) => {
+            const reportEmail = normEmail(r.email ?? r.externalId ?? '');
+            return reportEmail === email || normEmail(r.externalId) === email;
+          });
+          // Avoid duplicating rows already returned by byUser.
+          const seen = new Set(
+            enrollmentReports.map((r) => `${r.programId}:${r.contentId}`),
+          );
+          for (const row of filtered) {
+            const key = `${row.programId}:${row.contentId}`;
+            if (!seen.has(key)) {
+              enrollmentReports.push(row);
+              seen.add(key);
+            }
           }
         }
-      }
 
-      if (gradebook.status === 'fulfilled') {
-        gradebookReports = gradebook.value.elements;
+        if (gradebook.status === 'fulfilled') {
+          gradebookReports = gradebook.value.elements;
+        }
+        reportsIncomplete = [byUser, byProgram, gradebook].some((result) => result.status === 'rejected');
+      } catch (err) {
+        captureApiError(err, {
+          route: 'admin/coursera/inspect-by-email',
+          extra: { stage: 'reports' },
+        });
+        reportsIncomplete = true;
       }
-
-      // Surface any partial failure but don't fail the whole route.
-      const failures = [byUser, byProgram, gradebook].filter(
-        (r) => r.status === 'rejected',
-      ) as PromiseRejectedResult[];
-      if (failures.length === 3) {
-        courseraReportsError = failures[0]?.reason instanceof Error
-          ? failures[0].reason.message
-          : 'Coursera reports fetch failed';
-      }
-    } catch (err) {
-      captureApiError(err, {
-        route: 'admin/coursera/inspect-by-email',
-        extra: { stage: 'reports' },
-      });
-      courseraReportsError = err instanceof Error ? err.message : 'Coursera reports fetch failed';
     }
 
     // ────────────── xAPI activity ──────────────
     // Scope xAPI queries to the WAP user's organization. If no WAP user in
     // this org, only super-admins see xAPI data (empty for regular admins).
     let statementAgg = 0;
-    let statementLatest: { createdAt: Date } | null = null;
-    let unprocessedCount = 0;
+    let statementLatest: Date | null = null;
+    let review: XapiReview | null = emptyXapiReview();
 
     if (wapUser || isSuper) {
-      const userIdFilter = wapUser?.id ?? null;
       const orgFilter = isSuper ? null : orgId;
-
-      // Pre-compute org-scoped user IDs for xAPI queries
-      let orgUserIds: string[] | undefined;
-      if (orgFilter) {
-        const orgUsers = await prisma.$transaction((tx) => tx.user.findMany({
-          where: { organizationId: orgFilter, deletedAt: null },
-          select: { id: true },
-        }));
-        orgUserIds = orgUsers.map((u) => u.id);
-      }
-
-      [statementAgg, statementLatest] = await Promise.all([
-        prisma.$transaction((tx) => tx.xapiStatement.count({
-          where: {
-            actorEmail: { equals: email, mode: 'insensitive' },
-            ...(orgUserIds ? { userId: { in: orgUserIds } } : {}),
-          },
-        })),
-        prisma.$transaction((tx) => tx.xapiStatement.findFirst({
-          where: {
-            actorEmail: { equals: email, mode: 'insensitive' },
-            ...(orgUserIds ? { userId: { in: orgUserIds } } : {}),
-          },
-          orderBy: { createdAt: 'desc' },
-          select: { createdAt: true },
-        })),
-      ]);
-
-      const unprocessedRows = await prisma.$queryRaw<Array<{ count: bigint }>>`
-        SELECT COUNT(*)::bigint AS count
-        FROM coursera_xapi_events
+      const [aggregate] = await prisma.$transaction((tx) => tx.$queryRaw<Array<{ count: bigint; latest: Date | null }>>`
+        SELECT COUNT(*) AS count, MAX(created_at) AS latest
+        FROM xapi_statements
         WHERE LOWER(actor_email) = ${email}
-          AND completion_status IS DISTINCT FROM 'matched'
-          ${orgFilter ? prisma.$queryRaw`AND user_id IN (SELECT id FROM users WHERE organization_id = ${orgFilter} AND deleted_at IS NULL)` : prisma.$queryRaw``}
-      `;
-      unprocessedCount = Number(unprocessedRows[0]?.count ?? 0);
+          ${orgFilter !== null ? Prisma.sql`AND organization_id = ${orgFilter}` : Prisma.empty}
+      `);
+      statementAgg = Number(aggregate?.count ?? 0);
+      statementLatest = aggregate?.latest ?? null;
+      review = await getXapiReview(email, orgFilter).catch(unavailableIfMissingSchema);
     }
 
     // ────────────── Diagnosis narrative ──────────────
@@ -427,14 +429,18 @@ function epochToIso(value: number | null | undefined): string | null {
       diagnosis.push(
         `User is an org admin; member-side data is not expected unless they are also enrolled in a program.`,
       );
-    } else if (!isMember) {
+    } else if (!hasAssignment) {
       diagnosis.push(
-        `User exists in WAP as role "${profileRole ?? 'member'}" but has no CourseEnrollment / MemberProgramProgress rows yet.`,
+        isMember
+          ? 'WorkforceAP has learning progress but no current program assignment. Verify the roster and funding before assigning a program.'
+          : 'WorkforceAP has no current program assignment for this account.',
       );
     }
 
-    if (rosterError) {
-      diagnosis.push(`Coursera roster could not be fetched: ${rosterError}.`);
+    if (!canReadProvider) {
+      diagnosis.push('Coursera roster and reports are unavailable for this lookup.');
+    } else if (rosterUnavailable) {
+      diagnosis.push('Coursera roster is unavailable. Membership could not be verified.');
     } else if (rosterMatch) {
       const programs = Array.isArray(rosterMatch.membershipProgramIds)
         ? rosterMatch.membershipProgramIds
@@ -442,68 +448,74 @@ function epochToIso(value: number | null | undefined): string | null {
       diagnosis.push(
         `Coursera knows this email (externalId=${rosterMatch.externalId ?? rosterMatch.id ?? '?'}; ${programs.length} program membership(s)).`,
       );
-      if (wapUser && !isMember) {
-        diagnosis.push(
-          `User exists in Coursera roster but has no WAP CourseEnrollment rows. Their /dashboard/training will show 0% - they need a WAP enrollment (or this is intentional for staff).`,
-        );
-      }
       if (!wapUser) {
         diagnosis.push(
           `Coursera knows this learner but no WAP user exists. Click "Add to WorkforceAP" to provision the WAP account and bind the mapping.`,
         );
       }
     } else {
-      if (rosterCapHit) {
+      if (rosterIncomplete) {
         diagnosis.push(
-          `Did not find ${email} within the first ${1000 * ROSTER_PAGE_CAP} Coursera roster entries. Increase the cap or query a smaller program scope.`,
+          'The Coursera roster scan was incomplete. Check the full roster before deciding membership.',
         );
       } else {
         diagnosis.push(
-          `Coursera roster does NOT include ${email}. They have not been added on the Coursera For Business side yet.`,
+          'No exact email match was found on the Coursera roster. Check for an alternate email before taking action.',
         );
       }
-      if (mappingRows.length > 0) {
+      if (!rosterIncomplete && mappingRows?.length) {
         diagnosis.push(
-          `Identity mapping exists but Coursera roster does not include this email - the mapping is dead until the learner is added to Coursera.`,
+          'An identity mapping exists. Verify the mapped Coursera address.',
         );
       }
     }
 
     if (enrollmentReports.length > 0) {
       const completed = enrollmentReports.filter((r) => r.isCompleted).length;
-      const avg =
-        enrollmentReports.reduce((sum, r) => sum + (r.overallProgress ?? 0), 0) /
-        Math.max(enrollmentReports.length, 1);
+      const measured = enrollmentReports.map((row) => readProgressPercent(row.overallProgress))
+        .filter((value): value is number => value !== null);
+      const average = measured.length
+        ? formatProgressPercent(measured.reduce((sum, value) => sum + value, 0) / measured.length)
+        : 'unavailable';
+      const coverage = measured.length && measured.length < enrollmentReports.length
+        ? ` (based on ${measured.length} reported values)` : '';
       diagnosis.push(
-        `Coursera shows ${enrollmentReports.length} enrollment report row(s); ${completed} completed; average progress ${Math.round(avg * 100)}%.`,
+        `Coursera shows ${enrollmentReports.length} enrollment report row(s); ${completed} completed; average progress ${average}${coverage}.`,
       );
-    } else if (rosterMatch) {
+    } else if (rosterMatch && !reportsIncomplete) {
       diagnosis.push(
         `Coursera roster has them but no enrollmentReports rows came back for program ${programId}. They may be in a different program or not yet started any course.`,
       );
     }
 
-    if (statementAgg > 0) {
+    if (mappingRows === null) {
+      diagnosis.push('Identity mappings are unavailable in this environment.');
+    }
+    if (review === null) {
+      diagnosis.push('xAPI event review is unavailable in this environment.');
+    } else if (statementAgg > 0 || review.total > 0) {
+      const unknown = review.unknown ? ` · ${review.unknown} unknown` : '';
       diagnosis.push(
-        `xAPI: ${statementAgg} statement(s) received locally; ${unprocessedCount} have not been matched.`,
+        `xAPI: ${statementAgg} local statement(s); ${review.total} flagged events · ${review.pending} pending · ${review.processed} already processed${unknown}.`,
       );
     }
 
     if (
       wapUser &&
       isMember &&
+      hasAssignment &&
       rosterMatch &&
       enrollmentReports.length > 0 &&
       profileRole !== 'super_admin' &&
       profileRole !== 'admin'
     ) {
       diagnosis.push(
-        `User is fully reconciled. Coursera + WAP + xAPI all agree.`,
+        'WorkforceAP has a program assignment and Coursera returned course activity. Compare the program and course IDs before confirming credit.',
       );
     }
 
-    if (courseraReportsError) {
-      diagnosis.push(`Coursera reports fetch had a failure: ${courseraReportsError}.`);
+    if (reportsIncomplete) {
+      diagnosis.push('Some Coursera reports are unavailable. Course activity may be incomplete.');
     }
 
     // ────────────── Response shape ──────────────
@@ -518,7 +530,8 @@ function epochToIso(value: number | null | undefined): string | null {
         isMember,
         enrollments: wapEnrollments,
       },
-      identityMappings: mappingRows.map((row) => ({
+      mappingUnavailable: mappingRows === null,
+      identityMappings: (mappingRows ?? []).map((row) => ({
         id: row.id,
         courseraEmail: row.courseraEmail,
         actorIdentifier: row.actorIdentifier,
@@ -528,7 +541,7 @@ function epochToIso(value: number | null | undefined): string | null {
         lastSeenAt: row.lastSeenAt ? row.lastSeenAt.toISOString() : null,
       })),
       coursera: {
-        foundInRoster: Boolean(rosterMatch),
+        foundInRoster: rosterUnavailable || rosterIncomplete ? null : Boolean(rosterMatch),
         rosterEntry: rosterMatch
           ? {
               externalId: rosterMatch.externalId ?? rosterMatch.id ?? '',
@@ -543,8 +556,7 @@ function epochToIso(value: number | null | undefined): string | null {
           contentId: r.contentId,
           contentType: r.contentType ?? '',
           isCompleted: Boolean(r.isCompleted),
-          overallProgress:
-            typeof r.overallProgress === 'number' ? r.overallProgress : null,
+          overallProgress: readProgressPercent(r.overallProgress),
           lastActivityAt: epochToIso(r.lastActivity),
         })),
         gradebookReports: gradebookReports.map((r) => {
@@ -559,10 +571,6 @@ function epochToIso(value: number | null | undefined): string | null {
             (typeof raw.courseName === 'string' && (raw.courseName as string)) ||
             (typeof raw.contentName === 'string' && (raw.contentName as string)) ||
             '';
-          const overall =
-            typeof raw.overallProgress === 'number'
-              ? (raw.overallProgress as number)
-              : 0;
           const hours =
             typeof raw.totalLearningHours === 'number'
               ? (raw.totalLearningHours as number)
@@ -577,7 +585,7 @@ function epochToIso(value: number | null | undefined): string | null {
             programId: typeof r.programId === 'string' ? r.programId : '',
             courseId,
             collectionName,
-            overallProgress: overall,
+            overallProgress: readProgressPercent(raw.overallProgress),
             approxTotalLearningHrs: hours,
             lastActivityAt: lastActivity,
           };
@@ -585,15 +593,14 @@ function epochToIso(value: number | null | undefined): string | null {
       },
       xapiActivity: {
         statementCount: statementAgg,
-        latestStatementAt: statementLatest?.createdAt
-          ? statementLatest.createdAt.toISOString()
-          : null,
-        unprocessedCount,
+        latestStatementAt: statementLatest?.toISOString() ?? null,
+        unprocessedCount: review?.pending ?? null,
+        review,
       },
       diagnosis,
     };
 
-    return NextResponse.json(response);
+    return NextResponse.json(response, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     console.error('/admin/coursera/inspect-by-email:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

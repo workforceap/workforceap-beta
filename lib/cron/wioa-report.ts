@@ -6,8 +6,14 @@
  * /api/admin/reports/wioa/generate.
  */
 
-import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
+import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import { prisma } from '@/lib/db/prisma';
+import {
+  countValidatedCompletersForPeriod,
+  funderMemberWhere,
+  verifiedPlacementWhere,
+} from '@/lib/reporting/funderOutcomes';
+import { crossTenantOK, withTenantScope } from '@/lib/tenant/withTenantScope';
 
 export type WioaReportProgram = {
   programSlug: string;
@@ -23,6 +29,8 @@ export type WioaReport = {
   periodEnd: string;
   totalActiveMembers: number;
   totalCompleters: number;
+  /** Finished the program, but a required course has no completion date, so no month includes them. */
+  undatedCompleters: number;
   totalPlacements: number;
   overallAvgWage: number | null;
   programs: WioaReportProgram[];
@@ -55,28 +63,28 @@ export async function generateWioaReport(
   const orgId = options?.organizationId ?? null;
 
   // Funder-facing figures: real members only (no staff, partner or fixture
-  // accounts), inside the requested org when one is given. Every query below
-  // filters through this, directly or via its `user` relation.
-  const userWhere = {
-    deletedAt: null,
-    ...MEMBER_ONLY_WHERE,
-    ...(orgId ? { organizationId: orgId } : {}),
-  };
+  // accounts), inside the requested org when one is given. Delegated to the
+  // shared `lib/reporting/funderOutcomes` definitions so WIOA, funder summary,
+  // and board outcomes stay in lockstep.
+  const userWhere = funderMemberWhere(orgId);
 
-  const totalActiveMembers = await prisma.user.count({
-    where: { ...userWhere, createdAt: dateRange },
-  });
+  const totalActiveMembers = orgId
+    ? await withTenantScope(orgId, (db) => db.user.count({ where: { ...userWhere, createdAt: dateRange } }))
+    : await crossTenantOK(() => prisma.user.count({ where: { ...userWhere, createdAt: dateRange } }));
 
-  const completers = await prisma.courseProgress.groupBy({
-    by: ['userId'],
-    where: { status: 'COMPLETED', lastUpdatedAt: dateRange, user: userWhere },
-    _count: { userId: true },
+  const {
+    totalCompleters,
+    byProgram: completersByProgramMap,
+    undatedCompleters,
+  } = await countValidatedCompletersForPeriod({
+    organizationId: orgId,
+    start,
+    end,
   });
-  const totalCompleters = completers.length;
 
   // Only staff-verified placements count toward the reported totals — an
   // employer marking someone "hired" auto-creates an unverified record.
-  const verifiedInRange = { placedAt: dateRange, startDateVerified: true, user: userWhere } as const;
+  const verifiedInRange = verifiedPlacementWhere({ start, end, organizationId: orgId });
 
   const totalPlacements = await prisma.placementRecord.count({
     where: verifiedInRange,
@@ -89,18 +97,21 @@ export async function generateWioaReport(
   const overallAvgWage = overallAvgWageAgg._avg.salaryOffered ?? null;
 
   // Enrollments by program in the period
-  const enrollmentsByProgram = await prisma.courseEnrollment.groupBy({
-    by: ['programSlug'],
-    where: { enrolledAt: dateRange, ...(orgId ? { organizationId: orgId } : {}), user: userWhere },
-    _count: { programSlug: true },
-  });
-
-  // Completers by program in the period
-  const completersByProgram = await prisma.courseProgress.groupBy({
-    by: ['programSlug'],
-    where: { status: 'COMPLETED', lastUpdatedAt: dateRange, user: userWhere },
-    _count: { programSlug: true },
-  });
+  const enrollmentsByProgram = orgId
+    ? await withTenantScope(orgId, (db) =>
+        db.courseEnrollment.groupBy({
+          by: ['programSlug'],
+          where: { enrolledAt: dateRange, organizationId: orgId, user: userWhere },
+          _count: { programSlug: true },
+        }),
+      )
+    : await crossTenantOK(() =>
+        prisma.courseEnrollment.groupBy({
+          by: ['programSlug'],
+          where: { enrolledAt: dateRange, user: userWhere },
+          _count: { programSlug: true },
+        }),
+      );
 
   // Placements by program in the period
   const placementsByProgram = await prisma.placementRecord.groupBy({
@@ -117,21 +128,36 @@ export async function generateWioaReport(
   });
 
   const programSlugs = new Set([
-    ...enrollmentsByProgram.map((e) => e.programSlug),
-    ...completersByProgram.map((c) => c.programSlug),
-    ...placementsByProgram.map((p) => p.programSlug),
+    ...enrollmentsByProgram.map((e) => canonicalizeProgramSlug(e.programSlug)),
+    ...completersByProgramMap.keys(),
+    ...placementsByProgram.map((p) => (p.programSlug ? canonicalizeProgramSlug(p.programSlug) : '')).filter(Boolean),
   ]);
 
   const programs: WioaReportProgram[] = Array.from(programSlugs)
-    .filter((s): s is string => s !== null)
+    .filter((s): s is string => Boolean(s))
     .sort()
-    .map((programSlug) => ({
-      programSlug,
-      activeMembers: (enrollmentsByProgram.find((e) => e.programSlug === programSlug)?._count as { programSlug?: number } | undefined)?.programSlug ?? 0,
-      completers: (completersByProgram.find((c) => c.programSlug === programSlug)?._count as { programSlug?: number } | undefined)?.programSlug ?? 0,
-      placements: (placementsByProgram.find((p) => p.programSlug === programSlug)?._count as { programSlug?: number } | undefined)?.programSlug ?? 0,
-      avgWage: wageByProgram.find((w) => w.programSlug === programSlug)?._avg?.salaryOffered ?? null,
-    }));
+    .map((programSlug) => {
+      const enrolledCount = enrollmentsByProgram
+        .filter((e) => canonicalizeProgramSlug(e.programSlug) === programSlug)
+        .reduce((sum, e) => sum + ((e._count as { programSlug?: number } | undefined)?.programSlug ?? 0), 0);
+      const placedRows = placementsByProgram.filter(
+        (p) => p.programSlug && canonicalizeProgramSlug(p.programSlug) === programSlug,
+      );
+      const placedCount = placedRows.reduce(
+        (sum, p) => sum + ((p._count as { programSlug?: number } | undefined)?.programSlug ?? 0),
+        0,
+      );
+      const wageRow = wageByProgram.find(
+        (w) => w.programSlug && canonicalizeProgramSlug(w.programSlug) === programSlug,
+      );
+      return {
+        programSlug,
+        activeMembers: enrolledCount,
+        completers: completersByProgramMap.get(programSlug) ?? 0,
+        placements: placedCount,
+        avgWage: wageRow?._avg?.salaryOffered ?? null,
+      };
+    });
 
   const report: WioaReport = {
     generatedAt: new Date().toISOString(),
@@ -139,6 +165,7 @@ export async function generateWioaReport(
     periodEnd: end.toISOString(),
     totalActiveMembers,
     totalCompleters,
+    undatedCompleters,
     totalPlacements,
     overallAvgWage,
     programs,

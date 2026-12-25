@@ -34,7 +34,12 @@ import type { J5Content, J6Content } from './content';
 import {
   DRAFT_BADGE,
   DRAFT_ON_HOLD_BADGE,
+  isWapatTotalPct,
   isWinAnsiPrintable,
+  MINIMUM_REQUIREMENTS_HEADING,
+  MinimumRequirementsPrintError,
+  minimumRequirementsPrintIssue,
+  REQUIREMENT_BULLET,
   RECEIVING_SIGNATURE_PENDING_SUFFIX,
   renderJ5QuoteVoucherRequestDraftPdf,
   renderJ5QuoteVoucherRequestMockPdf,
@@ -42,11 +47,13 @@ import {
   renderJ6InvoiceVoucherCoverLetterDraftPdf,
   renderJ6InvoiceVoucherCoverLetterSignedPdf,
   TWO_STAGE_TEXT_LIMITS,
+  WAPAT_SCORE_LABEL,
   type J5QuoteVoucherRequestFacts,
   type J6InvoiceVoucherCoverLetterFacts,
   type TwoStageDocumentFacts,
 } from './documentPdf';
 import { assertSingleTuitionLine } from './lineItem';
+import { MINIMUM_REQUIREMENTS_MAX_LINE_LENGTH } from './minimumRequirements';
 import type { ReviewReason } from './stateMachine';
 
 export type TwoStageContent = J5Content | J6Content;
@@ -86,11 +93,14 @@ export const FIXED_PRINTED_TEXT = Object.freeze({
     DRAFT_BADGE,
     'TRAINING DETAILS',
     'CLASS DESCRIPTION',
+    MINIMUM_REQUIREMENTS_HEADING,
+    REQUIREMENT_BULLET,
     'Training and Fees',
     'Books & Supplies',
     'Total Required Cost',
     '$0.00',
     'Training hours',
+    WAPAT_SCORE_LABEL,
     'Class start',
     'Class end',
     'Voucher / PO',
@@ -171,6 +181,10 @@ export function printedContentFields(content: TwoStageContent): PrintedField[] {
       { field: 'student.email', value: content.student.email, max: L.email },
       { field: 'counselor.email', value: content.counselor.email, max: L.email },
       { field: 'counselor.phone', value: content.counselor.phone, max: L.phone },
+      ...(Array.isArray(content.minimumRequirements) ? content.minimumRequirements.map((value: string) => ({
+        field: 'minimumRequirements', value, max: MINIMUM_REQUIREMENTS_MAX_LINE_LENGTH,
+      })) : []),
+      ...(isWapatTotalPct(content.wapatTotalPct) ? [{ field: 'wapatTotalPct', value: `${content.wapatTotalPct}%`, max: 5 }] : []),
     );
   } else {
     // J6 is addressed to board finance; counselor and student appear by name on the copy line.
@@ -209,6 +223,13 @@ export function printableIssue(field: string, value: string, max: number): Print
 
 /** Every printed content value the renderer would refuse. Empty = printable. Run at draft save. */
 export function printableIssues(content: TwoStageContent): PrintableIssue[] {
+  if (content.kind === 'j5_quote_voucher_request' && content.minimumRequirements !== undefined) {
+    const message = minimumRequirementsPrintIssue(content.minimumRequirements);
+    if (message) return [{ code: 'TEXT_NOT_PRINTABLE', field: 'minimumRequirements', message }];
+  }
+  if (content.kind === 'j5_quote_voucher_request' && content.wapatTotalPct !== undefined && !isWapatTotalPct(content.wapatTotalPct)) {
+    return [{ code: 'TEXT_NOT_PRINTABLE', field: 'wapatTotalPct', message: 'wapatTotalPct must be a number from 0 to 100.' }];
+  }
   // The document number is not on the page but is in the PDF metadata title, which the renderer also validates.
   const fields = [{ field: 'documentNumber', value: content.documentNumber, max: TWO_STAGE_TEXT_LIMITS.documentNumber }, ...printedContentFields(content)];
   return fields.flatMap(({ field, value, max }) => printableIssue(field, value, max) ?? []);
@@ -290,7 +311,12 @@ export function toRendererFacts(content: TwoStageContent, opts: RenderOptions): 
     },
   };
   if (content.kind === 'j5_quote_voucher_request') {
-    const facts: J5QuoteVoucherRequestFacts = { ...common, stage: stageForKind(content.kind) as 'j5' };
+    const facts: J5QuoteVoucherRequestFacts = {
+      ...common,
+      stage: 'j5',
+      minimumRequirements: content.minimumRequirements,
+      ...(isWapatTotalPct(content.wapatTotalPct) ? { wapatTotalPct: content.wapatTotalPct } : {}),
+    };
     return facts;
   }
   const facts: J6InvoiceVoucherCoverLetterFacts = {
@@ -343,6 +369,9 @@ export async function renderMockJ5FromContent(content: TwoStageContent, opts: Re
 
 /** A renderer refusal (for example a value too wide for the one-page layout) as TEXT_NOT_PRINTABLE. */
 function layoutRefusal(error: unknown): RendererAdapterError {
+  if (error instanceof MinimumRequirementsPrintError) {
+    return new RendererAdapterError('TEXT_NOT_PRINTABLE', error.message, { field: 'minimumRequirements' });
+  }
   const message = error instanceof Error ? error.message : '';
   const field = /^([\w.[\]]+) must /u.exec(message)?.[1] ?? null;
   return new RendererAdapterError('TEXT_NOT_PRINTABLE', `${field ?? 'A printed field'} contains characters or a length the PDF cannot print.`, { field });

@@ -3,10 +3,11 @@ import {
   getSkillMissionDefinitionsForProgram,
   type SkillMissionDefinition,
 } from '@/lib/content/skillMissionCatalog';
-import { getProgramBySlug, type ProgramCourse } from '@/lib/content/programs';
+import { getProgramBySlug, getDiscoveredProgram, type ProgramCourse } from '@/lib/content/programs';
 import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import {
   LEGACY_CURRICULUM_VERSION,
+  normalizeCourseraCourseId,
 } from '@/lib/content/programCurriculumManifest';
 import {
   getProgramCoursesForCurriculumVersion,
@@ -22,7 +23,59 @@ export type ResolvedSkillMission = {
   definition: SkillMissionDefinition;
   assignedCourseSlug: string;
   unlockSlugs: string[];
+  /** Normalized Coursera course IDs that also unlock this mission (bare IDs). */
+  unlockCourseraCourseIds: string[];
 };
+
+/** Expand normalized Coursera course IDs to both bare `<id>` and `Course~<id>` forms. */
+export function courseraCourseIdReadCandidates(ids: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const raw of ids) {
+    const id = normalizeCourseraCourseId(raw);
+    if (!id) continue;
+    out.add(id);
+    out.add(`Course~${id}`);
+  }
+  return [...out];
+}
+
+/** True when the client submitted a mission key for the same program/course under a stale curriculum version. */
+export function isCurriculumVersionMismatch(args: {
+  requested: { programSlug: string; curriculumVersion: string; missionCourseSlug: string };
+  assignment: SkillMissionAssignment;
+  routeCourseSlug: string;
+}): boolean {
+  return (
+    canonicalizeProgramSlug(args.requested.programSlug) === canonicalizeProgramSlug(args.assignment.programSlug)
+    && args.requested.missionCourseSlug === args.routeCourseSlug
+    && args.requested.curriculumVersion !== args.assignment.curriculumVersion
+  );
+}
+
+function findDiscoveredCourseMatch(
+  programSlug: string,
+  definition: SkillMissionDefinition,
+  assignedCourse: MissionCurriculumCourse | null,
+): { slug: string; courseId: string } | null {
+  const discovered = getDiscoveredProgram(programSlug);
+  if (!discovered?.courses?.length) return null;
+
+  const targetSlugs = new Set<string>([definition.courseSlug]);
+  if (assignedCourse) targetSlugs.add(assignedCourse.slug);
+  const slugMatches = discovered.courses.filter((c) => targetSlugs.has(c.slug));
+  if (slugMatches.length === 1 && slugMatches[0]?.courseId) {
+    return { slug: slugMatches[0].slug, courseId: normalizeCourseraCourseId(slugMatches[0].courseId) };
+  }
+
+  const targetTitles = new Set<string>([normalizeCourseName(definition.courseTitle)]);
+  if (assignedCourse) targetTitles.add(normalizeCourseName(assignedCourse.name));
+  const titleMatches = discovered.courses.filter((c) => targetTitles.has(normalizeCourseName(c.name)));
+  if (titleMatches.length === 1 && titleMatches[0]?.courseId) {
+    return { slug: titleMatches[0].slug, courseId: normalizeCourseraCourseId(titleMatches[0].courseId) };
+  }
+
+  return null;
+}
 
 export type SkillMissionEnrollment = {
   programSlug: string;
@@ -95,10 +148,21 @@ export function resolveSkillMissionsForCurriculum(args: {
     const assignedCourse = findAssignedCourse(definition, courses, curriculumVersion);
     if (!assignedCourse) {
       if (curriculumVersion !== LEGACY_CURRICULUM_VERSION) continue;
+      // Generic fallback for legacy-v1 missions whose course is in the
+      // discovered Coursera catalog (exact slug or normalized title) even when
+      // absent from the frozen syllabus snapshot.
+      const discoveredMatch = findDiscoveredCourseMatch(programSlug, definition, null);
+      const unlockSlugs = new Set<string>([definition.courseSlug]);
+      const unlockCourseraCourseIds = new Set<string>();
+      if (discoveredMatch) {
+        unlockSlugs.add(discoveredMatch.slug);
+        if (discoveredMatch.courseId) unlockCourseraCourseIds.add(discoveredMatch.courseId);
+      }
       resolved.push({
         definition,
-        assignedCourseSlug: definition.courseSlug,
-        unlockSlugs: [definition.courseSlug],
+        assignedCourseSlug: discoveredMatch?.slug ?? definition.courseSlug,
+        unlockSlugs: [...unlockSlugs],
+        unlockCourseraCourseIds: [...unlockCourseraCourseIds],
       });
       continue;
     }
@@ -107,13 +171,25 @@ export function resolveSkillMissionsForCurriculum(args: {
       assignedCourse.slug,
       ...(assignedCourse.legacyCourseSlugs ?? []),
     ]);
+    const unlockCourseraCourseIds = new Set<string>();
+    const normalizedCourseId = normalizeCourseraCourseId(assignedCourse.courseraCourseId);
+    if (normalizedCourseId) unlockCourseraCourseIds.add(normalizedCourseId);
+
     if (curriculumVersion === LEGACY_CURRICULUM_VERSION) {
       unlockSlugs.add(definition.courseSlug);
+      if (unlockCourseraCourseIds.size === 0) {
+        const discoveredMatch = findDiscoveredCourseMatch(programSlug, definition, assignedCourse);
+        if (discoveredMatch) {
+          unlockSlugs.add(discoveredMatch.slug);
+          if (discoveredMatch.courseId) unlockCourseraCourseIds.add(discoveredMatch.courseId);
+        }
+      }
     }
     resolved.push({
       definition,
       assignedCourseSlug: assignedCourse.slug,
       unlockSlugs: [...unlockSlugs],
+      unlockCourseraCourseIds: [...unlockCourseraCourseIds],
     });
   }
   return resolved;
@@ -179,10 +255,16 @@ export function resolveSkillMissionAssignment(args: {
   enrolledProgram: string | null | undefined;
   enrollments: readonly SkillMissionEnrollment[];
   requestedProgramSlug?: string | null;
+  /** Optional Coursera/local progress-backed fallback when no enrollment row exists yet. */
+  progressProgramSlug?: string | null;
 }): SkillMissionAssignment | null {
   const canonicalLegacyProgram = args.enrolledProgram
     ? canonicalizeProgramSlug(args.enrolledProgram)
     : null;
+  const canonicalProgressProgram =
+    !canonicalLegacyProgram && args.enrollments.length === 0 && args.progressProgramSlug
+      ? canonicalizeProgramSlug(args.progressProgramSlug)
+      : null;
   const requestedProgramSlug = args.requestedProgramSlug
     ? canonicalizeProgramSlug(args.requestedProgramSlug)
     : null;
@@ -203,7 +285,7 @@ export function resolveSkillMissionAssignment(args: {
     }
     if (
       args.enrollments.length === 0
-      && canonicalLegacyProgram === requestedProgramSlug
+      && (canonicalLegacyProgram === requestedProgramSlug || canonicalProgressProgram === requestedProgramSlug)
       && getProgramBySlug(requestedProgramSlug)
     ) {
       return {
@@ -237,9 +319,10 @@ export function resolveSkillMissionAssignment(args: {
     }
   }
 
-  if (!canonicalLegacyProgram || !getProgramBySlug(canonicalLegacyProgram)) return null;
+  const fallbackProgram = canonicalLegacyProgram ?? canonicalProgressProgram;
+  if (!fallbackProgram || !getProgramBySlug(fallbackProgram)) return null;
   return {
-    programSlug: canonicalLegacyProgram,
+    programSlug: fallbackProgram,
     curriculumVersion: LEGACY_CURRICULUM_VERSION,
   };
 }

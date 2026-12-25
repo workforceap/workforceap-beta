@@ -202,9 +202,13 @@ html.dark .auth-depth,
   color: #fff;
   border: none;
   box-shadow: 0 12px 30px -12px rgba(173, 44, 77, 0.5);
+  transition: transform var(--wa-dur-fast, 120ms) var(--wa-ease, ease),
+    box-shadow var(--wa-dur-fast, 120ms) var(--wa-ease, ease);
 }
 .auth-depth .btn-primary:hover {
   background: linear-gradient(135deg, var(--ad-accent-dark) 0%, var(--ad-plum) 100%);
+  transform: translateY(-1px);
+  box-shadow: 0 16px 34px -12px rgba(140, 15, 55, 0.55);
 }
 /* CTAs that sit ON the crimson hero get the glass/solid-light read */
 .auth-depth .page-hero .btn-primary {

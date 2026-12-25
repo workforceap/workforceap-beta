@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { wapatFromAnswers } from '@/lib/assessment/reviewRows';
 import { prisma } from '@/lib/db/prisma';
 import { resolveAssignedCounselorContact } from '@/lib/billing/packetAccess';
 import { canonicalizeProgramSlug, programSlugsEquivalent } from '@/lib/content/programSlug';
@@ -9,9 +10,10 @@ import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { AUTHORIZED_SIGNER, type BillingStage } from '../constants';
 import type { J5Content, J6Content } from '../content';
 import { classEndDate, isIsoDate } from '../dates';
-import { renderBillingDocumentPreviewPdf, type BillingDocumentPreviewFacts } from '../documentPdf';
+import { MinimumRequirementsPrintError, renderBillingDocumentPreviewPdf, type BillingDocumentPreviewFacts } from '../documentPdf';
 import { resolveProgramTerms } from '../hours';
 import { WAP_BILLING_LETTERHEAD } from '../letterhead';
+import { normalizeMinimumRequirements, STANDARD_MINIMUM_REQUIREMENTS } from '../minimumRequirements';
 import type { TwoStageContext } from './access';
 import { parseDraftPatch } from './draft';
 import { envGates } from './gates';
@@ -36,7 +38,8 @@ export async function buildMemberPreview<P>(ctx: TwoStageContext<P>, stage: Bill
   const [profile, counselor, logo] = await Promise.all([
     withTenantScope(ctx.member.organizationId, (db) => db.user.findFirst({
       where: { id: ctx.member.id, organizationId: ctx.member.organizationId, deletedAt: null },
-      select: { enrolledProgram: true, courseEnrollments: { where: { organizationId: ctx.member.organizationId }, select: { id: true, programSlug: true, isPrimary: true, enrolledAt: true }, orderBy: { enrolledAt: 'asc' } } },
+      // assessmentAnswers is read for J5 only and reduced to one number below; it is never returned.
+      select: { enrolledProgram: true, assessmentAnswers: stage === 'j5', courseEnrollments: { where: { organizationId: ctx.member.organizationId }, select: { id: true, programSlug: true, isPrimary: true, enrolledAt: true }, orderBy: { enrolledAt: 'asc' } } },
     })),
     resolveAssignedCounselorContact(ctx.member.id),
     readLetterheadLogo(),
@@ -44,6 +47,7 @@ export async function buildMemberPreview<P>(ctx: TwoStageContext<P>, stage: Bill
   const enrolled = resolveActiveDashboardProgram({ enrollments: profile?.courseEnrollments ?? [], legacyEnrolledProgram: profile?.enrolledProgram ?? null }).primaryProgramSlug;
   let selectedProgram = requestedProgram ?? enrolled;
   let saved: J5Content | J6Content | null = null;
+  let savedStatus: string | undefined;
   let start: string | null = null;
   let end: string | null = null;
   let voucher: string | null = null;
@@ -71,6 +75,7 @@ export async function buildMemberPreview<P>(ctx: TwoStageContext<P>, stage: Bill
       ]);
       const source = records.find((r) => r.stage === stage && ['draft', 'signed', 'sent'].includes(r.status))
         ?? records.find((r) => r.stage === 'j5' && ['draft', 'signed', 'sent'].includes(r.status));
+      savedStatus = source?.status;
       const content = source?.content as unknown as J5Content | J6Content | undefined;
       saved = content?.kind === 'j5_quote_voucher_request' || content?.kind === 'j6_invoice_cover_letter' ? content : null;
       const started = attestations.find((a) => a.kind === 'class_started');
@@ -104,6 +109,14 @@ export async function buildMemberPreview<P>(ctx: TwoStageContext<P>, stage: Bill
   const classDescription = stage === 'j5' ? editorPreview
     ? approvedDescription
     : saved?.kind === 'j5_quote_voucher_request' ? text(saved.training.classDescription) : approvedDescription : null;
+  const minimumRequirements = stage !== 'j5' ? undefined
+    : patch.minimumRequirements !== undefined ? normalizeMinimumRequirements(patch.minimumRequirements)
+    : (saved?.kind === 'j5_quote_voucher_request' ? saved.minimumRequirements : undefined)
+      ?? (savedStatus !== 'signed' && savedStatus !== 'sent' && (editorPreview || !saved) ? STANDARD_MINIMUM_REQUIREMENTS : undefined);
+  // Only a new quote or unsaved edits use current answers. Never backfill a saved snapshot.
+  const wapatTotalPct = stage !== 'j5' ? null
+    : !saved || (editorPreview && savedStatus === 'draft') ? wapatFromAnswers(profile?.assessmentAnswers).total.pct
+    : saved.kind === 'j5_quote_voucher_request' ? saved.wapatTotalPct : null;
   const choose = (typed: string | undefined, stored: unknown, fallback?: unknown) => typed !== undefined ? text(typed) : text(stored) ?? text(fallback);
   const letterhead = WAP_BILLING_LETTERHEAD;
   // Editor previews reflect new draft formatting; snapshots retain the exact
@@ -117,6 +130,8 @@ export async function buildMemberPreview<P>(ctx: TwoStageContext<P>, stage: Bill
     boardName: choose(patch.boardName, saved?.boardName),
     className: editorPreview ? (terms.ok ? terms.className : null) : text(saved?.training?.className) ?? (terms.ok ? terms.className : null),
     classDescription,
+    ...(minimumRequirements === undefined ? {} : { minimumRequirements }),
+    ...(typeof wapatTotalPct === 'number' ? { wapatTotalPct } : {}),
     classHours: editorPreview ? (terms.ok ? terms.hours : null) : saved?.training?.contactHours ?? (terms.ok ? terms.hours : null),
     classStartDate: start, classEndDate: end, voucherReference: voucher, sourceNote,
     signer: AUTHORIZED_SIGNER,
@@ -125,7 +140,12 @@ export async function buildMemberPreview<P>(ctx: TwoStageContext<P>, stage: Bill
 }
 
 export async function memberDocumentPreview<P>(ctx: TwoStageContext<P>, stage: BillingStage, body: unknown = {}): Promise<Response> {
-  const bytes = await renderBillingDocumentPreviewPdf(await buildMemberPreview(ctx, stage, body));
+  const facts = await buildMemberPreview(ctx, stage, body);
+  const bytes = await renderBillingDocumentPreviewPdf(facts).catch((error: unknown) => {
+    if (!(error instanceof MinimumRequirementsPrintError)) throw error;
+    const issue = { code: 'TEXT_NOT_PRINTABLE', message: error.message } as const;
+    throw apiError(422, issue.code, issue.message, { field: 'minimumRequirements', fields: { minimumRequirements: issue } });
+  });
   return new Response(new Blob([new Uint8Array(bytes)]), { status: 200, headers: {
     'Content-Type': 'application/pdf',
     'Content-Disposition': `${new URL(ctx.request.url).searchParams.get('download') === '1' ? 'attachment' : 'inline'}; filename="${stage.toUpperCase()}-PREVIEW.pdf"`,

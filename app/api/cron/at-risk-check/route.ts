@@ -34,7 +34,7 @@ async function handle(request: Request) {
   if (unauthorized) return unauthorized;
 
   const startTime = Date.now();
-  const scores = await calculateAllAtRiskScores();
+  const { scores, unscoredUserIds } = await calculateAllAtRiskScores();
 
   const criticalCount = scores.filter((s) => s.score >= THRESHOLDS.CRITICAL).length;
   const highRiskBucket = scores.filter((s) => s.score >= THRESHOLDS.HIGH);
@@ -48,7 +48,9 @@ async function handle(request: Request) {
     await persistAtRiskAlert(score);
   }
 
-  const activeAlertUserIds = new Set(atRiskScores.map((s) => s.userId));
+  // Members who left the population (placed, no program) resolve here too. The
+  // ones this run could not score keep their alerts.
+  const keepAlertUserIds = [...new Set([...atRiskScores.map((s) => s.userId), ...unscoredUserIds])];
 
   // Member-reported escalations (First 90 Days trouble, placement-survey job
   // loss) are never auto-resolved: a counselor must see them and staff close
@@ -57,7 +59,7 @@ async function handle(request: Request) {
   const staleCandidates = await prisma.atRiskAlert.findMany({
     where: {
       status: { in: ['open', 'acknowledged'] },
-      userId: { notIn: Array.from(activeAlertUserIds) },
+      userId: { notIn: keepAlertUserIds },
       NOT: {
         OR: MEMBER_REPORTED_FACTOR_NAMES.map((name) => ({
           factors: { array_contains: [{ name }] },
@@ -85,6 +87,7 @@ async function handle(request: Request) {
   const runResult = {
     success: true,
     scored: scores.length,
+    unscored: unscoredUserIds.length,
     critical: criticalCount,
     high: highCount,
     medium: mediumCount,

@@ -111,4 +111,25 @@ describe('CounselorApprovalQueue filters (UI-07)', () => {
     await user.click(within(nav).getByRole('button', { name: 'Next' }));
     expect(within(section).getAllByTestId('approval-row')).toHaveLength(3);
   });
+
+  it('preserves uppercase parenthesized vendor acronyms like (IBM) and surfaces truncation above cards', () => {
+    const rows = [
+      makeRow({
+        key: 'ibm-1',
+        tone: 'alert',
+        kind: 'application',
+        memberName: 'Kady Johnson',
+        programInterest: 'AI Professional Practitioner Certificate (ibm)',
+        ageLabel: '239 days waiting',
+      }),
+    ];
+    render(<CounselorApprovalQueue queue={queueWith(rows)} total={265} />);
+    const section = screen.getByTestId('today-approval-queue');
+    expect(within(section).getByTestId('approval-row')).toHaveTextContent(
+      'AI Professional Practitioner Certificate (IBM)',
+    );
+    expect(within(section).getByTestId('approval-queue-truncated')).toHaveTextContent(
+      'Showing the 1 oldest of 265 decisions.',
+    );
+  });
 });

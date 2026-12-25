@@ -2,7 +2,9 @@ import { prisma } from '@/lib/db/prisma';
 import { getMemberState } from '@/lib/member/getMemberState';
 import { getMemberResumePlainText } from '@/lib/member/getMemberResumePlainText';
 import { getRiskLevel } from '@/lib/member/atRiskScoring';
-import { sanitizeCoachMemoryFields } from '@/lib/coach/memorySafety';
+import { sanitizeCoachMemoryFields, sanitizeCoachMemoryText } from '@/lib/coach/memorySafety';
+import { getProgramBySlug } from '@/lib/content/programs';
+import { programDisplayTitle } from '@/lib/content/programTitle';
 
 /** Application statuses that are still "in flight" — not yet hired or rejected. */
 const OPEN_APPLICATION_STATUSES = ['pending', 'reviewing', 'interview', 'offered'] as const;
@@ -39,12 +41,33 @@ export type AICoachContext = {
   hasResume: boolean;
   hasCompletedInterviewPractice: boolean;
   /**
-   * Self-reported employment barriers (WIOA reporting). Additive — present so
-   * tools can respond with empathy + specificity instead of generic advice.
+   * Self-reported employment barriers (WIOA reporting). Only included in
+   * rendered prompts when `includeSensitiveBarriers: true` is explicitly passed.
    */
   barriers: {
     hasEmploymentBarrier: boolean;
     barrierTypes: string[];
+  };
+  /** Live training momentum snapshot from persisted progress tables. */
+  training: {
+    programTitle: string;
+    completedCourses: number;
+    totalCourses: number;
+    percentComplete: number;
+    lastCourseTitle: string | null;
+    lastActivityDaysAgo: number | null;
+  } | null;
+  /** Skill Missions checkpoint momentum and verified unlocked skills. */
+  skillMissions: {
+    passedCount: number;
+    needsRetryCount: number;
+    unlockedSkills: string[];
+  };
+  /** Readiness signals (WAPAT score + interview scheduling state). */
+  readiness: {
+    wapatScorePct: number | null;
+    interviewEligible: boolean;
+    interviewRequested: boolean;
   };
   /**
    * Top recommended career titles (from the member's career assessment), most
@@ -97,7 +120,33 @@ export type AICoachContextOptions = {
   recentResultsLimit?: number;
   /** Resume text size budget — default 6000 chars. */
   resumeMaxChars?: number;
+  /**
+   * Sensitive WIOA barriers are excluded from rendered prompts by default so
+   * interview/employer-facing tools never echo them unintentionally.
+   */
+  includeSensitiveBarriers?: boolean;
+  /** Allowlisted, PII-scrubbed assessment preferences (default true). */
+  includeAssessmentAnswers?: boolean;
 };
+
+const SAFE_ASSESSMENT_KEYS = new Set([
+  'career_goal',
+  'careerGoal',
+  'target_role',
+  'targetRole',
+  'work_environment',
+  'workEnvironment',
+  'schedule_preference',
+  'schedulePreference',
+  'learning_style',
+  'learningStyle',
+  'interests',
+  'strengths',
+  'experience_level',
+  'experienceLevel',
+  'preferred_industry',
+  'preferredIndustry',
+]);
 
 /**
  * Load the AI coach context for a member. Safe to call from any AI route.
@@ -111,7 +160,21 @@ export async function getAICoachContext(
   const limit = options.recentResultsLimit ?? 5;
   const resumeBudget = options.resumeMaxChars ?? 6000;
 
-  const [state, resumeText, recentRows, personalRow, goalRows, openApplicationCount, recentApplicationRows, recentMatchRows, latestAlert, coachMemoryRow] = await Promise.all([
+  const [
+    state,
+    resumeText,
+    recentRows,
+    personalRow,
+    goalRows,
+    openApplicationCount,
+    recentApplicationRows,
+    recentMatchRows,
+    latestAlert,
+    coachMemoryRow,
+    programProgressRow,
+    lastCompletedCourseRow,
+    skillMissionEvents,
+  ] = await Promise.all([
     getMemberState(userId),
     getMemberResumePlainText(userId, resumeBudget, { preferOriginal: false }).catch(() => ''),
     prisma.aIToolResult.findMany({
@@ -130,12 +193,14 @@ export async function getAICoachContext(
       createdAt: Date;
       parentToolResultId: string | null;
     }>),
-    // Barriers + assessment answers — not exposed by getMemberState, so query
-    // the minimal slice here. Career recommendation comes from `state`.
+    // Readiness + assessment answers + optional barrier metadata.
     prisma.user.findUnique({
       where: { id: userId },
       select: {
         assessmentAnswers: true,
+        assessmentScorePct: true,
+        interviewEligible: true,
+        interviewRequestedAt: true,
         profile: {
           select: { hasEmploymentBarrier: true, barrierTypes: true },
         },
@@ -187,6 +252,30 @@ export async function getAICoachContext(
       where: { userId },
       select: { summary: true, lastTopic: true },
     }).catch(() => null as { summary: string; lastTopic: string | null } | null),
+    prisma.memberProgramProgress.findFirst({
+      where: { userId },
+      orderBy: { lastUpdatedAt: 'desc' },
+      select: {
+        programSlug: true,
+        coursesCompleted: true,
+        averagePercent: true,
+      },
+    }).catch(() => null),
+    prisma.courseProgress.findFirst({
+      where: { userId, status: { in: ['COMPLETED', 'IN_PROGRESS'] } },
+      orderBy: [{ lastActivityAt: { sort: 'desc', nulls: 'last' } }, { completedAt: { sort: 'desc', nulls: 'last' } }],
+      select: { programSlug: true, courseSlug: true, lastActivityAt: true, completedAt: true },
+    }).catch(() => null),
+    prisma.memberEvent.findMany({
+      where: {
+        userId,
+        entityType: 'skill_checkpoint',
+        eventName: { in: ['skill_mission_passed', 'skill_mission_needs_retry'] },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 40,
+      select: { eventName: true, entityId: true, metadata: true },
+    }).catch(() => [] as Array<{ eventName: string; entityId: string | null; metadata: unknown }>),
   ]);
 
   // Prefer career rec → most recent resume_rewriter output → null.
@@ -254,6 +343,65 @@ export async function getAICoachContext(
         : null,
   }));
 
+  let training: AICoachContext['training'] = null;
+  const activeProgramSlug = programProgressRow?.programSlug ?? state.enrolledProgram ?? null;
+  if (activeProgramSlug) {
+    const program = getProgramBySlug(activeProgramSlug);
+    const totalCourses = program?.courses?.length ?? 0;
+    const completedCourses = programProgressRow?.coursesCompleted ?? 0;
+    const percentComplete = totalCourses > 0
+      ? Math.min(100, Math.round((completedCourses / totalCourses) * 100))
+      : Math.min(100, Math.round(programProgressRow?.averagePercent ?? 0));
+    const lastCourseTitle = lastCompletedCourseRow
+      ? (program?.courses?.find((c) => c.slug === lastCompletedCourseRow.courseSlug)?.name ??
+        lastCompletedCourseRow.courseSlug.replace(/-/g, ' '))
+      : null;
+    const latestTs = lastCompletedCourseRow?.lastActivityAt ?? lastCompletedCourseRow?.completedAt ?? null;
+    const lastActivityDaysAgo = latestTs
+      ? Math.max(0, Math.floor((Date.now() - latestTs.getTime()) / 86_400_000))
+      : null;
+    training = {
+      programTitle: programDisplayTitle(activeProgramSlug),
+      completedCourses,
+      totalCourses,
+      percentComplete,
+      lastCourseTitle,
+      lastActivityDaysAgo,
+    };
+  }
+
+  const passedMissionKeys = new Set<string>();
+  const retryMissionKeys = new Set<string>();
+  const unlockedSkillSet = new Set<string>();
+  for (const ev of skillMissionEvents) {
+    const key = ev.entityId ?? '';
+    if (ev.eventName === 'skill_mission_passed') {
+      if (key) passedMissionKeys.add(key);
+      const meta = ev.metadata && typeof ev.metadata === 'object' ? (ev.metadata as Record<string, unknown>) : null;
+      if (meta && Array.isArray(meta.skillsUnlocked)) {
+        for (const s of meta.skillsUnlocked) {
+          if (typeof s === 'string' && s.trim()) unlockedSkillSet.add(s.trim());
+        }
+      }
+    } else if (ev.eventName === 'skill_mission_needs_retry' && key && !passedMissionKeys.has(key)) {
+      retryMissionKeys.add(key);
+    }
+  }
+  const skillMissions: AICoachContext['skillMissions'] = {
+    passedCount: passedMissionKeys.size,
+    needsRetryCount: retryMissionKeys.size,
+    unlockedSkills: Array.from(unlockedSkillSet).slice(0, 12),
+  };
+
+  const readiness: AICoachContext['readiness'] = {
+    wapatScorePct:
+      typeof personalRow?.assessmentScorePct === 'number' && Number.isFinite(personalRow.assessmentScorePct)
+        ? Math.round(personalRow.assessmentScorePct * 10) / 10
+        : null,
+    interviewEligible: personalRow?.interviewEligible === true,
+    interviewRequested: Boolean(personalRow?.interviewRequestedAt),
+  };
+
   return {
     member: {
       fullName: state.fullName ?? state.email.split('@')[0] ?? 'there',
@@ -273,6 +421,9 @@ export async function getAICoachContext(
       state.hasCompletedInterviewPractice ||
       recentRows.some((r) => r.toolType === 'interview_practice'),
     barriers,
+    training,
+    skillMissions,
+    readiness,
     recommendedCareers,
     assessmentSummary,
     activeGoals,
@@ -283,30 +434,31 @@ export async function getAICoachContext(
 }
 
 /**
- * Turn the free-form `assessmentAnswers` JSON into a short, model-friendly
- * snippet. We keep it terse and resilient — the shape varies across assessment
- * versions, so we only surface obviously-useful string/array/number answers.
+ * Turn allowlisted career-preference `assessmentAnswers` keys into a short,
+ * PII-scrubbed snippet. Drops arbitrary/free-form or sensitive keys.
  */
 function summarizeAssessmentAnswers(answers: unknown): string | null {
-  if (!answers || typeof answers !== 'object') return null;
+  if (!answers || typeof answers !== 'object' || Array.isArray(answers)) return null;
 
   const entries = Object.entries(answers as Record<string, unknown>);
   const parts: string[] = [];
 
   for (const [key, value] of entries) {
     if (parts.length >= 6) break;
+    if (!SAFE_ASSESSMENT_KEYS.has(key)) continue;
     const label = key.replace(/[_-]+/g, ' ').trim();
     if (!label) continue;
 
     let rendered: string | null = null;
     if (typeof value === 'string' && value.trim()) {
-      rendered = value.trim().slice(0, 80);
+      rendered = sanitizeCoachMemoryText(value.trim(), 80);
     } else if (typeof value === 'number' || typeof value === 'boolean') {
       rendered = String(value);
     } else if (Array.isArray(value)) {
       const flat = value
         .filter((v) => typeof v === 'string' || typeof v === 'number')
-        .map((v) => String(v))
+        .map((v) => sanitizeCoachMemoryText(String(v), 40))
+        .filter((v): v is string => Boolean(v))
         .slice(0, 5);
       if (flat.length) rendered = flat.join(', ').slice(0, 120);
     }
@@ -321,10 +473,15 @@ function summarizeAssessmentAnswers(answers: unknown): string | null {
  * Render the context into a short "What we learned about you" block that
  * tools can append to their system prompt.
  *
- * Keep this terse — the goal is to give the model just enough context to
- * stop asking the same question twice. We do NOT dump full output here.
+ * Sensitive WIOA barriers are excluded by default (`includeSensitiveBarriers: false`)
+ * so interview/employer-facing tools never leak them into questions or copy.
  */
-export function renderCoachContextForPrompt(ctx: AICoachContext): string {
+export function renderCoachContextForPrompt(
+  ctx: AICoachContext,
+  options: { includeSensitiveBarriers?: boolean; includeAssessmentAnswers?: boolean } = {},
+): string {
+  const includeBarriers = options.includeSensitiveBarriers === true;
+  const includeAssessment = options.includeAssessmentAnswers !== false;
   const lines: string[] = ['What we already know about this candidate (do not ask them to repeat this):'];
 
   lines.push(`- Name: ${ctx.member.fullName}`);
@@ -334,6 +491,30 @@ export function renderCoachContextForPrompt(ctx: AICoachContext): string {
   lines.push(`- Experience level: ${ctx.member.inferredExperienceLevel}`);
   if (ctx.member.programInterest) {
     lines.push(`- Active program: ${ctx.member.programInterest}`);
+  }
+  if (ctx.training) {
+    const counts = ctx.training.totalCourses > 0
+      ? `${ctx.training.completedCourses}/${ctx.training.totalCourses} courses (${ctx.training.percentComplete}%)`
+      : `${ctx.training.percentComplete}% progress`;
+    const recent = ctx.training.lastCourseTitle ? `, most recent: "${ctx.training.lastCourseTitle}"` : '';
+    const recency = ctx.training.lastActivityDaysAgo !== null ? ` (${ctx.training.lastActivityDaysAgo}d ago)` : '';
+    lines.push(`- Verified training momentum: ${ctx.training.programTitle} — ${counts}${recent}${recency}`);
+  }
+  if (ctx.skillMissions.passedCount > 0 || ctx.skillMissions.needsRetryCount > 0) {
+    const skillText = ctx.skillMissions.unlockedSkills.length > 0
+      ? ` — demonstrated skills: ${ctx.skillMissions.unlockedSkills.slice(0, 6).join(', ')}`
+      : '';
+    lines.push(
+      `- Skill Missions: ${ctx.skillMissions.passedCount} passed${ctx.skillMissions.needsRetryCount > 0 ? `, ${ctx.skillMissions.needsRetryCount} awaiting retry` : ''}${skillText}`,
+    );
+  }
+  if (ctx.readiness.wapatScorePct !== null || ctx.readiness.interviewEligible) {
+    const bits: string[] = [];
+    if (ctx.readiness.wapatScorePct !== null) bits.push(`WAPAT score ${ctx.readiness.wapatScorePct}%`);
+    if (ctx.readiness.interviewEligible) {
+      bits.push(ctx.readiness.interviewRequested ? 'interview-ready (interview requested)' : 'interview-ready');
+    }
+    lines.push(`- Readiness milestones: ${bits.join(', ')}`);
   }
   if (ctx.hasResume) {
     lines.push('- Has a resume on file');
@@ -346,7 +527,7 @@ export function renderCoachContextForPrompt(ctx: AICoachContext): string {
     lines.push(`- Career assessment points toward: ${ctx.recommendedCareers.join(', ')} — align suggestions with these where it fits`);
   }
 
-  if (ctx.assessmentSummary) {
+  if (includeAssessment && ctx.assessmentSummary) {
     lines.push(`- From their career assessment: ${ctx.assessmentSummary}`);
   }
 
@@ -358,17 +539,17 @@ export function renderCoachContextForPrompt(ctx: AICoachContext): string {
     lines.push(`- Working toward these goals right now: ${goalLabels} — connect your help to their goals when you can`);
   }
 
-  if (ctx.barriers.hasEmploymentBarrier || ctx.barriers.barrierTypes.length > 0) {
+  if (includeBarriers && (ctx.barriers.hasEmploymentBarrier || ctx.barriers.barrierTypes.length > 0)) {
     const niceBarriers = ctx.barriers.barrierTypes
       .map(humanLabelForBarrier)
       .filter((b) => b.length > 0);
     if (niceBarriers.length > 0) {
       lines.push(
-        `- This member faces real barriers to employment (${niceBarriers.join(', ')}). Be warm, encouraging, and practical. Never be condescending; meet them where they are, acknowledge the extra effort their situation takes, and keep advice concrete and achievable.`
+        `- This member faces real barriers to employment (${niceBarriers.join(', ')}). Be warm, encouraging, and practical. Never be condescending; meet them where they are, acknowledge the extra effort their situation takes, and keep advice concrete and achievable.`,
       );
     } else {
       lines.push(
-        '- This member has self-reported a barrier to employment. Be warm, encouraging, and practical; keep advice concrete and achievable.'
+        '- This member has self-reported a barrier to employment. Be warm, encouraging, and practical; keep advice concrete and achievable.',
       );
     }
   }

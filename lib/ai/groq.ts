@@ -3,6 +3,16 @@ import Anthropic from '@anthropic-ai/sdk';
 import { isAIConfigured } from '@/lib/ai/configured';
 import { geminiChat, isGeminiConfigured } from '@/lib/ai/geminiChat';
 import { isRetiredGroqModel } from '@/lib/ai/groqRetiredModels';
+import {
+  extractAnthropicText,
+  GROQ_CALL_TIMEOUT_MS,
+  GROQ_MAX_ATTEMPTS,
+  isGroqCircuitOpen,
+  recordGroqFailure,
+  recordGroqSuccess,
+  resolveSafeAnthropicModel,
+  supportsAnthropicSamplingParams,
+} from '@/lib/ai/providerHealth';
 
 export { isAIConfigured } from '@/lib/ai/configured';
 
@@ -114,45 +124,55 @@ export function isGroqConfigured(): boolean {
   return !!groq;
 }
 
-/** Groq-only completion. Used by claudeChat so the provider chain cannot recurse. */
+/** Groq-only completion with fast-fail cap (<=2 attempts, 4s timeout) and circuit breaker. */
 export async function groqChatCompletion(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options?: { maxTokens?: number; temperature?: number },
 ) {
   if (!groq) return null;
+  if (isGroqCircuitOpen()) {
+    throw new Error('Groq circuit open — failing over');
+  }
 
   const maxTokens = Math.min(options?.maxTokens ?? 4000, 8192);
   const temperature = options?.temperature ?? 0.7;
   const modelOverride = resolveGroqModelOverride(process.env.GROQ_MODEL);
   const available = await resolveGroqModels();
-  const modelsToTry = modelOverride ? [modelOverride, ...available] : available;
+  const ordered = modelOverride ? [modelOverride, ...available] : available;
+  const modelsToTry = ordered.slice(0, GROQ_MAX_ATTEMPTS);
   let lastError: Error | null = null;
   const failures: string[] = [];
 
   for (const model of modelsToTry) {
     try {
-      const completion = await groq.chat.completions.create({
-        model,
-        messages,
-        max_tokens: maxTokens,
-        temperature,
-      });
+      const completion = await groq.chat.completions.create(
+        {
+          model,
+          messages,
+          max_tokens: maxTokens,
+          temperature,
+        },
+        { signal: AbortSignal.timeout(GROQ_CALL_TIMEOUT_MS) },
+      );
       const output = completion.choices[0]?.message?.content?.trim();
-      if (output) return output;
+      if (output) {
+        recordGroqSuccess();
+        return output;
+      }
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
       failures.push(`${model}: ${lastError.message}`);
       // A retired model id is not worth caching for ten minutes: next call
       // re-reads the live list so the chain heals as soon as Groq does.
       if (/model_not_found|does not exist/i.test(lastError.message)) modelCache = null;
+      const breaker = recordGroqFailure(lastError);
+      if (breaker.opened) break;
       continue;
     }
   }
 
   if (lastError) {
-    // Name every model tried; the last error alone read as "one model is
-    // missing" when in fact the whole chain had failed.
-    throw new Error(`All ${modelsToTry.length} Groq models failed — ${failures.join(' | ')}`);
+    throw new Error(`Groq fast-fail after ${failures.length} attempt(s) — ${failures.join(' | ')}`);
   }
   return null;
 }
@@ -172,9 +192,8 @@ function splitSystemUser(
 }
 
 /**
- * Member-tool completion with Groq → Anthropic → Gemini fallback.
- * `/api/ai/*` routes call this; they used to die when only Anthropic/Gemini
- * was configured.
+ * Member-tool completion with Anthropic → Groq → Gemini fallback by default.
+ * Set `AI_PRIMARY_PROVIDER=groq` to opt back into Groq-first routing.
  */
 export async function chatCompletion(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
@@ -183,44 +202,66 @@ export async function chatCompletion(
   if (!isAIConfigured()) return null;
 
   const errors: string[] = [];
-
-  if (groq) {
-    try {
-      const text = await groqChatCompletion(messages, options);
-      if (text) return text;
-      errors.push('groq: empty response');
-    } catch (err) {
-      errors.push(`groq: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-
+  const preferGroqFirst = process.env.AI_PRIMARY_PROVIDER?.trim().toLowerCase() === 'groq';
   const { system, user } = splitSystemUser(messages);
 
-  if (anthropic) {
+  const tryAnthropic = async (isFallback: boolean): Promise<string | null> => {
+    if (!anthropic) return null;
+    const model = resolveSafeAnthropicModel(process.env.ANTHROPIC_MODEL);
     try {
       const msg = await anthropic.messages.create({
-        model: 'claude-haiku-4-5',
+        model,
         max_tokens: options?.maxTokens ?? 2000,
+        ...(options?.temperature !== undefined && supportsAnthropicSamplingParams(model)
+          ? { temperature: options.temperature }
+          : {}),
         system: system || 'You are a helpful assistant.',
         messages: [{ role: 'user', content: user }],
       });
-      const block = msg.content[0];
-      const text = block?.type === 'text' ? block.text : null;
+      const text = extractAnthropicText(msg.content);
       if (text) {
-        console.warn('[ai] served via anthropic fallback (groq unavailable)');
+        if (isFallback) console.warn('[ai] served via anthropic fallback (groq unavailable)');
         return text;
       }
       errors.push('anthropic: empty response');
     } catch (err) {
       errors.push(`anthropic: ${err instanceof Error ? err.message : String(err)}`);
     }
+    return null;
+  };
+
+  const tryGroq = async (isFallback: boolean): Promise<string | null> => {
+    if (!groq) return null;
+    try {
+      const text = await groqChatCompletion(messages, options);
+      if (text) {
+        if (isFallback) console.warn('[ai] served via groq fallback (anthropic unavailable)');
+        return text;
+      }
+      errors.push('groq: empty response');
+    } catch (err) {
+      errors.push(`groq: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return null;
+  };
+
+  if (preferGroqFirst) {
+    const g = await tryGroq(false);
+    if (g) return g;
+    const a = await tryAnthropic(Boolean(groq));
+    if (a) return a;
+  } else {
+    const a = await tryAnthropic(false);
+    if (a) return a;
+    const g = await tryGroq(Boolean(anthropic));
+    if (g) return g;
   }
 
   if (isGeminiConfigured()) {
     try {
       const text = await geminiChat(system || 'You are a helpful assistant.', user, options);
       if (text) {
-        console.warn('[ai] served via gemini fallback (groq + anthropic unavailable)');
+        console.warn('[ai] served via gemini fallback (anthropic + groq unavailable)');
         return text;
       }
       errors.push('gemini: empty response');

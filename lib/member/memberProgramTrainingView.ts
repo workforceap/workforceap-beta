@@ -4,12 +4,13 @@ import { CourseProgressStatus } from '@prisma/client';
 
 import { getProgramBySlug } from '@/lib/content/programs';
 import { programSlugReadCandidates } from '@/lib/content/programSlug';
-import type { LearnerProgressByContent } from '@/lib/coursera/learnerProgress';
+import { getLearnerProgressLastActivity, type LearnerProgressByContent } from '@/lib/coursera/learnerProgress';
 import type { CourseProgressReconcileRow } from '@/lib/coursera/progressReconciliation';
 import { loadValidatedProgramCourses } from '@/lib/coursera/programCourseList';
 import { reconcileProgramProgress } from '@/lib/coursera/progressReconciliation';
 import { scoreScaledToDisplayPercent } from '@/lib/coursera/courseGradeDisplay';
 import { prisma } from '@/lib/db/prisma';
+import { currentOrganizationEnrollments } from '@/lib/member/currentOrganizationEnrollments';
 import { resolveTrainingProgressAssignment } from '@/lib/member/trainingProgress';
 import { STALE_TRAINING_ACTIVITY_DAYS } from '@/lib/member/trainingStaleness';
 
@@ -35,7 +36,11 @@ export type MemberProgramTrainingView = {
   hasStartedTraining: boolean;
   /** At least one catalog course counts as fully complete (CourseProgress.COMPLETED). */
   hasCompletedFirstCourse: boolean;
-  /** Latest touch from `CourseProgress` / rollup; null if no rows exist yet. */
+  /**
+   * Last time the learner did something in Coursera; null when no dated
+   * activity is on file. Never a `lastUpdatedAt` column: every sync rewrites
+   * those for idle learners too, which hid them from at-risk scoring.
+   */
   lastTrainingActivityAt: Date | null;
   /** Mean of catalog-course grades where `CourseProgress.score_scaled` is set (xAPI / B4B / CSV promote). */
   averageGradePercentDisplay: number | null;
@@ -80,6 +85,7 @@ export async function loadMemberProgramTrainingView(args: {
       courseEnrollments: {
         orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
         select: {
+          organizationId: true,
           programSlug: true,
           curriculumVersion: true,
           isPrimary: true,
@@ -88,10 +94,10 @@ export async function loadMemberProgramTrainingView(args: {
     },
   });
 
-  const assignment = resolveTrainingProgressAssignment(
-    args.programSlug,
-    userRow?.courseEnrollments ?? [],
-  );
+  if (!userRow) return null;
+  const current = currentOrganizationEnrollments({ ...userRow, enrolledProgram: args.programSlug });
+  if (current.foreignOnly) return null;
+  const assignment = resolveTrainingProgressAssignment(current.enrolledProgram, current.enrollments);
   if (!assignment.programSlug || !assignment.curriculumVersion) return null;
 
   const program = getProgramBySlug(assignment.programSlug);
@@ -101,7 +107,7 @@ export async function loadMemberProgramTrainingView(args: {
   // Resolve the user's organization once so the regulated syllabus/course DB
   // can define Y. The shared Coursera B4B umbrella is only used to validate
   // already-bound ids; it can never replace this per-program list.
-  const validatedCourseList = userRow?.organizationId
+  const validatedCourseList = userRow.organizationId
     ? await loadValidatedProgramCourses({
         organizationId: userRow.organizationId,
         programSlug: program.slug,
@@ -112,7 +118,7 @@ export async function loadMemberProgramTrainingView(args: {
     : null;
   const courseList = validatedCourseList?.courses ?? program.courses;
 
-  const [rows, rollup] = await Promise.all([
+  const [rows, courseraReport] = await Promise.all([
     prisma.courseProgress.findMany({
       take: 500,
       where: { userId: args.userId, programSlug: { in: programSlugs } },
@@ -123,28 +129,25 @@ export async function loadMemberProgramTrainingView(args: {
         percentComplete: true,
         scoreScaled: true,
         lastActivityAt: true,
-        lastUpdatedAt: true,
+        completedAt: true,
       },
     }),
-    prisma.memberProgramProgress.findFirst({
-      where: { userId: args.userId, programSlug: { in: programSlugs } },
-      orderBy: { lastUpdatedAt: 'desc' },
-      select: { lastUpdatedAt: true },
+    // Study outside the assigned program still means the learner is active.
+    // A failed read must throw: a missing date would read as an idle learner.
+    // Same organization rule as the inactivity classifier: a row only one of
+    // them counted could send an automatic check-in to someone it calls idle.
+    prisma.courseraCourseProgress.aggregate({
+      where: { userId: args.userId, organizationId: userRow.organizationId },
+      _max: { lastActivityTime: true, completionTime: true },
     }),
   ]);
 
-  let lastTrainingActivityAt: Date | null = null;
-  for (const r of rows) {
-    const activityAt = r.lastActivityAt ?? r.lastUpdatedAt;
-    if (!lastTrainingActivityAt || activityAt > lastTrainingActivityAt) {
-      lastTrainingActivityAt = activityAt;
-    }
-  }
-  if (rollup?.lastUpdatedAt) {
-    if (!lastTrainingActivityAt || rollup.lastUpdatedAt > lastTrainingActivityAt) {
-      lastTrainingActivityAt = rollup.lastUpdatedAt;
-    }
-  }
+  const lastTrainingActivityAt = [
+    ...rows.flatMap((row) => [row.lastActivityAt, row.completedAt]),
+    courseraReport._max.lastActivityTime,
+    courseraReport._max.completionTime,
+    args.b4bProgress ? getLearnerProgressLastActivity(args.b4bProgress) : null,
+  ].reduce<Date | null>((latest, at) => (at && (!latest || at > latest) ? at : latest), null);
 
   const reconciliation = reconcileProgramProgress({
     validatedCourses: courseList,

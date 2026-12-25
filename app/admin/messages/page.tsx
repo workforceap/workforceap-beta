@@ -2,7 +2,8 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { buildPageMetadataAsync } from '@/app/seo';
 import { getUser, withAuthGuc } from '@/lib/auth/server';
-import { isSuperAdmin } from '@/lib/auth/roles';
+import { isAdmin, isSuperAdmin } from '@/lib/auth/roles';
+import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { prisma } from '@/lib/db/prisma';
 import { countUnansweredMemberThreads, getSlaStatusForThreads } from '@/lib/messages/superAdminMessageQueries';
 import AdminDataLoadError from '@/components/admin/AdminDataLoadError';
@@ -44,12 +45,19 @@ function relativeTime(date: Date): string {
  * Re-establishes the auth GUC context because RSC renders outside the root
  * layout's gucContextStorage scope (otherwise prisma runs with anonymous RLS).
  */
-async function loadMemberThreads(): Promise<MessageThread[]> {
+async function loadMemberThreads(organizationId?: string): Promise<MessageThread[]> {
   return withAuthGuc(async () => {
     const threads = await prisma.messageThread.findMany({
-      where: { kind: 'member', member: { deletedAt: null }, messages: { some: {} } },
+      where: {
+        kind: 'member',
+        member: {
+          deletedAt: null,
+          ...(organizationId ? { organizationId } : {}),
+        },
+        messages: { some: {} },
+      },
       orderBy: { updatedAt: 'desc' },
-      take: 30,
+      take: 100,
       select: {
         id: true,
         updatedAt: true,
@@ -63,31 +71,41 @@ async function loadMemberThreads(): Promise<MessageThread[]> {
     });
 
     // SLA tells us whether the latest member message is still awaiting a staff
-    // reply — that maps to the kit's "unread" (staff-action-needed) flag.
+    // reply — sort unanswered threads FIRST so stale threads never fall behind row 30.
     const slaMap = await getSlaStatusForThreads(threads.map((t) => t.id));
 
-    return threads.map((t): MessageThread => {
-      const last = t.messages[0];
-      const email = t.member?.email?.trim() || undefined;
-      const from = t.member?.fullName?.trim() || email || 'Unknown member';
-      const subject = last
-        ? last.body.length > 80
-          ? `${last.body.slice(0, 77)}…`
-          : last.body
-        : 'No messages yet';
-      const lastActiveDate = last?.createdAt ?? t.updatedAt;
-      return {
-        id: t.id,
-        from,
-        email,
-        subject,
-        // The data model has no per-thread channel; member ↔ counselor threads
-        // are the in-app portal inbox, so they're all In-app.
-        channel: 'In-app',
-        unread: slaMap.get(t.id)?.needsCounselorReply ?? false,
-        lastActive: relativeTime(lastActiveDate),
-      };
-    });
+    return threads
+      .map((t) => {
+        const last = t.messages[0];
+        const email = t.member?.email?.trim() || undefined;
+        const from = t.member?.fullName?.trim() || email || 'Unknown member';
+        const subject = last
+          ? last.body.length > 80
+            ? `${last.body.slice(0, 77)}…`
+            : last.body
+          : 'No messages yet';
+        const lastActiveDate = last?.createdAt ?? t.updatedAt;
+        const needsReply = slaMap.get(t.id)?.needsCounselorReply ?? false;
+        return {
+          needsReply,
+          lastActiveMs: lastActiveDate.getTime(),
+          row: {
+            id: t.id,
+            from,
+            email,
+            subject,
+            channel: 'In-app' as const,
+            unread: needsReply,
+            lastActive: relativeTime(lastActiveDate),
+          },
+        };
+      })
+      .sort((a, b) => {
+        if (a.needsReply !== b.needsReply) return a.needsReply ? -1 : 1;
+        return a.needsReply ? a.lastActiveMs - b.lastActiveMs : b.lastActiveMs - a.lastActiveMs;
+      })
+      .slice(0, 30)
+      .map((item) => item.row);
   });
 }
 
@@ -98,22 +116,22 @@ export default async function AdminMessagesPage({
 }) {
   const user = await getUser();
   if (!user) redirect('/login?redirectTo=/admin/messages');
-  if (!(await isSuperAdmin(user.id))) redirect('/admin');
+  const superAdmin = await isSuperAdmin(user.id);
+  const orgAdmin = superAdmin || (await isAdmin(user.id));
+  if (!orgAdmin) redirect('/admin');
+  const scopedOrgId = superAdmin ? undefined : await getActorOrganizationId(user.id);
 
   const params = await searchParams;
   const requestedUi = typeof params?.ui === 'string' ? params.ui : null;
 
   // Redesigned kit is now the DEFAULT; the legacy interactive inbox is still
-  // available at ?ui=legacy. Runs AFTER the auth/isSuperAdmin guard above so
-  // access control is preserved. MessagesKit is a pure read table, so it's safe
-  // to promote as long as the data is real (it is — loaded from prisma below).
-  if (requestedUi !== 'legacy') {
+  // available at ?ui=legacy (super-admin only). Org admins see their org's
+  // threads sorted with oldest unanswered threads first.
+  if (requestedUi !== 'legacy' || !superAdmin) {
     try {
       const [threads, unansweredCount] = await Promise.all([
-        loadMemberThreads(),
-        // Staff-facing unanswered count (WAP-168 fix 3): counts every member
-        // thread awaiting a staff reply, not just the 30 rows shown below.
-        withAuthGuc(() => countUnansweredMemberThreads()),
+        loadMemberThreads(scopedOrgId),
+        withAuthGuc(() => countUnansweredMemberThreads(scopedOrgId)),
       ]);
       return <MessagesKit threads={threads} unansweredCount={unansweredCount} />;
     } catch (err) {

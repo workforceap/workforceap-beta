@@ -209,7 +209,13 @@ export default function CounselorStudentsRosterClient({ rows, filterMeta, initia
     return rows;
   }, [rows, activeFilter, atRiskOnly, metaByMember]);
 
+  const [page, setPage] = useState(1);
+  const ROSTER_PAGE_SIZE = 20;
+
   if (rows.length === 0) return null;
+
+  const safePage = Math.min(page, Math.max(1, Math.ceil(visible.length / ROSTER_PAGE_SIZE)));
+  const pagedVisible = visible.slice((safePage - 1) * ROSTER_PAGE_SIZE, safePage * ROSTER_PAGE_SIZE);
 
   // Rows exist (the page renders its own state for an empty roster) and the
   // chip / toggle matched none of them: `filtered`, with the sentence for the
@@ -357,7 +363,10 @@ export default function CounselorStudentsRosterClient({ rows, filterMeta, initia
               <button
                 key={chip.key}
                 type="button"
-                onClick={() => updateFilter(isActive ? null : chip.key)}
+                onClick={() => {
+                  setPage(1);
+                  updateFilter(isActive ? null : chip.key);
+                }}
                 aria-pressed={isActive}
                 className="wa-kit-focus"
                 style={{
@@ -387,7 +396,14 @@ export default function CounselorStudentsRosterClient({ rows, filterMeta, initia
             </button>
           )}
         </div>
-        <Toggle checked={atRiskOnly} onChange={setAtRiskOnly} label="At-risk only" />
+        <Toggle
+          checked={atRiskOnly}
+          onChange={(next) => {
+            setAtRiskOnly(next);
+            setPage(1);
+          }}
+          label="At-risk only"
+        />
       </div>
 
       {emptyFiltered ? (
@@ -402,11 +418,18 @@ export default function CounselorStudentsRosterClient({ rows, filterMeta, initia
       ) : (
         <DataTable<Row>
           columns={columns}
-          rows={visible}
+          rows={pagedVisible}
           rowKey={(row) => row.assignmentId}
           onRowClick={(row) => router.push(withPortalReturnTo(`/counselor/students/${row.memberId}`, returnTo))}
           minWidth={860}
           mobile="cards"
+          pagination={{
+            page: safePage,
+            pageSize: ROSTER_PAGE_SIZE,
+            totalItems: visible.length,
+            onChange: setPage,
+            label: 'Students roster pagination',
+          }}
           cardRender={(row) => {
             const pct = rowProgress(row);
             const badge = counselorStudentStatusBadge({ enrolledProgram: row.enrolledProgram, assessmentScorePct: row.assessmentScorePct });

@@ -16,6 +16,8 @@ import MemberDoThisNextCard from '@/components/portal/MemberDoThisNextCard';
 import { MemberTaskLinkRow, WhatNext } from './MemberTaskRow';
 import MemberAdvisorCard from '@/components/portal/kit/pages/member/MemberAdvisorCard';
 import MemberHandoffSummary from './MemberHandoffSummary';
+import { SyncFreshnessLine, type SyncFreshnessLineProps } from '@/components/portal/kit/SyncFreshnessLine';
+import { LearningLoopStrip, type LearningLoopStep } from '@/components/portal/kit/LearningLoopStrip';
 import type { MemberHandoffEvidence } from '@/lib/member/loadMemberDashboardHome';
 import type { AssignedCounselor } from '@/lib/member/counselorContext';
 import First90DaysCard, { type First90DaysCardProps } from '@/components/portal/First90DaysCard';
@@ -255,6 +257,8 @@ export interface MemberHomeKitProps {
    * Shown under a "What the module count includes" disclosure.
    */
   programCoursesNote?: string | null;
+  /** Optional honest Coursera sync freshness status shown under the certification path title. */
+  courseraSync?: SyncFreshnessLineProps | null;
   /** Daily study-minutes series for the weekly activity chart. Omit/short (<2 points) shows a placeholder instead of an empty chart. */
   weeklyActivity?: WeeklyActivityPoint[];
   /** Caption next to the weekly-activity legend, e.g. "+41% vs last week". Omit to hide. */
@@ -398,6 +402,7 @@ export function MemberHomeKit({
   certModulesDone,
   certModulesTotal,
   programCoursesNote,
+  courseraSync,
   weeklyActivity = [],
   weeklyActivityDeltaLabel,
   weeklyStudyGoalMinutes,
@@ -466,8 +471,144 @@ export function MemberHomeKit({
             ) : null}
           </div>
 
-          {/* ───────── Main column: what to do ───────── */}
+          {/* ───────── Main column: career track hero -> this week -> path to getting hired -> readiness ───────── */}
           <div className="wa-kit-home-grid__main">
+            {!programTitle && ungatedDigitalBasicsHref ? (
+              <div className={cx('wa-kit-card', styles.basicsCard)}>
+                <p className={styles.basicsEyebrow}>{t('home.basicsEyebrow')}</p>
+                <h2 className={styles.basicsTitle}>{t('home.basicsTitle')}</h2>
+                <p className={cx('wa-kit-lede', styles.basicsBody)}>{t('home.basicsBody')}</p>
+                <Link
+                  href={ungatedDigitalBasicsHref}
+                  className="wa-kit-cta wa-kit-cta--xl wa-kit-cta--block wa-kit-focus hover:wa-opacity-90"
+                >
+                  {t('home.basicsCta')}
+                </Link>
+              </div>
+            ) : null}
+
+            {/* Certification path hero: WorkforceAP Career Track momentum & module progress. */}
+            <section className={cx('wa-kit-card wa-kit-cert-path', styles.certHero)} aria-labelledby="member-cert-path-heading">
+              <p className={styles.certEyebrow}>Workforce Advancement Project · Career Track</p>
+              <div className="wa-kit-card__head">
+                <h2 id="member-cert-path-heading" className="wa-kit-card-title">{t('home.certPathTitle')}</h2>
+                <a href={programHref} className="wa-kit-card-link wa-kit-focus">{t('home.openPlan')}</a>
+              </div>
+              {showProgramSwitch && programSwitch ? (
+                <div data-testid="home-program-switch" className={styles.certSwitch}>
+                  <DashboardProgramSelector
+                    options={programSwitch.options}
+                    activeProgramSlug={programSwitch.activeProgramSlug}
+                    pathname={programSwitch.pathname}
+                  />
+                </div>
+              ) : null}
+              <div className={styles.certTop}>
+                <ProgressRing pct={pct} size={84} tone={pct >= 100 ? 'ok' : undefined} label={t('home.courseCompletion')} />
+                <div className={styles.certCopy}>
+                  <div className={styles.certTitleRow}>
+                    <h3 className={styles.certTitle}>{programTitle ?? t('home.noProgramEnrolled')}</h3>
+                    {programStatus ? <StatusTag tone={pct >= 100 ? 'ok' : 'info'}>{programStatus}</StatusTag> : null}
+                  </div>
+                  {hasModuleRow ? (
+                    <p className={styles.certCountReadout}>
+                      {moduleDone >= moduleTotal
+                        ? `${moduleDone} of ${moduleTotal} courses complete`
+                        : `${moduleDone} of ${moduleTotal} courses complete · Module ${Math.min(moduleDone + 1, moduleTotal)} of ${moduleTotal}`}
+                    </p>
+                  ) : null}
+                  {nextLesson ? (
+                    <p className={styles.certMeta}>
+                      {t('home.nextLesson')}{' '}
+                      {nextLessonHref ? (
+                        <Link href={nextLessonHref} className={cx('wa-kit-focus', styles.certMetaLink)}>
+                          {nextLesson}
+                        </Link>
+                      ) : (
+                        nextLesson
+                      )}
+                      {nextLessonDue ? (
+                        <>
+                          {' '}
+                          · <span className={styles.certDue}>{nextLessonDue}</span>
+                        </>
+                      ) : null}
+                    </p>
+                  ) : (
+                    <p className={styles.certMeta}>
+                      {programTitle ? t('home.noNextModule') : t('home.chooseProgramToStart')}
+                    </p>
+                  )}
+                  {courseraSync ? (
+                    <SyncFreshnessLine {...courseraSync} className={styles.certSync} testId="home-coursera-sync" />
+                  ) : null}
+                </div>
+              </div>
+              {hasModuleRow ? (
+                <div
+                  className={styles.certSegments}
+                  role="progressbar"
+                  aria-label={t('home.moduleProgressLabel')}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round((moduleDone / moduleTotal) * 100)}
+                  aria-valuetext={t('home.modulesValueText', { done: moduleDone, total: moduleTotal })}
+                >
+                  <ol
+                    className={cx('wa-kit-segments', segmentsCompact && styles.certSegmentsCompact)}
+                    style={{ '--wa-segments': moduleTotal } as CSSProperties}
+                    aria-hidden="true"
+                  >
+                    {Array.from({ length: moduleTotal }).map((_, i) => {
+                      const state = i < moduleDone ? 'done' : i === moduleDone ? 'current' : 'todo';
+                      return (
+                        <li key={i} className={`wa-kit-segment wa-kit-segment--${state}`}>
+                          <span className="wa-kit-segment__bar"><i /></span>
+                          {segmentsCompact ? null : (
+                            <span className="wa-kit-segment__label">
+                              <b className="wa-kit-segment__state">
+                                {state === 'done' ? <Check size={13} /> : null}
+                                {i + 1}
+                              </b>
+                              <span className="wa-kit-segment__name">{t('home.moduleN', { n: i + 1 })}</span>
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
+              ) : null}
+              {programTitle && programCoursesNote ? (
+                <div className={styles.certNote}>
+                  <WhatNext label={t('home.moduleNote')}>
+                    <p data-testid="program-courses-note">{programCoursesNote}</p>
+                  </WhatNext>
+                </div>
+              ) : null}
+              <div className={styles.certFoot}>
+                <Link
+                  href={resolveMemberProgramHref(resumeHref)}
+                  className="wa-kit-cta wa-kit-focus hover:wa-opacity-90 active:wa-scale-[0.98] motion-reduce:active:wa-scale-100 wa-transition-[opacity,transform] wa-duration-150 motion-reduce:wa-transition-none"
+                >
+                  {programTitle ? (
+                    <>
+                      {t('home.resumeModule')} <Play size={13} aria-hidden />
+                    </>
+                  ) : (
+                    <>
+                      {t('home.chooseProgram')} <ArrowRight size={13} aria-hidden />
+                    </>
+                  )}
+                </Link>
+                {programTitle ? (
+                  <Link href={missionsHref} className={cx('wa-kit-cta wa-kit-cta--ghost wa-kit-focus', styles.certSecondaryCta)}>
+                    <Target size={14} aria-hidden /> Explore missions
+                  </Link>
+                ) : null}
+              </div>
+            </section>
+
             {/* This week: one card, ordered task rows. Today's action first, then
                 only the rows that apply to this member. */}
             <section className="wa-kit-card wa-kit-card--flush" aria-labelledby="member-this-week-heading">
@@ -545,8 +686,77 @@ export function MemberHomeKit({
               )}
             </section>
 
-            {/* Keep the resume-to-consultation handoff visible with its saved
-                evidence, while its confirmation guidance remains disclosed. */}
+            {/* Closed-loop Next Best Action journey: Course -> Skill Mission -> AI Resume Studio -> Interview Ready */}
+            {programTitle ? (
+              <section className={cx('wa-kit-card', styles.loopCard)} aria-label="Closed-loop next best action journey">
+                {(() => {
+                  const courseHref = nextLessonHref ?? resolveMemberProgramHref(resumeHref);
+                  const loopSteps: LearningLoopStep[] = [
+                    {
+                      key: 'course',
+                      label: nextLesson ? `Course · ${nextLesson}` : 'Active course',
+                      detail: pct >= 100
+                        ? 'All assigned courses recorded complete.'
+                        : hasModuleRow
+                          ? `${moduleDone} of ${moduleTotal} courses complete.`
+                          : 'Continue your assigned learning path.',
+                      state: pct >= 100 ? 'done' : 'current',
+                      href: pct >= 100 ? undefined : courseHref,
+                      ctaLabel: pct >= 100 ? undefined : 'Open course',
+                    },
+                    {
+                      key: 'mission',
+                      label: 'Skill Mission',
+                      detail: 'Hands-on workplace scenarios with AI coaching hints.',
+                      state: pct >= 100 || moduleDone > 0 ? 'current' : 'todo',
+                      href: missionsHref,
+                      ctaLabel: 'Open missions',
+                    },
+                    {
+                      key: 'ai-tool',
+                      label: recommendedTool?.title ?? 'AI Resume Studio',
+                      detail: recommendedTool?.body ?? 'Turn completed courses into employer-ready resume bullets.',
+                      state: 'todo',
+                      href: recommendedTool?.href ?? resumeStudioHref,
+                      ctaLabel: recommendedTool?.cta ?? 'Build resume',
+                    },
+                    {
+                      key: 'job-ready',
+                      label: 'Interview & Placement Ready',
+                      detail: 'Verify readiness milestones with your WorkforceAP advisor.',
+                      state: 'todo',
+                      href: progressHref,
+                      ctaLabel: 'View readiness',
+                    },
+                  ];
+                  return (
+                    <>
+                      <LearningLoopStrip
+                        heading="Your 4-step path to getting hired"
+                        steps={loopSteps}
+                        testId="home-learning-loop"
+                      />
+                      <div className={styles.loopFooter}>
+                        <span className={styles.loopFooterNote}>
+                          <Wand2 size={14} aria-hidden="true" className={styles.dualIconInfo} />
+                          {advisor?.firstName
+                            ? `AI Career Co-Pilot ready · Message ${advisor.firstName} anytime in Counselor Chat.`
+                            : 'AI Career Co-Pilot ready · Message your WorkforceAP counselor anytime.'}
+                        </span>
+                        <div className={styles.loopFooterLinks}>
+                          <Link href={toolkitHref} className={cx('wa-kit-focus', styles.dualLink)}>
+                            Open AI Tools <ArrowRight size={13} aria-hidden="true" />
+                          </Link>
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
+              </section>
+            ) : null}
+
+            {/* Keep the resume-to-consultation handoff visible as a compact 3-column
+                readiness strip with saved evidence and disclosed confirmation guidance. */}
             <MemberHandoffSummary
               evidence={handoff}
               messagesHref={advisor?.messagingHref}
@@ -555,126 +765,6 @@ export function MemberHomeKit({
               resumeDraftOwnerToken={resumeDraftOwnerToken}
               showResumeAction={doThisNext?.href.split('?')[0] !== resumeStudioHref.split('?')[0]}
             />
-
-            {!programTitle && ungatedDigitalBasicsHref ? (
-              <div className={cx('wa-kit-card', styles.basicsCard)}>
-                <p className={styles.basicsEyebrow}>{t('home.basicsEyebrow')}</p>
-                <h2 className={styles.basicsTitle}>{t('home.basicsTitle')}</h2>
-                <p className={cx('wa-kit-lede', styles.basicsBody)}>{t('home.basicsBody')}</p>
-                <Link
-                  href={ungatedDigitalBasicsHref}
-                  className="wa-kit-cta wa-kit-cta--xl wa-kit-cta--block wa-kit-focus hover:wa-opacity-90"
-                >
-                  {t('home.basicsCta')}
-                </Link>
-              </div>
-            ) : null}
-
-            {/* Certification path: segmented module progress. */}
-            <section className="wa-kit-card wa-kit-cert-path" aria-labelledby="member-cert-path-heading">
-              <div className="wa-kit-card__head">
-                <h2 id="member-cert-path-heading" className="wa-kit-card-title">{t('home.certPathTitle')}</h2>
-                <a href={programHref} className="wa-kit-card-link wa-kit-focus">{t('home.openPlan')}</a>
-              </div>
-              {showProgramSwitch && programSwitch ? (
-                <div data-testid="home-program-switch" className={styles.certSwitch}>
-                  <DashboardProgramSelector
-                    options={programSwitch.options}
-                    activeProgramSlug={programSwitch.activeProgramSlug}
-                    pathname={programSwitch.pathname}
-                  />
-                </div>
-              ) : null}
-              <div className={styles.certTop}>
-                <ProgressRing pct={pct} size={72} tone={pct >= 100 ? 'ok' : undefined} label={t('home.courseCompletion')} />
-                <div className={styles.certCopy}>
-                  <div className={styles.certTitleRow}>
-                    <h3 className={styles.certTitle}>{programTitle ?? t('home.noProgramEnrolled')}</h3>
-                    {programStatus ? <StatusTag tone="info">{programStatus}</StatusTag> : null}
-                  </div>
-                  {nextLesson ? (
-                    <p className={styles.certMeta}>
-                      {t('home.nextLesson')}{' '}
-                      {nextLessonHref ? (
-                        <Link href={nextLessonHref} className={cx('wa-kit-focus', styles.certMetaLink)}>
-                          {nextLesson}
-                        </Link>
-                      ) : (
-                        nextLesson
-                      )}
-                      {nextLessonDue ? (
-                        <>
-                          {' '}
-                          · <span className={styles.certDue}>{nextLessonDue}</span>
-                        </>
-                      ) : null}
-                    </p>
-                  ) : (
-                    <p className={styles.certMeta}>
-                      {programTitle ? t('home.noNextModule') : t('home.chooseProgramToStart')}
-                    </p>
-                  )}
-                </div>
-              </div>
-              {hasModuleRow ? (
-                <div
-                  className={styles.certSegments}
-                  role="progressbar"
-                  aria-label={t('home.moduleProgressLabel')}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round((moduleDone / moduleTotal) * 100)}
-                  aria-valuetext={t('home.modulesValueText', { done: moduleDone, total: moduleTotal })}
-                >
-                  <ol
-                    className={cx('wa-kit-segments', segmentsCompact && styles.certSegmentsCompact)}
-                    style={{ '--wa-segments': moduleTotal } as CSSProperties}
-                    aria-hidden="true"
-                  >
-                    {Array.from({ length: moduleTotal }).map((_, i) => {
-                      const state = i < moduleDone ? 'done' : i === moduleDone ? 'current' : 'todo';
-                      return (
-                        <li key={i} className={`wa-kit-segment wa-kit-segment--${state}`}>
-                          <span className="wa-kit-segment__bar"><i /></span>
-                          {segmentsCompact ? null : (
-                            <span className="wa-kit-segment__label">
-                              <b className="wa-kit-segment__state">
-                                {state === 'done' ? <Check size={13} /> : null}
-                                {i + 1}
-                              </b>
-                              <span className="wa-kit-segment__name">{t('home.moduleN', { n: i + 1 })}</span>
-                            </span>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </div>
-              ) : null}
-              {programTitle && programCoursesNote ? (
-                <div className={styles.certNote}>
-                  <WhatNext label={t('home.moduleNote')}>
-                    <p data-testid="program-courses-note">{programCoursesNote}</p>
-                  </WhatNext>
-                </div>
-              ) : null}
-              <div className={styles.certFoot}>
-                <Link
-                  href={resolveMemberProgramHref(resumeHref)}
-                  className="wa-kit-cta wa-kit-focus hover:wa-opacity-90 active:wa-scale-[0.98] motion-reduce:active:wa-scale-100 wa-transition-[opacity,transform] wa-duration-150 motion-reduce:wa-transition-none"
-                >
-                  {programTitle ? (
-                    <>
-                      {t('home.resumeModule')} <Play size={13} aria-hidden />
-                    </>
-                  ) : (
-                    <>
-                      {t('home.chooseProgram')} <ArrowRight size={13} aria-hidden />
-                    </>
-                  )}
-                </Link>
-              </div>
-            </section>
 
             {/* One quiet row of links. Points, the streak and the ledger live on the
                 Points page now (the only route that shows them to a signed-in member);
@@ -706,7 +796,12 @@ export function MemberHomeKit({
             <MemberAdvisorCard advisor={advisor} />
 
             <details className={cx('wa-kit-card', styles.studyGoalsDisclosure)}>
-              <summary className="wa-kit-focus">{tDisclosure('studyAndGoals')}</summary>
+              <summary className="wa-kit-focus">
+                <span className={styles.studyGoalsBadge} aria-hidden="true">
+                  <Medal size={16} />
+                </span>
+                {tDisclosure('studyAndGoals')}
+              </summary>
               <div className={styles.studyGoalsContent}>
             <section className={cx('wa-kit-card', styles.railCard)} aria-labelledby="member-study-heading">
               <div className="wa-kit-card__head">

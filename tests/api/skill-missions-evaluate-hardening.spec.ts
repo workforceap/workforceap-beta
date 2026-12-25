@@ -26,10 +26,20 @@ vi.mock('@/lib/db/prisma', () => ({
       return typeof arg === 'function' ? arg(prisma) : Promise.all(arg);
     }),
     $executeRaw: vi.fn(async () => 0),
+    $queryRaw: vi.fn(async () => [{ now: new Date() }]),
     user: { findUnique: vi.fn() },
     courseProgress: { findFirst: vi.fn() },
-    memberEvent: { count: vi.fn(), create: vi.fn(), findFirst: vi.fn() },
+    courseraCourseProgress: { findMany: vi.fn(async () => []) },
+    memberEvent: { count: vi.fn(), update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })), create: vi.fn(), findFirst: vi.fn(), deleteMany: vi.fn() },
   },
+}));
+
+vi.mock('@/lib/coursera/learnerProgress', () => ({
+  fetchLearnerProgressFromB4B: vi.fn(async () => new Map()),
+}));
+vi.mock('@/lib/auth/ensureUser', () => ({ ensureUserInDb: vi.fn() }));
+vi.mock('@/lib/events/track', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/events/track')>(), trackEvent: vi.fn(),
 }));
 
 vi.mock('@/lib/rate-limit', () => ({
@@ -40,16 +50,16 @@ vi.mock('@/lib/ai/skillMissionEval', () => ({
   MissionEvalUnavailableError: class MissionEvalUnavailableError extends Error {},
   evaluateSkillMission: vi.fn(),
   saveMissionArtifact: vi.fn(),
-  discardMissionArtifact: vi.fn(),
 }));
 
 import { POST as evaluateMission } from '@/app/api/skill-missions/[courseSlug]/evaluate/route';
+import { POST as checkpoint } from '@/app/api/member/skill-checkpoints/route';
+import { trackEvent } from '@/lib/events/track';
 import { POST as checkQuiz } from '@/app/api/skill-missions/[courseSlug]/quiz-check/route';
 import { getUser } from '@/lib/auth/server';
 import { prisma } from '@/lib/db/prisma';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
 import {
-  discardMissionArtifact,
   evaluateSkillMission,
   MissionEvalUnavailableError,
   saveMissionArtifact,
@@ -99,9 +109,15 @@ const evaluate = (request: Request) => evaluateMission(request as any, params);
 
 function enrolled(programSlug = PROGRAM) {
   return {
+    organizationId: 'org-a',
     enrolledProgram: programSlug,
-    courseEnrollments: [{ programSlug, curriculumVersion: VERSION, isPrimary: true }],
+    courseEnrollments: [{ organizationId: 'org-a', programSlug, curriculumVersion: VERSION, isPrimary: true }],
   };
+}
+
+function transferred() {
+  const old = enrolled();
+  return { ...old, organizationId: 'org-b' };
 }
 
 function createdEventNames(): string[] {
@@ -117,10 +133,10 @@ describe('POST /api/skill-missions/[courseSlug]/evaluate hardening', () => {
     vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue({ id: 'progress-1' } as any);
     vi.mocked(prisma.memberEvent.count).mockResolvedValue(0);
     vi.mocked(prisma.memberEvent.findFirst).mockResolvedValue(null);
-    vi.mocked(prisma.memberEvent.create).mockResolvedValue({} as any);
+    vi.mocked(prisma.memberEvent.create).mockResolvedValue({ id: 'submission-1' } as any);
+    vi.mocked(prisma.memberEvent.deleteMany).mockResolvedValue({ count: 1 });
     vi.mocked(evaluateSkillMission).mockResolvedValue(PASS);
     vi.mocked(saveMissionArtifact).mockResolvedValue('artifact-1');
-    vi.mocked(discardMissionArtifact).mockResolvedValue(undefined);
   });
 
   describe('input and scope', () => {
@@ -195,6 +211,16 @@ describe('POST /api/skill-missions/[courseSlug]/evaluate hardening', () => {
       expect(prisma.memberEvent.create).not.toHaveBeenCalled();
     });
 
+    it('does not evaluate a previous organization enrollment through a stale legacy pointer', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue(transferred() as never);
+      const res = await evaluate(evaluateRequest());
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe('not_enrolled');
+      expect(prisma.courseProgress.findFirst).not.toHaveBeenCalled();
+      expect(evaluateSkillMission).not.toHaveBeenCalled();
+      expect(prisma.memberEvent.create).not.toHaveBeenCalled();
+    });
+
     it('refuses a mission from a program the member is not in', async () => {
       vi.mocked(prisma.user.findUnique).mockResolvedValue(enrolled('it-support-professional-certificate-ibm') as any);
       const res = await evaluate(evaluateRequest());
@@ -229,7 +255,8 @@ describe('POST /api/skill-missions/[courseSlug]/evaluate hardening', () => {
       expect(createdEventNames()).toEqual(['skill_mission_submitted', 'skill_mission_passed']);
       expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
       expect(saveMissionArtifact).toHaveBeenCalledTimes(1);
-      expect(saveMissionArtifact).toHaveBeenCalledWith(expect.objectContaining({ userId: USER_ID, starStory: PASS.starStory }));
+      expect(prisma.memberEvent.deleteMany).not.toHaveBeenCalled();
+      expect(saveMissionArtifact).toHaveBeenCalledWith(expect.objectContaining({ userId: USER_ID, starStory: PASS.starStory }), prisma);
       const passed = vi.mocked(prisma.memberEvent.create).mock.calls[1]![0] as any;
       expect(passed.data.userId).toBe(USER_ID);
       expect(passed.data.entityId).toBe(MISSION_KEY);
@@ -255,6 +282,7 @@ describe('POST /api/skill-missions/[courseSlug]/evaluate hardening', () => {
       expect(evaluateSkillMission).toHaveBeenCalledTimes(1);
       expect(saveMissionArtifact).not.toHaveBeenCalled();
       expect(createdEventNames()).toEqual(['skill_mission_submitted']);
+      expect(prisma.memberEvent.deleteMany).not.toHaveBeenCalled();
     });
 
     it('does not let a practice attempt that fails undo an earlier pass', async () => {
@@ -270,6 +298,7 @@ describe('POST /api/skill-missions/[courseSlug]/evaluate hardening', () => {
     it('still applies the daily cap to practice after a pass', async () => {
       vi.mocked(prisma.memberEvent.findFirst).mockResolvedValue(storedPassEvent as any);
       vi.mocked(prisma.memberEvent.count).mockResolvedValue(5);
+      vi.mocked(prisma.memberEvent.deleteMany).mockResolvedValueOnce({ count: 0 }); // no expired leases
       const res = await evaluate(evaluateRequest());
       expect(res.status).toBe(429);
       expect((await res.json()).code).toBe('attempt_cap');
@@ -289,24 +318,54 @@ describe('POST /api/skill-missions/[courseSlug]/evaluate hardening', () => {
       expect(createdEventNames()).toEqual(['skill_mission_submitted']);
     });
 
-    it('drops its own Resume Studio copy when a parallel request stored the pass first', async () => {
+    it('never creates another Resume Studio copy when a parallel request stored the pass first', async () => {
       vi.mocked(prisma.memberEvent.findFirst)
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce({ eventName: 'skill_mission_passed', metadata: { ...PASS, aiToolResultId: 'winner' } } as any);
       const res = await evaluate(evaluateRequest());
       expect(res.status).toBe(200);
-      expect(saveMissionArtifact).toHaveBeenCalledTimes(1);
-      expect(discardMissionArtifact).toHaveBeenCalledWith(USER_ID, 'artifact-1');
+      expect(saveMissionArtifact).not.toHaveBeenCalled();
+      expect(prisma.memberEvent.updateMany).toHaveBeenCalledTimes(1);
       expect(createdEventNames()).toEqual(['skill_mission_submitted']);
+    });
+
+    it('fails closed before reserving or grading when the database flattens transactions', async () => {
+      vi.stubEnv('VERCEL_ENV', 'preview');
+      try {
+        const res = await evaluate(evaluateRequest());
+        expect(res.status).toBe(503);
+        expect(await res.json()).toMatchObject({ ok: false, code: 'coach_unavailable' });
+        expect(prisma.memberEvent.create).not.toHaveBeenCalled();
+        expect(evaluateSkillMission).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
 
     it('stops at the daily cap before spending an AI call or writing anything', async () => {
       vi.mocked(prisma.memberEvent.count).mockResolvedValue(5);
+      vi.mocked(prisma.memberEvent.deleteMany).mockResolvedValueOnce({ count: 0 }); // no expired leases
       const res = await evaluate(evaluateRequest());
       expect(res.status).toBe(429);
       expect((await res.json()).code).toBe('attempt_cap');
       expect(evaluateSkillMission).not.toHaveBeenCalled();
       expect(prisma.memberEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('reclaims only expired reservations in the same daily count before retrying', async () => {
+      vi.mocked(prisma.memberEvent.count).mockResolvedValue(5);
+      vi.mocked(prisma.memberEvent.deleteMany).mockResolvedValueOnce({ count: 1 });
+      expect((await evaluate(evaluateRequest())).status).toBe(200);
+      const count = vi.mocked(prisma.memberEvent.count).mock.calls[0]![0] as any;
+      const cleanup = vi.mocked(prisma.memberEvent.deleteMany).mock.calls[0]![0] as any;
+      expect(cleanup.where).toMatchObject({
+        ...count.where,
+        metadata: { path: ['attemptState'], equals: 'pending' },
+        createdAt: { gte: count.where.createdAt.gte, lte: expect.any(Date) },
+      });
+      expect(cleanup.where.createdAt.lte.getTime() - count.where.createdAt.gte.getTime())
+        .toBe((24 * 60 - 10) * 60_000);
+      expect(evaluateSkillMission).toHaveBeenCalledTimes(1);
     });
 
     it('counts the cap over the trailing 24 hours for this member and mission only', async () => {
@@ -324,39 +383,74 @@ describe('POST /api/skill-missions/[courseSlug]/evaluate hardening', () => {
   });
 
   describe('safe failure and truthful pass state', () => {
-    it('returns a retryable 503 and never marks the mission passed when the model is unavailable', async () => {
-      vi.mocked(evaluateSkillMission).mockRejectedValue(new MissionEvalUnavailableError());
+    it.each([
+      ['unavailable', () => new MissionEvalUnavailableError(), 503, 'coach_unavailable'],
+      ['timeout', () => new DOMException('Provider timed out', 'TimeoutError'), 500, 'server_error'],
+      ['unexpected provider error', () => new Error('Provider connection reset'), 500, 'server_error'],
+    ])('releases an ungraded attempt after %s', async (_label, error, status, code) => {
+      vi.mocked(evaluateSkillMission).mockRejectedValue(error());
       const res = await evaluate(evaluateRequest());
       const body = await res.json();
-      expect(res.status).toBe(503);
+      expect(res.status).toBe(status);
       expect(body.ok).toBe(false);
       expect(body.error).toMatch(/not graded/i);
-      expect(body.code).toBe('coach_unavailable');
+      expect(body.code).toBe(code);
       expect(body.error).not.toContain('—');
       expect(createdEventNames()).toEqual(['skill_mission_submitted']);
+      expect(prisma.memberEvent.deleteMany).toHaveBeenCalledWith({
+        where: {
+          id: 'submission-1', userId: USER_ID, entityType: 'skill_checkpoint',
+          entityId: MISSION_KEY, eventName: 'skill_mission_submitted',
+          metadata: { path: ['attemptState'], equals: 'pending' },
+        },
+      });
       expect(saveMissionArtifact).not.toHaveBeenCalled();
     });
 
-    it('does not report a pass that could not be stored, and removes the artifact it saved', async () => {
-      vi.mocked(prisma.memberEvent.create)
-        .mockResolvedValueOnce({} as any)
-        .mockRejectedValueOnce(new Error('db down'));
+    it('keeps the original retryable error when reservation cleanup is unavailable', async () => {
+      vi.mocked(evaluateSkillMission).mockRejectedValue(new MissionEvalUnavailableError());
+      vi.mocked(prisma.memberEvent.deleteMany).mockRejectedValue(new Error('db unavailable'));
       const res = await evaluate(evaluateRequest());
-      const body = await res.json();
       expect(res.status).toBe(503);
-      expect(body).toEqual({ ok: false, error: expect.stringMatching(/not marked passed/i), code: 'save_failed' });
-      expect(discardMissionArtifact).toHaveBeenCalledWith(USER_ID, 'artifact-1');
+      expect(await res.json()).toMatchObject({ ok: false, code: 'coach_unavailable' });
+      expect(prisma.memberEvent.deleteMany).toHaveBeenCalledTimes(1);
+      expect(saveMissionArtifact).not.toHaveBeenCalled();
     });
 
-    it('still returns coaching for a non-pass that could not be stored', async () => {
-      vi.mocked(evaluateSkillMission).mockResolvedValue(RETRY);
+    it('charges the hourly AI limiter again on a retry after provider failure', async () => {
+      vi.mocked(evaluateSkillMission)
+        .mockRejectedValueOnce(new MissionEvalUnavailableError())
+        .mockResolvedValueOnce(PASS);
+      expect((await evaluate(evaluateRequest())).status).toBe(503);
+      expect((await evaluate(evaluateRequest())).status).toBe(200);
+      expect(checkAIToolRateLimit).toHaveBeenCalledTimes(2);
+      expect(evaluateSkillMission).toHaveBeenCalledTimes(2);
+      expect(prisma.memberEvent.deleteMany).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([PASS, RETRY])('withholds a $verdict grade on an uncertain commit', async (grade) => {
+      vi.mocked(evaluateSkillMission).mockResolvedValue(grade);
       vi.mocked(prisma.memberEvent.create)
-        .mockResolvedValueOnce({} as any)
+        .mockResolvedValueOnce({ id: 'submission-1' } as any)
         .mockRejectedValueOnce(new Error('db down'));
       const res = await evaluate(evaluateRequest());
-      const body = await res.json();
-      expect(res.status).toBe(200);
-      expect(body).toMatchObject({ ok: true, verdict: 'needs_retry', starStory: '', resumeBullet: '' });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ ok: false, error: expect.stringMatching(/confirm/i), code: 'save_failed' });
+      expect(prisma.memberEvent.deleteMany).toHaveBeenCalledTimes(1);
+      expect(prisma.memberEvent.deleteMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({
+          id: 'submission-1', metadata: { path: ['attemptState'], equals: 'pending' },
+        }),
+      });
+      expect(saveMissionArtifact).toHaveBeenCalledTimes(grade.verdict === 'passed' ? 1 : 0);
+    });
+
+    it('never returns or saves a late grade when the lease is gone', async () => {
+      vi.mocked(prisma.memberEvent.updateMany).mockResolvedValueOnce({ count: 0 });
+      const res = await evaluate(evaluateRequest());
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ ok: false, code: 'save_failed' });
+      expect(createdEventNames()).toEqual(['skill_mission_submitted']);
       expect(saveMissionArtifact).not.toHaveBeenCalled();
     });
 
@@ -366,6 +460,7 @@ describe('POST /api/skill-missions/[courseSlug]/evaluate hardening', () => {
       expect(res.status).toBe(200);
       expect(createdEventNames()).toEqual(['skill_mission_submitted', 'skill_mission_needs_retry']);
       expect(saveMissionArtifact).not.toHaveBeenCalled();
+      expect(prisma.memberEvent.deleteMany).not.toHaveBeenCalled();
     });
 
     it('answers a database failure while claiming the attempt with a friendly 500 and no AI call', async () => {
@@ -424,18 +519,74 @@ describe('POST /api/skill-missions/[courseSlug]/quiz-check gates', () => {
     expect(prisma.courseProgress.findFirst).not.toHaveBeenCalled();
   });
 
+  it('ignores an old organization primary assignment when a current one exists', async () => {
+    const current = enrolled().courseEnrollments[0];
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      ...enrolled(), courseEnrollments: [
+        { ...current, organizationId: 'previous', curriculumVersion: 'legacy-v1' },
+        { ...current, isPrimary: false },
+      ],
+    } as never);
+    expect((await check(quizRequest())).status).toBe(200);
+  });
+
+  it('reveals no answer after an organization transfer', async () => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(transferred() as never);
+    const res = await check(quizRequest());
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('not_enrolled');
+    expect(prisma.courseProgress.findFirst).not.toHaveBeenCalled();
+  });
+
   it('reveals no answer to a member who is not enrolled in the program', async () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue({ enrolledProgram: null, courseEnrollments: [] } as any);
     const res = await check(quizRequest());
     expect(res.status).toBe(403);
-    expect(JSON.stringify(await res.json())).not.toContain('correctIndex');
+    const body = await res.json();
+    expect(body.code).toBe('not_enrolled');
+    expect(JSON.stringify(body)).not.toContain('correctIndex');
   });
 
   it('reveals no answer before the course is complete', async () => {
     vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.courseraCourseProgress.findMany).mockResolvedValue([]);
     const res = await check(quizRequest());
     expect(res.status).toBe(403);
-    expect(JSON.stringify(await res.json())).not.toContain('correctIndex');
+    const body = await res.json();
+    expect(body.code).toBe('course_incomplete');
+    expect(JSON.stringify(body)).not.toContain('correctIndex');
+  });
+
+  it('unlocks quiz-check from CourseraCourseProgress completion when CourseProgress slug is missing', async () => {
+    vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.courseraCourseProgress.findMany).mockResolvedValueOnce([{
+      programSlug: PROGRAM, courseraCourseId: 'Course~kvb6uMbTEeqZOA5eKDHL-w',
+      isCompleted: true, isRemovedFromProgram: false,
+    }] as never);
+    const res = await check(quizRequest());
+    expect(res.status).toBe(200);
+    expect(prisma.courseraCourseProgress.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        organizationId: 'org-a', userId: USER_ID, programSlug: { in: expect.arrayContaining([PROGRAM]) },
+        courseraCourseId: { in: expect.arrayContaining(['Course~kvb6uMbTEeqZOA5eKDHL-w']) },
+      }),
+    }));
+    const body = await res.json();
+    expect(typeof body.correct).toBe('boolean');
+  });
+
+  it('does not let a prior completion or a reused slug override newer removed progress', async () => {
+    vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue(null);
+    const row = { programSlug: PROGRAM, courseraCourseId: 'kvb6uMbTEeqZOA5eKDHL-w', isCompleted: true };
+    vi.mocked(prisma.courseraCourseProgress.findMany).mockResolvedValueOnce([
+      { ...row, isRemovedFromProgram: true }, { ...row, isRemovedFromProgram: false },
+    ] as never);
+    const res = await check(quizRequest());
+    expect(res.status).toBe(403);
+    expect(prisma.courseProgress.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ OR: [{ courseId: null }, { courseId: '' }] }),
+    }));
+    expect(prisma.memberEvent.create).not.toHaveBeenCalled();
   });
 
   it('grades one answer after the course is complete and writes nothing', async () => {
@@ -446,5 +597,36 @@ describe('POST /api/skill-missions/[courseSlug]/quiz-check gates', () => {
     expect(body.correctIndex).toBeGreaterThanOrEqual(0);
     expect(typeof body.explanation).toBe('string');
     expect(prisma.memberEvent.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('legacy checkpoint course binding', () => {
+  const submit = (courseSlug: string) => checkpoint(new Request('http://localhost/api/member/skill-checkpoints', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ checkpointId: COURSE + '-cp-1', programSlug: PROGRAM, courseSlug, passed: true }),
+  }) as never);
+
+  it('does not record legacy checkpoints for an organization the learner left', async () => {
+    vi.clearAllMocks();
+    vi.mocked(getUser).mockResolvedValue({ id: USER_ID } as never);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(transferred() as never);
+    vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue({ id: 'progress' } as never);
+    expect((await submit(COURSE)).status).toBe(403);
+    expect(trackEvent).not.toHaveBeenCalled();
+    expect(prisma.courseProgress.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('requires a server-derived match and records only the assigned course', async () => {
+    vi.clearAllMocks();
+    vi.mocked(getUser).mockResolvedValue({ id: USER_ID } as never);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(enrolled() as never);
+    vi.mocked(prisma.courseProgress.findFirst).mockResolvedValue({ id: 'progress' } as never);
+    expect((await submit('data-analytics-course-2')).status).toBe(403);
+    expect(prisma.courseProgress.findFirst).not.toHaveBeenCalled();
+    expect(trackEvent).not.toHaveBeenCalled();
+    expect((await submit(COURSE)).status).toBe(200);
+    expect(trackEvent).toHaveBeenCalledWith(expect.objectContaining({
+      userId: USER_ID, metadata: expect.objectContaining({ courseSlug: 'foundations-data' }),
+    }));
   });
 });

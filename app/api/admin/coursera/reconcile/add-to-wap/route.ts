@@ -29,6 +29,9 @@ import {
 } from '@/lib/content/programs';
 import { LEGACY_CURRICULUM_VERSION } from '@/lib/content/programCurriculumManifest';
 import { upsertEquivalentCourseEnrollment } from '@/lib/member/courseEnrollmentAssignment';
+import { ensureSelfServeCounselorAssigned } from '@/lib/counselor/autoAssign';
+import { deleteOrphanAuthUserAfterFailedProvision } from '@/lib/admin/deleteOrphanAuthUser';
+import { EXACT_EMAIL_CANDIDATE_LIMIT, pickExactEmailMatch } from '@/lib/db/exactEmailMatch';
 
 /**
  * POST /api/admin/coursera/reconcile/add-to-wap
@@ -155,6 +158,27 @@ const bodySchema = z.object({
         { status: 400 },
       );
     }
+
+    // Email is globally unique across tenants. Reconcile is org-scoped, so a
+    // learner who already has a WAP row (including mixed-case stored email)
+    // can still appear coursera-only here. Inviting then rolling back Auth
+    // on the unique collision would delete their real login.
+    const existingCandidates = await crossTenantOK(() =>
+      prisma.user.findMany({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        select: { id: true, email: true },
+        take: EXACT_EMAIL_CANDIDATE_LIMIT,
+      }),
+    );
+    if (pickExactEmailMatch(existingCandidates, email)) {
+      return NextResponse.json(
+        {
+          error:
+            'A WorkforceAP account with this email already exists. Use the existing account or contact support.',
+        },
+        { status: 400 },
+      );
+    }
   
     // Defensive: if the request's externalId disagrees with what Coursera
     // sees today, prefer Coursera's value but flag it for the caller.
@@ -166,7 +190,10 @@ const bodySchema = z.object({
     // Fall back to createUser + password-reset email (same pattern as
     // /api/admin/members/create).
     let supabaseUserId: string;
-    let createdSupabaseUser = false;
+    // Invite success is not a unique mint: inviteUserByEmail can return leftover
+    // or in-flight unconfirmed Auth. Only createUser in this request is ours to
+    // delete if the app write fails.
+    let uniquelyMintedAuth = false;
     try {
       const supabase = getSupabaseAdmin();
       const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.workforceap.org';
@@ -178,7 +205,6 @@ const bodySchema = z.object({
 
       if (!inviteError && inviteData.user) {
         supabaseUserId = inviteData.user.id;
-        createdSupabaseUser = true;
       } else if (
         inviteError?.message?.toLowerCase().includes('already') ||
         inviteError?.message?.toLowerCase().includes('registered') ||
@@ -222,7 +248,7 @@ const bodySchema = z.object({
           return NextResponse.json({ error: 'Supabase auth user creation returned no user' }, { status: 500 });
         }
         supabaseUserId = data.user.id;
-        createdSupabaseUser = true;
+        uniquelyMintedAuth = true;
 
         // Invite email didn't go out on this path — send a set-password link
         // so the account isn't created silently with no way to log in.
@@ -236,6 +262,22 @@ const bodySchema = z.object({
     } catch (err) {
       captureApiError(err, { route: 'admin/coursera/reconcile/add-to-wap' });
       return NextResponse.json({ error: 'Supabase auth user creation failed' }, { status: 500 });
+    }
+
+    const existingAppUser = await crossTenantOK(() =>
+      prisma.user.findUnique({
+        where: { id: supabaseUserId },
+        select: { id: true },
+      }),
+    );
+    if (existingAppUser) {
+      return NextResponse.json(
+        {
+          error:
+            'A WorkforceAP account with this email already exists. Use the existing account or contact support.',
+        },
+        { status: 400 },
+      );
     }
   
     // Step 3: create the WAP rows in a transaction. If anything in here
@@ -333,6 +375,11 @@ const bodySchema = z.object({
         courseraEmail: email,
       });
 
+      await ensureSelfServeCounselorAssigned({
+        memberId: result.id,
+        organizationId: actorOrgId,
+      }).catch((err) => console.error('[reconcile/add-to-wap] auto-assign failed:', err));
+
       // Sprint R3 — fire-and-forget kickoff email (idempotent per enrollment row).
       if (result.enrollmentId && programSlug) {
         maybeSendCourseKickoffEmail({
@@ -355,12 +402,12 @@ const bodySchema = z.object({
     } catch (err) {
       captureApiError(err, { route: 'admin/coursera/reconcile/add-to-wap' });
   
-      // Best-effort rollback of the Supabase auth user so we don't leak
-      // an orphaned auth account on partial failure.
-      if (createdSupabaseUser) {
+      // Best-effort rollback of Auth this request uniquely minted via
+      // createUser. Invite-created Auth is kept and adopted on retry.
+      if (uniquelyMintedAuth) {
         try {
           const supabase = getSupabaseAdmin();
-          await supabase.auth.admin.deleteUser(supabaseUserId);
+          await deleteOrphanAuthUserAfterFailedProvision(supabase, supabaseUserId);
         } catch (rollbackErr) {
           captureApiError(rollbackErr, {
             route: 'admin/coursera/reconcile/add-to-wap',

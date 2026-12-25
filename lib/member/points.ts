@@ -21,9 +21,27 @@ export async function awardPoints(
   const points = customPoints ?? POINT_VALUES[event] ?? 0;
   if (points <= 0) return { awarded: false, points: 0, total: 0, level: 'starter' };
 
+  let result: { total: number; level: string };
   try {
-    await prisma.pointsTransaction.create({
-      data: { userId, event, entityId, points, note: opts?.note, awardedBy: opts?.awardedBy },
+    result = await prisma.$transaction(async (tx) => {
+      await tx.pointsTransaction.create({
+        data: { userId, event, entityId, points, note: opts?.note, awardedBy: opts?.awardedBy },
+      });
+
+      const upserted = await tx.memberPoints.upsert({
+        where: { userId },
+        create: { userId, totalPoints: points, level: getLevelForPoints(points).name },
+        update: { totalPoints: { increment: points } },
+      });
+
+      const newTotal = upserted.totalPoints;
+      const newLevel = getLevelForPoints(newTotal).name;
+
+      if (upserted.level !== newLevel) {
+        await tx.memberPoints.update({ where: { userId }, data: { level: newLevel } });
+      }
+
+      return { total: newTotal, level: newLevel };
     });
   } catch (e: unknown) {
     if ((e as { code?: string }).code === 'P2002') {
@@ -34,24 +52,11 @@ export async function awardPoints(
     throw e;
   }
 
-  const upserted = await prisma.memberPoints.upsert({
-    where: { userId },
-    create: { userId, totalPoints: points, level: getLevelForPoints(points).name },
-    update: { totalPoints: { increment: points } },
-  });
-
-  const newTotal = upserted.totalPoints;
-  const newLevel = getLevelForPoints(newTotal).name;
-
-  if (upserted.level !== newLevel) {
-    await prisma.memberPoints.update({ where: { userId }, data: { level: newLevel } });
-  }
-
-  // Daily-habit streak: additive + non-blocking. updateStreak swallows its own
-  // errors and never throws, so a streak failure can never break a point award.
+  // Daily-habit streak: additive + non-blocking. Runs after the atomic ledger
+  // commit so a streak failure can never roll back or break a point award.
   await updateStreak(userId);
 
-  return { awarded: true, points, total: newTotal, level: newLevel };
+  return { awarded: true, points, total: result.total, level: result.level };
 }
 
 export async function getMemberPoints(userId: string) {

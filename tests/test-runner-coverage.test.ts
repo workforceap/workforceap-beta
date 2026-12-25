@@ -17,6 +17,7 @@ const NODE_TEST_GLOBS = [
 const NODE_REAL_DB_SKIP = new Set(['lib/auth/roles.test.ts']);
 const VITEST_OWNED_OUTSIDE_LIB = new Set(['app/api/apply/signup/route.test.ts']);
 const KB_TEST_LANE = new Set(['scripts/knowledge-index.test.mjs']);
+const MARKETING_BUILD_TEST_LANE = new Set(['marketing/tests/programs-journey.test.mjs']);
 const AUDIT_ONLY_UNCOLLECTED = 'graph/evidence/';
 
 function normalize(file: string): string {
@@ -70,6 +71,21 @@ async function discoverSuites(): Promise<string[]> {
 
 async function vitestCollected(): Promise<Set<string>> {
   const collected = new Set<string>();
+  const projectConfigs = Array.isArray(config.test?.projects) ? config.test.projects : null;
+  if (projectConfigs && projectConfigs.length > 0) {
+    for (const project of projectConfigs) {
+      if (!project || typeof project !== 'object' || !('test' in project) || !project.test) continue;
+      const excludedExact = new Set((project.test.exclude ?? []).map(normalize));
+      const baseExcludes = (project.test.exclude ?? []).filter((pattern) => pattern.includes('*'));
+      for await (const file of glob(project.test.include ?? [], { exclude: baseExcludes })) {
+        const normalized = normalize(file);
+        if (excludedExact.has(normalized)) continue;
+        expect(collected.has(normalized), `Suite collected by multiple Vitest projects: ${normalized}`).toBe(false);
+        collected.add(normalized);
+      }
+    }
+    return collected;
+  }
   for await (const file of glob(config.test?.include ?? [], { exclude: config.test?.exclude ?? [] })) {
     collected.add(normalize(file));
   }
@@ -146,6 +162,7 @@ describe('repository test-runner coverage', () => {
       if (vitest.has(file)) add(file, 'vitest');
       if (nodeRunnable.has(file)) add(file, 'node-unit');
       if (KB_TEST_LANE.has(file)) add(file, 'kb:test');
+      if (MARKETING_BUILD_TEST_LANE.has(file)) add(file, 'marketing:build');
     }
 
     const explicitNodeSkip = new Set([...node.skippedVitest, ...node.skippedRealDb]);

@@ -181,7 +181,7 @@ export async function loadTrainingRoster(
       const slugsForUser = programSlugsByUser.get(p.userId) ?? new Set<string>();
       slugsForUser.add(canonicalProgramSlug);
       programSlugsByUser.set(p.userId, slugsForUser);
-      const activityAt = p.lastActivityAt ?? p.lastUpdatedAt;
+      const activityAt = p.lastActivityAt;
       if (activityAt) {
         const cur = lastActivityByUserProgram.get(userProgramKey);
         if (!cur || activityAt > cur) {

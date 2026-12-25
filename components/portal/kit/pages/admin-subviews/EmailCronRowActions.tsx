@@ -127,8 +127,8 @@ export function EmailCronRowActions({ id, name, enabled }: { id: string; name: s
   ];
 
   return (
-    <div style={{ display: 'grid', gap: 6 }}>
-      <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+    <div style={{ display: 'grid', gap: 6, flexShrink: 0 }}>
+      <span style={{ display: 'inline-flex', flexWrap: 'nowrap', whiteSpace: 'nowrap', gap: 6, alignItems: 'center' }}>
         <button
           type="button"
           className="btn btn-outline btn-sm wa-kit-focus"
@@ -141,7 +141,17 @@ export function EmailCronRowActions({ id, name, enabled }: { id: string; name: s
         <KitRowMenu label={`More actions for ${name}`} items={menuItems} />
       </span>
       {dryRun ? (
-        <div role="status" style={{ fontSize: 'var(--wa-type-meta)', color: 'var(--wa-muted)' }}>
+        <div
+          role="status"
+          style={{
+            fontSize: 'var(--wa-type-meta)',
+            color: 'var(--wa-text)',
+            padding: '4px 10px',
+            borderRadius: 'var(--wa-radius-sm)',
+            background: 'var(--wa-surface-2)',
+            border: '1px solid var(--wa-border)',
+          }}
+        >
           Dry run: {dryRun.recipientCount} recipient{dryRun.recipientCount === 1 ? '' : 's'}
           {dryRun.subject ? <> · “{dryRun.subject}”</> : null}
           {dryRun.sampleRecipient ? <> · e.g. {dryRun.sampleRecipient.email}</> : null}
@@ -151,7 +161,14 @@ export function EmailCronRowActions({ id, name, enabled }: { id: string; name: s
       {notice ? (
         <span
           role={notice.ok ? 'status' : 'alert'}
-          style={{ fontSize: 'var(--wa-type-meta)', color: notice.ok ? 'var(--wa-muted)' : 'var(--wa-danger)' }}
+          style={{
+            fontSize: 'var(--wa-type-meta)',
+            fontWeight: 600,
+            padding: '3px 8px',
+            borderRadius: 'var(--wa-radius-sm)',
+            background: notice.ok ? 'var(--wa-success-soft)' : 'var(--wa-accent-soft)',
+            color: notice.ok ? 'var(--wa-success-dark)' : 'var(--wa-danger)',
+          }}
         >
           {notice.text}
         </span>

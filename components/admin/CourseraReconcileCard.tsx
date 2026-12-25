@@ -1,448 +1,381 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useMemo, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ArrowRight, RefreshCw } from 'lucide-react';
+import { DataTable, type Column } from '@/components/portal/kit/DataTable';
+import { FormField } from '@/components/portal/kit/FormField';
+import { KitTableToolbar } from '@/components/portal/kit/KitTableToolbar';
+import { KIT_TABLE_PAGE_SIZE } from '@/components/portal/kit/kitTableUrlState';
+import { StatusTag } from '@/components/portal/kit/StatusTag';
+import type { KitTone } from '@/components/portal/kit/tokens';
+import type { HealthRow, HealthStatus } from '@/lib/coursera/integrationHealth';
+import type { IntegrationReport } from '@/lib/coursera/integrationReport';
+import { fetchWithTimeout } from '@/lib/fetchWithTimeout';
+import styles from './CourseraReconcileCard.module.css';
 
-import DataTable from '@/components/portal/ui/DataTable';
-import PortalEmptyState from '@/components/portal/PortalEmptyState';
+const statuses = {
+  'missing-assignment': { label: 'Assignment missing', tone: 'warn' },
+  'course-mismatch': { label: 'Course mismatch', tone: 'alert' },
+  'sync-failed': { label: 'Sync failed', tone: 'danger' },
+  unverified: { label: 'Unverified', tone: 'muted' },
+  synced: { label: 'Fully synced', tone: 'ok' },
+} satisfies Record<HealthStatus, { label: string; tone: KitTone }>;
 
-type RowStatus = 'matched' | 'coursera-only' | 'wap-only' | 'wrong-course';
-
-type ReconcileRow = {
-  email: string;
-  fullName: string | null;
-  courseraExternalId: string | null;
-  wapUserId: string | null;
-  status: RowStatus;
-  detail?: string;
+const coverageNotice = {
+  complete: null,
+  partial: 'Coursera returned a partial roster. Missing records do not confirm a missing membership.',
+  failed: 'The Coursera check failed. Showing WorkforceAP records only.',
+  unavailable: 'Coursera membership checks are unavailable for this organization. Showing WorkforceAP records only.',
 };
 
-type ReconcileResponse = {
-  ranAt: string;
-  programId: string;
-  summary: {
-    courseraUsers: number;
-    wapUsers: number;
-    matched: number;
-    courseraOnly: number;
-    wapOnly: number;
-    wrongCourse: number;
-  };
-  rows: ReconcileRow[];
+const assignment = { assigned: 'Assigned', missing: 'No assignment', legacy: 'Legacy record only' };
+const membership = {
+  confirmed: 'Confirmed', missing: 'Not found in expected program', unknown: 'Unverified', conflict: 'Conflicting records',
+  listed: 'Listed · active status unknown', invited: 'Invited · not confirmed', inactive: 'Inactive',
 };
+const day = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' });
+const timestamp = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 
-type StatusFilter = 'all' | RowStatus;
-
-const tileStyle: React.CSSProperties = {
-  display: 'grid',
-  gap: '0.25rem',
-  padding: '0.85rem 1rem',
-  border: '1px solid var(--outline-variant)',
-  borderRadius: '0.75rem',
-  background: 'var(--surface-container-lowest)',
-  minWidth: 0,
-};
-
-const tileLabelStyle: React.CSSProperties = {
-  fontSize: '0.8125rem',
-  color: 'var(--color-on-surface-variant)',
-  letterSpacing: '0.02em',
-  textTransform: 'uppercase',
-};
-
-const tileValueStyle: React.CSSProperties = {
-  fontSize: '1.65rem',
-  fontWeight: 700,
-  fontVariantNumeric: 'tabular-nums',
-};
-
-const btnStyle: React.CSSProperties = {
-  padding: '0.55rem 0.95rem',
-  borderRadius: '0.6rem',
-  border: '1px solid var(--outline-variant)',
-  background: 'var(--primary)',
-  color: 'var(--on-primary)',
-  fontWeight: 600,
-  fontSize: '0.9rem',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-
-const btnSecondaryStyle: React.CSSProperties = {
-  ...btnStyle,
-  background: 'var(--surface-container)',
-  color: 'var(--color-on-surface)',
-};
-
-const btnDisabledStyle: React.CSSProperties = {
-  ...btnStyle,
-  opacity: 0.55,
-  cursor: 'not-allowed',
-};
-
-const filterPillStyle = (active: boolean): React.CSSProperties => ({
-  padding: '0.35rem 0.7rem',
-  borderRadius: '999px',
-  border: '1px solid var(--outline-variant)',
-  background: active ? 'var(--primary)' : 'transparent',
-  color: active ? 'var(--on-primary)' : 'var(--color-on-surface)',
-  fontSize: '0.8125rem',
-  fontWeight: 600,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-});
-
-function statusBadge(status: RowStatus) {
-  if (status === 'matched') return { text: 'matched', color: 'rgb(22, 163, 74)', bg: 'rgba(34, 197, 94, 0.15)' };
-  if (status === 'coursera-only') return { text: 'coursera only', color: 'rgb(180, 83, 9)', bg: 'rgba(251, 191, 36, 0.18)' };
-  if (status === 'wap-only') return { text: 'wap only', color: 'rgb(173, 44, 77)', bg: 'rgba(173, 44, 77, 0.15)' };
-  return { text: 'wrong course', color: 'rgb(190, 18, 60)', bg: 'rgba(244, 63, 94, 0.15)' };
+function Identity({ row }: { row: HealthRow }) {
+  return (
+    <div className={styles.identity}>
+      <strong title={row.fullName || row.email}>{row.fullName || row.email}</strong>
+      {row.fullName && <span className="wa-kit-meta" title={row.email}>{row.email}</span>}
+    </div>
+  );
 }
 
-type Props = {
-  /** Optional default Coursera program id. Falls back to the env-configured one. */
-  defaultProgramId?: string;
-};
-
-export default function CourseraReconcileCard({ defaultProgramId }: Props) {
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<ReconcileResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [addedUserIds, setAddedUserIds] = useState<Set<string>>(new Set());
-  const [addingEmail, setAddingEmail] = useState<string | null>(null);
-  const [addError, setAddError] = useState<string | null>(null);
-  const [programId, setProgramId] = useState<string>(defaultProgramId ?? '');
-
-  const runReconcile = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setAddError(null);
-    try {
-      const url = new URL('/api/admin/coursera/reconcile', window.location.origin);
-      if (programId.trim()) url.searchParams.set('programId', programId.trim());
-      const response = await fetch(url.toString(), { cache: 'no-store' });
-      if (!response.ok) {
-        const text = await response.text();
-        setError(`HTTP ${response.status}: ${text.slice(0, 240)}`);
-        return;
-      }
-      const json = (await response.json()) as ReconcileResponse;
-      setData(json);
-      // Default the in-card programId from the response so subsequent runs
-      // don't have to retype it.
-      if (!programId.trim() && json.programId) setProgramId(json.programId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Reconcile request failed');
-    } finally {
-      setLoading(false);
-    }
-  }, [programId]);
-
-  const handleAddToWap = useCallback(
-    async (row: ReconcileRow) => {
-      if (!data) return;
-      if (!row.courseraExternalId) {
-        setAddError(`No Coursera externalId for ${row.email}`);
-        return;
-      }
-      setAddingEmail(row.email);
-      setAddError(null);
-      try {
-        const response = await fetch('/api/admin/coursera/reconcile/add-to-wap', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: row.email,
-            fullName: row.fullName ?? undefined,
-            courseraExternalId: row.courseraExternalId,
-            programId: data.programId,
-          }),
-        });
-        const json = (await response.json().catch(() => ({}))) as {
-          ok?: boolean;
-          userId?: string;
-          error?: string;
-        };
-        if (!response.ok || !json.ok) {
-          setAddError(json.error ?? `HTTP ${response.status}`);
-          return;
-        }
-        // Optimistically mark the row as added — UI will refetch.
-        setAddedUserIds((prev) => {
-          const next = new Set(prev);
-          if (json.userId) next.add(json.userId);
-          next.add(row.email); // also key by email so the local check works pre-refetch
-          return next;
-        });
-        await runReconcile();
-      } catch (err) {
-        setAddError(err instanceof Error ? err.message : 'Add-to-WAP failed');
-      } finally {
-        setAddingEmail(null);
-      }
-    },
-    [data, runReconcile],
+function Progress({ row }: { row: HealthRow }) {
+  return (
+    <div>
+      <strong>{row.evidenceTruncated ? 'At least ' : ''}{row.completed} completed</strong>
+      <div className="wa-kit-meta wa-kit-table-cell--nowrap">{row.lastActivityAt ? `Active ${day.format(new Date(row.lastActivityAt))}` : 'No activity date'}</div>
+      {row.evidenceTruncated && <div className="wa-kit-meta">Partial history</div>}
+    </div>
   );
+}
 
-  const filteredRows = useMemo(() => {
-    if (!data) return [];
-    if (statusFilter === 'all') return data.rows;
-    return data.rows.filter((r) => r.status === statusFilter);
-  }, [data, statusFilter]);
+function Verdict({ row }: { row: HealthRow }) {
+  const { label, tone } = statuses[row.status];
+  return <StatusTag tone={tone}>{label}</StatusTag>;
+}
+
+function ReviewLink({ row }: { row: HealthRow }) {
+  return (
+    <Link
+      href={`/admin/members/${encodeURIComponent(row.userId)}`}
+      prefetch={false}
+      aria-label={`Review learner: ${row.fullName || row.email}`}
+      className={`wa-kit-focus ${styles.link}`}
+    >
+      Review learner <ArrowRight size={15} aria-hidden />
+    </Link>
+  );
+}
+
+function Evidence({ row }: { row: HealthRow }) {
+  return (
+    <div className={styles.evidence}>
+      <p>{row.reason}</p>
+      <dl className={styles.facts}>
+        <div><dt>Program assignment</dt><dd>{assignment[row.assignment]}</dd></div>
+        <div><dt>WorkforceAP approval</dt><dd>{row.approved ? 'Approved' : 'No approval recorded'}</dd></div>
+        <div><dt>Coursera membership</dt><dd>
+          {membership[row.membership]}{row.membershipSource === 'report' ? ' · enrollment report' : ''}
+        </dd></div>
+        <div><dt>Last progress sync</dt><dd>{row.lastSyncedAt ? timestamp.format(new Date(row.lastSyncedAt)) : 'No sync date'}</dd></div>
+      </dl>
+      <p><strong>Next step:</strong> <span>{row.nextStep}</span></p>
+    </div>
+  );
+}
+
+const columns: Column<HealthRow>[] = [
+  { key: 'identity', header: 'Learner', minWidth: '13rem', rowHeader: true, render: (row) => <Identity row={row} /> },
+  { key: 'program', header: 'Program', render: (row) => <div className={styles.program}>{row.program || assignment[row.assignment]}</div> },
+  { key: 'progress', header: 'Course progress', minWidth: '10rem', render: (row) => <Progress row={row} /> },
+  { key: 'status', header: 'Status', render: (row) => <Verdict row={row} /> },
+  { key: 'action', header: 'Action', render: (row) => <ReviewLink row={row} /> },
+];
+
+function MobileRecord({ row }: { row: HealthRow }) {
+  return (
+    <article className={styles.mobile}>
+      <Identity row={row} />
+      <Verdict row={row} />
+      <div>{row.program || assignment[row.assignment]}</div>
+      <Progress row={row} />
+      <details>
+        <summary className="wa-kit-focus">Evidence and next step</summary>
+        <Evidence row={row} />
+      </details>
+      <ReviewLink row={row} />
+    </article>
+  );
+}
+
+function LearnerResults({ rows }: { rows: HealthRow[] }) {
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<HealthStatus | 'all'>('all');
+  const [reason, setReason] = useState('');
+  const [page, setPage] = useState(1);
+  const query = search.trim().toLowerCase();
+  const hits = rows.filter((row) =>
+    !query || [row.fullName, row.email, row.program].some((text) => text?.toLowerCase().includes(query)),
+  );
+  const visible = filter === 'all' ? hits : hits.filter((row) => row.status === filter);
+  const reasons = new Map<string, number>();
+  if (filter === 'unverified') {
+    for (const row of visible) reasons.set(row.reason, (reasons.get(row.reason) ?? 0) + 1);
+  }
+  const filtered = reason ? visible.filter((row) => row.reason === reason) : visible;
+  const offset = (page - 1) * KIT_TABLE_PAGE_SIZE;
+
+  function selectView(view: typeof filter) {
+    setReason('');
+    setPage(1);
+    setFilter(view);
+  }
 
   return (
-    <div style={{ display: 'grid', gap: '0.85rem' }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
-        <button
-          type="button"
-          onClick={runReconcile}
-          disabled={loading}
-          style={loading ? btnDisabledStyle : btnStyle}
-        >
-          {loading ? 'Reconciling…' : 'Reconcile with Coursera'}
-        </button>
-        <input
-          type="text"
-          placeholder="Coursera program id"
-          aria-label="Coursera program id"
-          value={programId}
-          onChange={(e) => setProgramId(e.target.value)}
-          style={{
-            padding: '0.5rem 0.75rem',
-            borderRadius: '0.55rem',
-            border: '1px solid var(--outline-variant)',
-            background: 'var(--surface-container-lowest)',
-            color: 'var(--color-on-surface)',
-            fontSize: '0.85rem',
-            fontFamily: 'var(--font-mono, ui-monospace, monospace)',
-            minWidth: '14rem',
-          }}
-        />
-        {data && (
-          <span style={{ fontSize: '0.8125rem', color: 'var(--color-on-surface-variant)', marginLeft: 'auto' }}>
-            Last run {new Date(data.ranAt).toLocaleString()} · program <code>{data.programId}</code>
-          </span>
-        )}
-      </div>
-
-      {error && (
-        <div
-          role="alert"
-          style={{
-            padding: '0.75rem 1rem',
-            borderRadius: '0.6rem',
-            border: '1px solid rgba(239, 68, 68, 0.5)',
-            background: 'rgba(239, 68, 68, 0.06)',
-            color: 'rgb(190, 18, 60)',
-            fontSize: '0.9rem',
-          }}
-        >
-          <strong>Reconcile failed:</strong> {error}
-        </div>
-      )}
-
-      {addError && (
-        <div
-          role="alert"
-          style={{
-            padding: '0.6rem 0.9rem',
-            borderRadius: '0.6rem',
-            border: '1px solid rgba(239, 68, 68, 0.5)',
-            background: 'rgba(239, 68, 68, 0.06)',
-            color: 'rgb(190, 18, 60)',
-            fontSize: '0.85rem',
-          }}
-        >
-          <strong>Add to WorkforceAP failed:</strong> {addError}
-        </div>
-      )}
-
-      {data && (
-        <>
-          {/* Stat tiles */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-              gap: '0.5rem',
-            }}
-          >
-            <div style={tileStyle}>
-              <span style={tileLabelStyle}>Coursera roster</span>
-              <span style={tileValueStyle}>{data.summary.courseraUsers}</span>
-            </div>
-            <div style={tileStyle}>
-              <span style={tileLabelStyle}>WAP users</span>
-              <span style={tileValueStyle}>{data.summary.wapUsers}</span>
-            </div>
-            <div style={tileStyle}>
-              <span style={tileLabelStyle}>Matched</span>
-              <span style={{ ...tileValueStyle, color: 'rgb(22, 163, 74)' }}>{data.summary.matched}</span>
-            </div>
-            <div style={tileStyle}>
-              <span style={tileLabelStyle}>Coursera only</span>
-              <span style={{ ...tileValueStyle, color: 'rgb(180, 83, 9)' }}>{data.summary.courseraOnly}</span>
-            </div>
-            <div style={tileStyle}>
-              <span style={tileLabelStyle}>WAP only</span>
-              <span style={{ ...tileValueStyle, color: 'rgb(173, 44, 77)' }}>{data.summary.wapOnly}</span>
-            </div>
-            <div style={tileStyle}>
-              <span style={tileLabelStyle}>Wrong course</span>
-              <span style={{ ...tileValueStyle, color: 'rgb(190, 18, 60)' }}>{data.summary.wrongCourse}</span>
-            </div>
-          </div>
-
-          {/* Filter pills */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
-            {(
-              [
-                ['all', `All (${data.rows.length})`],
-                ['matched', `Matched (${data.summary.matched})`],
-                ['coursera-only', `Coursera only (${data.summary.courseraOnly})`],
-                ['wap-only', `WAP only (${data.summary.wapOnly})`],
-                ['wrong-course', `Wrong course (${data.summary.wrongCourse})`],
-              ] as Array<[StatusFilter, string]>
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setStatusFilter(key)}
-                style={filterPillStyle(statusFilter === key)}
-              >
-                {label}
-              </button>
+    <>
+      <KitTableToolbar
+        searchLabel="Search learners by name, email or program"
+        searchPlaceholder="Search learners"
+        searchValue={search}
+        onSearchChange={(value) => { setSearch(value); setReason(''); setPage(1); }}
+        viewsLabel="Filter by integration status"
+        views={[
+          { key: 'all', label: 'All', count: hits.length, active: filter === 'all', onSelect: () => selectView('all') },
+          ...(Object.keys(statuses) as HealthStatus[]).map((status) => ({
+            key: status, label: statuses[status].label, active: status === filter,
+            count: hits.filter((row) => row.status === status).length,
+            onSelect: () => selectView(status),
+          })),
+        ]}
+      />
+      {reasons.size > 0 && (
+        <FormField label="Reason for review">
+          <select className={`wa-kit-control ${styles.reasonFilter}`} value={reason}
+            onChange={(event) => { setReason(event.target.value); setPage(1); }}>
+            <option value="">All reasons ({visible.length})</option>
+            {[...reasons].sort((a, b) => b[1] - a[1]).map(([text, count]) => (
+              <option key={text} value={text}>{text} ({count})</option>
             ))}
-          </div>
+          </select>
+        </FormField>
+      )}
+      <DataTable
+        caption="Learner integration health"
+        columns={columns}
+        rows={filtered.slice(offset, offset + KIT_TABLE_PAGE_SIZE)}
+        rowKey={(row) => row.userId}
+        rowLabel={(row) => row.fullName || row.email}
+        renderSubRow={(row) => <Evidence row={row} />}
+        mobile="cards"
+        cardRender={(row) => <MobileRecord row={row} />}
+        density="compact"
+        scrollCue
+        stickyHeader
+        pagination={{ page, pageSize: KIT_TABLE_PAGE_SIZE, totalItems: filtered.length, onChange: setPage, label: 'Learner results pages' }}
+        empty={{
+          kind: 'filtered', title: 'No learners match your filters',
+          primaryAction: { label: 'Clear filters', onClick: () => { setSearch(''); selectView('all'); } },
+        }}
+      />
+    </>
+  );
+}
 
-          {/* Rows */}
-          {filteredRows.length === 0 ? (
-            <PortalEmptyState
-              title={
-                data.rows.length === 0
-                  ? 'No reconcile data'
-                  : `No ${statusFilter === 'all' ? '' : statusFilter} rows`
-              }
-              description={
-                data.rows.length === 0
-                  ? 'Click "Reconcile with Coursera" to fetch the latest roster.'
-                  : 'Switch filter to see other rows.'
-              }
-            />
-          ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <DataTable
-                density="compact"
-                scrollX={false}
-                rows={filteredRows}
-                rowKey={(row) => `${row.status}:${row.email}`}
-                columns={[
-                  {
-                    key: 'learner',
-                    header: 'Learner',
-                    cell: (row) => (
-                      <>
-                        <div style={{ fontWeight: 600 }}>{row.fullName || row.email}</div>
-                        <div style={{ fontSize: '0.8125rem', color: 'var(--color-on-surface-variant)' }}>
-                          {row.email}
-                        </div>
-                      </>
-                    ),
-                  },
-                  {
-                    key: 'status',
-                    header: 'Status',
-                    cell: (row) => {
-                      const badge = statusBadge(row.status);
-                      return (
-                        <span
-                          style={{
-                            fontSize: '0.8125rem',
-                            padding: '0.15rem 0.5rem',
-                            borderRadius: '0.5rem',
-                            background: badge.bg,
-                            color: badge.color,
-                            fontWeight: 600,
-                            textTransform: 'lowercase',
-                            letterSpacing: '0.02em',
-                          }}
-                        >
-                          {badge.text}
-                        </span>
-                      );
-                    },
-                  },
-                  {
-                    key: 'ids',
-                    header: 'IDs',
-                    cell: (row) => (
-                      <div style={{ fontSize: '0.8125rem', color: 'var(--color-on-surface-variant)', display: 'grid', gap: '0.15rem' }}>
-                        {row.courseraExternalId ? (
-                          <span>Coursera: <code>{row.courseraExternalId}</code></span>
-                        ) : null}
-                        {row.wapUserId ? (
-                          <span>WAP: <code>{row.wapUserId.slice(0, 8)}…</code></span>
-                        ) : null}
-                        {!row.courseraExternalId && !row.wapUserId ? <span>—</span> : null}
-                      </div>
-                    ),
-                  },
-                  {
-                    key: 'detail',
-                    header: 'Detail',
-                    cell: (row) => (
-                      <span style={{ fontSize: '0.82rem', color: 'var(--color-on-surface-variant)' }}>
-                        {row.detail ?? ''}
-                      </span>
-                    ),
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Action',
-                    cell: (row) => {
-                      if (row.status === 'coursera-only') {
-                        const alreadyAdded = addedUserIds.has(row.email);
-                        const isAdding = addingEmail === row.email;
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => handleAddToWap(row)}
-                            disabled={alreadyAdded || isAdding}
-                            style={
-                              alreadyAdded || isAdding
-                                ? btnDisabledStyle
-                                : { ...btnSecondaryStyle, padding: '0.4rem 0.7rem', fontSize: '0.8125rem' }
-                            }
-                          >
-                            {alreadyAdded ? 'Added' : isAdding ? 'Adding…' : 'Add to WorkforceAP'}
-                          </button>
-                        );
-                      }
-                      if (row.status === 'wrong-course' && row.wapUserId) {
-                        return (
-                          <Link
-                            href={`/admin/members/${row.wapUserId}`}
-                            style={{
-                              fontSize: '0.8125rem',
-                              fontWeight: 600,
-                              color: 'var(--color-on-surface)',
-                              textDecoration: 'underline',
-                            }}
-                          >
-                            Fix enrollment →
-                          </Link>
-                        );
-                      }
-                      return null;
-                    },
-                  },
-                ]}
-              />
-            </div>
+const failure = 'Could not check learners. Try again in a moment.';
+
+type UnlinkedReport = {
+  rows: { email: string; fullName: string | null }[];
+  total: number;
+  nextCursor: string | null;
+  programId: string;
+};
+
+/** Legacy super-admin tool only. Closing the disclosure clears the addresses. */
+export function UnlinkedCourseraAccounts() {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className={`wa-kit-card ${styles.unlinked}`} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="wa-kit-focus">Unlinked Coursera accounts</summary>
+      {open && <UnlinkedLookup />}
+    </details>
+  );
+}
+
+function UnlinkedLookup() {
+  const [programId, setProgramId] = useState('');
+  const [report, setReport] = useState<UnlinkedReport | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  async function lookup(cursor?: string) {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    const params = new URLSearchParams({ unlinked: '1', limit: '100' });
+    const program = cursor ? report?.programId : programId.trim();
+    if (program) params.set('programId', program);
+    if (cursor) params.set('cursor', cursor);
+    setReport(null);
+    setLoading(true);
+    setFailed(false);
+    try {
+      const data = await fetchWithTimeout(
+        `/api/admin/coursera/reconcile?${params}`,
+        { cache: 'no-store', signal: controller.signal },
+        30_000,
+        async (response): Promise<UnlinkedReport> => {
+          if (!response.ok) throw new Error();
+          return response.json();
+        },
+      );
+      if (!Array.isArray(data.rows) || typeof data.programId !== 'string') throw new Error();
+      if (!controller.signal.aborted) setReport(data);
+    } catch {
+      if (!controller.signal.aborted) setFailed(true);
+    } finally {
+      pending.current = null;
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }
+
+  const next = report?.nextCursor;
+  return (
+    <div className={styles.center} aria-busy={loading}>
+      <p>Review only. Use <a className="wa-kit-focus" href="#inspect-by-email">Inspect by email</a> to verify the identity and program before adding an account.</p>
+      <form className={styles.lookup} onSubmit={(event) => { event.preventDefault(); void lookup(); }}>
+        <FormField
+          label="Coursera program ID (optional)"
+          autoComplete="off"
+          disabled={loading}
+          value={programId}
+          maxLength={200}
+          pattern="[A-Za-z0-9_\-]+"
+          onChange={(event) => { setProgramId(event.target.value); setReport(null); setFailed(false); }}
+        />
+        <button type="submit" className="wa-kit-cta wa-kit-focus" disabled={loading}>
+          {loading ? 'Checking…' : 'Find unlinked accounts'}
+        </button>
+      </form>
+      {failed && <p role="alert">Could not check unlinked accounts. Check access and the program ID, then try again.</p>}
+      {report && (
+        <>
+          <p role="status">
+            {report.rows.length} of {report.total} unlinked accounts
+            {report.programId ? ` · Program ${report.programId}` : ''}
+          </p>
+          {report.rows.length > 0 && (
+            <ul className={styles.addresses}>
+              {report.rows.map((row) => (
+                <li key={row.email}>{row.fullName && <strong>{row.fullName} · </strong>}{row.email}</li>
+              ))}
+            </ul>
           )}
+          {next && <button type="button" className="wa-kit-cta wa-kit-cta--ghost wa-kit-focus" onClick={() => lookup(next)}>Next accounts</button>}
         </>
       )}
     </div>
+  );
+}
+
+export default function CourseraReconcileCard() {
+  const titleId = useId();
+  const [report, setReport] = useState<IntegrationReport | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pending = useRef<AbortController | null>(null);
+
+  useEffect(() => () => pending.current?.abort(), []);
+
+  async function check(cursor?: string) {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setLoading(true);
+    setError(null);
+    setReport(null);
+    const params = new URLSearchParams({ limit: '1000' });
+    if (cursor) params.set('cursor', cursor);
+    try {
+      await fetchWithTimeout(
+        `/api/admin/coursera/reconcile?${params}`,
+        { cache: 'no-store', signal: controller.signal },
+        30_000,
+        async (response) => {
+          if (response.status === 401 || response.status === 403) {
+            setError(response.status === 401 ? 'Sign in again to check learners.' : 'You need admin access to check learners.');
+            return;
+          }
+          if (!response.ok && response.status !== 502) throw new Error();
+          const result: IntegrationReport = await response.json();
+          if (!Array.isArray(result.rows) || !Number.isFinite(Date.parse(result.ranAt))
+            || !Object.hasOwn(coverageNotice, result.coverage)
+            || (!response.ok && result.coverage !== 'failed')) throw new Error();
+          if (!controller.signal.aborted) setReport(result);
+        },
+      );
+    } catch {
+      if (!controller.signal.aborted) setError(failure);
+    } finally {
+      pending.current = null;
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }
+
+  const nextCursor = report?.nextCursor;
+  const notice = report && coverageNotice[report.coverage];
+  const retry = error || report?.coverage === 'failed';
+  const synced = report?.rows.filter((row) => row.status === 'synced').length ?? 0;
+  return (
+    <section className={styles.center} aria-labelledby={titleId} aria-busy={loading}>
+      <div className={styles.top}>
+        <div>
+          <h2 id={titleId}>Integration Health Center</h2>
+          <p className="wa-kit-meta">
+            {report
+              ? `Report generated ${timestamp.format(new Date(report.ranAt))}${report.coverage === 'complete' ? ' · Coursera roster checked' : ''}`
+              : 'Compare program assignments, Coursera membership and course progress.'}
+          </p>
+        </div>
+        <button type="button" className="wa-kit-cta wa-kit-focus" disabled={loading} onClick={() => check()}>
+          <RefreshCw size={16} aria-hidden />
+          {loading ? 'Checking learners…' : retry ? 'Try again' : report ? 'Check again' : 'Check learners'}
+        </button>
+      </div>
+      {error && <p className="wa-kit-table-notice" role="alert">{error}</p>}
+      {notice && <p className="wa-kit-table-notice" role="alert">{notice}</p>}
+      {report && (
+        <>
+          <div role="status">
+            {report.truncated || report.rows.length < report.total ? (
+              <p>This batch shows {report.rows.length} of {report.total} learners. Counts and filters apply to this batch.</p>
+            ) : null}
+            {report.rows.length > 0 ? (
+              <strong>{report.rows.length - synced} for review · {synced} fully synced</strong>
+            ) : 'No WorkforceAP learners to display.'}
+          </div>
+          {report.rows.length > 0 && <LearnerResults rows={report.rows} />}
+          {nextCursor && (
+            <button type="button" className="wa-kit-cta wa-kit-cta--ghost wa-kit-focus" onClick={() => check(nextCursor)}>
+              Next batch
+            </button>
+          )}
+        </>
+      )}
+      <div className="wa-kit-meta">
+        Missing an account?{' '}
+        <Link prefetch={false} className={`wa-kit-focus ${styles.link}`} href="/admin/coursera?ui=legacy#inspect-by-email">
+          Inspect by email
+        </Link>
+      </div>
+    </section>
   );
 }

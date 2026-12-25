@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Building2, Plus } from 'lucide-react';
 import {
@@ -7,9 +8,11 @@ import {
   PageOpener,
   KpiStrip,
   KitEmptyState,
+  FormField,
   colorVar,
   type KpiItem,
 } from '@/components/portal/kit';
+import { KitTablePager } from '@/components/portal/kit/KitTableShell';
 import { Token, type TokenColor } from '@astryxdesign/core/Token';
 import { ClickableCard } from '@astryxdesign/core/ClickableCard';
 import { EMPLOYERS_DIRECTORY_EMPTY } from '@/lib/admin/directoryEmptyState';
@@ -174,6 +177,22 @@ export function EmployersDirectoryKit({
   totalHires,
   activePartners,
 }: EmployersDirectoryKitProps) {
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const DIRECTORY_PAGE_SIZE = 12;
+
+  const filteredEmployers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return employers;
+    return employers.filter((e) => `${e.name} ${e.industry} ${e.status}`.toLowerCase().includes(q));
+  }, [employers, search]);
+
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filteredEmployers.length / DIRECTORY_PAGE_SIZE)));
+  const pagedEmployers = filteredEmployers.slice(
+    (safePage - 1) * DIRECTORY_PAGE_SIZE,
+    safePage * DIRECTORY_PAGE_SIZE,
+  );
+
   const partners = totalPartners ?? employers.length;
   const openRoles = totalOpenRoles ?? employers.reduce((sum, e) => sum + e.openRoles, 0);
   const hires = totalHires ?? employers.reduce((sum, e) => sum + e.hires, 0);
@@ -203,12 +222,49 @@ export function EmployersDirectoryKit({
         <KpiStrip items={kpis} cols={4} />
       </div>
 
-      {employers.length > 0 ? (
-        <div className="wa-grid wa-grid-cols-1 md:wa-grid-cols-2 lg:wa-grid-cols-3 wa-gap-4">
-          {employers.map((card, index) => (
-            <EmployerTile key={card.id} card={card} index={index} />
-          ))}
+      {employers.length > 4 ? (
+        <div className="wa-mb-4" style={{ maxWidth: 28 * 16 }}>
+          <FormField
+            label="Search employers"
+            type="search"
+            placeholder="Company name or industry…"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPage(1);
+            }}
+          />
         </div>
+      ) : null}
+
+      {employers.length > 0 ? (
+        filteredEmployers.length > 0 ? (
+          <div data-kit-list="" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="wa-grid wa-grid-cols-1 md:wa-grid-cols-2 lg:wa-grid-cols-3 wa-gap-4">
+              {pagedEmployers.map((card, index) => (
+                <EmployerTile key={card.id} card={card} index={index} />
+              ))}
+            </div>
+            <KitTablePager
+              pagination={{
+                page: safePage,
+                pageSize: DIRECTORY_PAGE_SIZE,
+                totalItems: filteredEmployers.length,
+                onChange: setPage,
+                label: 'Employers directory pagination',
+              }}
+            />
+          </div>
+        ) : (
+          <div className="wa-kit-card">
+            <KitEmptyState
+              kind="filtered"
+              title="No matching employers"
+              description="Clear the search filter to view all employer partners."
+              primaryAction={{ label: 'Clear search', onClick: () => { setSearch(''); setPage(1); } }}
+            />
+          </div>
+        )
       ) : (
         <div className="wa-kit-card">
           <KitEmptyState

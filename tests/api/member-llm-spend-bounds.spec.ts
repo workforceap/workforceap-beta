@@ -80,6 +80,7 @@ vi.mock('@/lib/db/prisma', () => ({
       update: vi.fn(async ({ data }: { data: { description: string } }) => ({ id: 'goal-1', description: data.description })),
     },
     memberEvent: { findFirst: vi.fn(async () => null) },
+    aIToolResult: { findFirst: vi.fn(async () => null) },
   },
 }));
 
@@ -122,17 +123,17 @@ const coachRoutes = [
   {
     name: 'career-business-coach/completion',
     call: () => coachCompletionPOST(jsonRequest('/api/member/career-business-coach/completion', { transcript })),
-    expectedBody: { ok: true },
+    expectedBody: { ok: true, saved: true },
   },
   {
     name: 'resume-coach/parse-suggestions',
     call: () => parseSuggestionsPOST(jsonRequest('/api/member/resume-coach/parse-suggestions', { transcript })),
-    expectedBody: { suggestions: [{ suggested: 'Led a team of 4', context: 'Shows leadership' }] },
+    expectedBody: { suggestions: [{ suggested: 'Led a team of 4', context: 'Shows leadership' }], saved: true },
   },
   {
     name: 'voice-interview/transcript',
     call: () => voiceTranscriptPOST(jsonRequest('/api/member/voice-interview/transcript', { transcript, sessionId: 's-1' })),
-    expectedBody: { ok: true },
+    expectedBody: { ok: true, saved: true },
   },
 ];
 

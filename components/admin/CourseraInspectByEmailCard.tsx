@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useState } from 'react';
+import { formatProgressPercent } from '@/lib/coursera/inspectProgress';
+import type { XapiReview } from '@/lib/coursera/xapiReview';
 import DataTable, { type DataTableColumn } from '@/components/portal/ui/DataTable';
 
 type InspectResponse = {
@@ -19,6 +21,7 @@ type InspectResponse = {
       lastActivityAt: string | null;
     }>;
   };
+  mappingUnavailable: boolean;
   identityMappings: Array<{
     id: string;
     courseraEmail: string | null;
@@ -29,7 +32,7 @@ type InspectResponse = {
     lastSeenAt: string | null;
   }>;
   coursera: {
-    foundInRoster: boolean;
+    foundInRoster: boolean | null;
     rosterEntry: {
       externalId: string;
       fullName: string;
@@ -47,7 +50,7 @@ type InspectResponse = {
       programId: string;
       courseId: string;
       collectionName: string;
-      overallProgress: number;
+      overallProgress: number | null;
       approxTotalLearningHrs: number;
       lastActivityAt: string | null;
     }>;
@@ -55,7 +58,8 @@ type InspectResponse = {
   xapiActivity: {
     statementCount: number;
     latestStatementAt: string | null;
-    unprocessedCount: number;
+    unprocessedCount: number | null;
+    review: XapiReview | null;
   };
   diagnosis: string[];
 };
@@ -298,15 +302,13 @@ export default function CourseraInspectByEmailCard() {
       !data.wap.userId,
   );
 
-  // The "Sync from Coursera" inline action handles the inverse case: WAP
-  // already knows the user and Coursera also has them, but either xAPI
-  // statements are stuck unprocessed or the WAP enrollment row was never
-  // seeded so the dashboard shows 0%.
+  // A review flag alone does not mean a statement still needs processing.
+  const review = data?.xapiActivity.review;
   const showSyncAction = Boolean(
     data &&
       data.wap.userId &&
       data.coursera.foundInRoster &&
-      (data.xapiActivity.unprocessedCount > 0 || !data.wap.isMember),
+      ((review?.pending ?? 0) > 0 || !data.wap.isMember),
   );
 
   return (
@@ -470,7 +472,7 @@ export default function CourseraInspectByEmailCard() {
                 />
               ) : (
                 <div style={{ fontSize: '0.85rem', color: 'var(--color-on-surface-variant)' }}>
-                  No mapping rows.
+                  {data.mappingUnavailable ? 'Identity mappings unavailable.' : 'No mapping rows.'}
                 </div>
               )}
             </div>
@@ -479,7 +481,7 @@ export default function CourseraInspectByEmailCard() {
             <div style={cardStyle}>
               <span style={cardTitleStyle}>Coursera</span>
               <div style={{ fontSize: '0.85rem', display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-                In roster: <YesNo value={data.coursera.foundInRoster} />
+                In roster: {data.coursera.foundInRoster == null ? 'unavailable' : <YesNo value={data.coursera.foundInRoster} />}
               </div>
               {data.coursera.rosterEntry ? (
                 <>
@@ -508,9 +510,7 @@ export default function CourseraInspectByEmailCard() {
                     {data.coursera.enrollmentReports.slice(0, 6).map((r, idx) => (
                       <li key={`${r.programId}:${r.contentId}:${idx}`}>
                         {r.contentType ?? 'COURSE'} ·{' '}
-                        {typeof r.overallProgress === 'number'
-                          ? `${Math.round(r.overallProgress * 100)}%`
-                          : '—'}
+                        {formatProgressPercent(r.overallProgress)}
                         {r.isCompleted ? ' ✓' : ''}
                       </li>
                     ))}
@@ -533,7 +533,7 @@ export default function CourseraInspectByEmailCard() {
                   >
                     {data.coursera.gradebookReports.slice(0, 6).map((r, idx) => (
                       <li key={`${r.programId}:${r.courseId}:${idx}`}>
-                        {r.collectionName || r.courseId} · {Math.round(r.overallProgress * 100)}% ·{' '}
+                        {r.collectionName || r.courseId} · {formatProgressPercent(r.overallProgress)} ·{' '}
                         {r.approxTotalLearningHrs.toFixed(1)}h
                       </li>
                     ))}
@@ -552,9 +552,26 @@ export default function CourseraInspectByEmailCard() {
               <div style={{ fontSize: '0.85rem' }}>
                 Latest: {fmt(data.xapiActivity.latestStatementAt)}
               </div>
-              <div style={{ fontSize: '0.85rem' }}>
-                Unprocessed: <strong>{data.xapiActivity.unprocessedCount}</strong>
-              </div>
+              {review ? (
+                <div style={{ fontSize: '0.85rem' }}>
+                  <strong>{review.total} flagged events</strong>
+                  <div>
+                    {review.pending} pending · {review.processed} already processed
+                    {review.unknown > 0 && ` · ${review.unknown} unknown`}
+                  </div>
+                  {review.total > 0 && (
+                    <>
+                      <div>
+                        Unresolved course: {review.unresolvedCourse} · Unmatched: {review.unmatched} ·
+                        {' '}Received: {review.received} · Errors: {review.errors}
+                      </div>
+                      <div>Processing does not confirm course credit.</div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div style={{ fontSize: '0.85rem' }}>xAPI event review unavailable.</div>
+              )}
             </div>
           </div>
 

@@ -62,12 +62,11 @@ vi.mock('@/lib/partner/referralBundle', () => ({
 
 vi.mock('@/lib/partner/partnerPayout', () => ({
   getPartnerPlacementPayoutUsd: vi.fn(() => 500),
-  buildPartnerPayoutIdempotencyKey: vi.fn((partnerId: string, placementId: string) =>
-    `partner-payout:${partnerId}:${placementId}`
-  ),
+  buildPartnerPayoutIdempotencyKey: vi.fn((placementId: string) => `partner-payout:${placementId}`),
 }));
 
-vi.mock('@/lib/stripe/connect', () => ({
+vi.mock('@/lib/stripe/connect', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/stripe/connect')>()),
   createPayoutTransfer: vi.fn(),
   findExistingPayoutTransfer: vi.fn(async () => null),
 }));
@@ -607,7 +606,7 @@ describe('POST /api/partner/payout', () => {
       50000,
       'acct_test',
       { partnerId: UUIDS.partner, placementId: UUIDS.placement, triggeredBy: UUIDS.user },
-      `partner-payout:${UUIDS.partner}:${UUIDS.placement}`
+      `partner-payout:${UUIDS.placement}`
     );
     expect(prisma.memberEvent.create).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -46,11 +46,11 @@ async function fixture(run: (tx: Prisma.TransactionClient) => Promise<void>) {
   await client.$transaction(async (tx) => {
     await tx.$executeRaw`SET LOCAL TIME ZONE 'UTC'`;
     await tx.$executeRaw`CREATE TEMP TABLE users (id text PRIMARY KEY, organization_id text, email text, enrolled_program text, enrolled_at timestamp, deleted_at timestamp, member_status text DEFAULT 'active', assessment_completed boolean DEFAULT false) ON COMMIT DROP`;
-    await tx.$executeRaw`CREATE TEMP TABLE course_enrollments (user_id text, program_slug text, curriculum_version text, is_primary boolean, enrolled_at timestamp) ON COMMIT DROP`;
+    await tx.$executeRaw`CREATE TEMP TABLE course_enrollments (user_id text, program_slug text, curriculum_version text, is_primary boolean, enrolled_at timestamp, organization_id text DEFAULT 'org-a') ON COMMIT DROP`;
     await tx.$executeRaw`CREATE TEMP TABLE profiles (user_id text, role text) ON COMMIT DROP`;
     await tx.$executeRaw`CREATE TEMP TABLE roles (id text, name text) ON COMMIT DROP`;
     await tx.$executeRaw`CREATE TEMP TABLE user_roles (user_id text, role_id text) ON COMMIT DROP`;
-    await tx.$executeRaw`CREATE TEMP TABLE placement_records (id text, user_id text, placed_at timestamp, program_slug text, salary_offered integer) ON COMMIT DROP`;
+    await tx.$executeRaw`CREATE TEMP TABLE placement_records (id text, user_id text, placed_at timestamp, program_slug text, salary_offered integer, start_date_verified boolean NOT NULL DEFAULT false) ON COMMIT DROP`;
     await tx.$executeRaw`CREATE TEMP TABLE member_program_progress (user_id text, program_slug text, courses_completed integer, average_percent integer) ON COMMIT DROP`;
     await tx.$executeRaw`CREATE TEMP TABLE member_events (user_id text, created_at timestamp, event_name text) ON COMMIT DROP`;
     await tx.$executeRaw`CREATE TEMP TABLE user_certifications (user_id text, status text) ON COMMIT DROP`;
@@ -83,10 +83,19 @@ describe.skipIf(process.env.TEST_REAL_DB?.trim() !== '1')('confirmed assignment 
       else expect(result, row.id).toEqual({ user_id: row.id, program_slug: expected.programSlug, curriculum_version: expected.curriculumVersion, enrolled_at: expected.enrolledAt });
     }
     expect(actual).toHaveLength(7);
-    await tx.$executeRaw`INSERT INTO users (id,enrolled_program,enrolled_at) VALUES ('date-fallback', 'comptia-a-plus', ${LEGACY})`;
+    await tx.$executeRaw`INSERT INTO users (id,organization_id,enrolled_program,enrolled_at) VALUES ('date-fallback', 'org-a', 'comptia-a-plus', ${LEGACY})`;
     await tx.$executeRaw`INSERT INTO course_enrollments VALUES ('date-fallback', ${PROGRAM}, 'legacy-v1', false, NULL)`;
     const [fallback] = await tx.$queryRaw<Array<{ enrolled_at: Date }>>`SELECT * FROM (${confirmedCurrentProgramAssignmentsSql()}) assignments WHERE user_id = 'date-fallback'`;
     expect(fallback.enrolled_at).toEqual(LEGACY);
+  }));
+
+  it('ignores former organization primaries without reviving a stale legacy pointer', async () => fixture(async (tx) => {
+    await tx.$executeRaw`UPDATE course_enrollments SET organization_id = 'org-b'
+      WHERE user_id IN ('alias-match', 'primary-wins') AND is_primary = (user_id = 'primary-wins')`;
+    const actual = await tx.$queryRaw<Array<{ user_id: string; program_slug: string }>>`
+      SELECT user_id, program_slug FROM (${confirmedCurrentProgramAssignmentsSql()}) a
+      WHERE user_id IN ('alias-match', 'primary-wins')`;
+    expect(actual).toEqual([{ user_id: 'primary-wins', program_slug: 'other' }]);
   }));
 
   it('keeps tenant, deleted, staff and fixture exclusions outside the assignment relation', async () => fixture(async (tx) => {
@@ -98,7 +107,7 @@ describe.skipIf(process.env.TEST_REAL_DB?.trim() !== '1')('confirmed assignment 
     ] as const) {
       await tx.$executeRaw`INSERT INTO users (id,organization_id,email,enrolled_program,enrolled_at,deleted_at) VALUES (${id}, ${organization}, ${email}, NULL, NULL, ${deleted ? SAVED : null})`;
       await tx.$executeRaw`INSERT INTO profiles VALUES (${id}, ${role})`;
-      await tx.$executeRaw`INSERT INTO course_enrollments VALUES (${id}, ${PROGRAM}, 'legacy-v1', true, ${SAVED})`;
+      await tx.$executeRaw`INSERT INTO course_enrollments VALUES (${id}, ${PROGRAM}, 'legacy-v1', true, ${SAVED}, ${organization})`;
     }
     const rows = await tx.$queryRaw<Array<{ id: string; program: string }>>`
       WITH current_assignments AS (${confirmedCurrentProgramAssignmentsSql()})
@@ -125,7 +134,7 @@ describe.skipIf(process.env.TEST_REAL_DB?.trim() !== '1')('confirmed assignment 
     for (const [id, organization, primary] of [['complete', 'org-a', true], ['complete-history', 'org-a', false], ['other-org-complete', 'org-b', true]] as const) {
       await tx.$executeRaw`INSERT INTO users (id,organization_id,email) VALUES (${id}, ${organization}, ${`${id}@learners.invalid`})`;
       await tx.$executeRaw`INSERT INTO profiles VALUES (${id}, 'member')`;
-      await tx.$executeRaw`INSERT INTO course_enrollments VALUES (${id}, ${ux}, '2026-approved-v2', ${primary}, ${SAVED})`;
+      await tx.$executeRaw`INSERT INTO course_enrollments VALUES (${id}, ${ux}, '2026-approved-v2', ${primary}, ${SAVED}, ${organization})`;
       await tx.$executeRaw`INSERT INTO member_program_progress VALUES (${id}, ${ux}, 8, 100)`;
     }
     const current = await getAnalyticsOverview('org-a');

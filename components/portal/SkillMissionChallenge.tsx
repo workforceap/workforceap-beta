@@ -2,8 +2,9 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import Link from 'next/link';
 import { useTranslations } from 'next-intl';
-import { requestFailureMessage } from '@/lib/http/requestFailureCopy';
+import { requestFailureMessage, isConnectionFailure } from '@/lib/http/requestFailureCopy';
 import { cx, useAnnounce, useFocusTrap } from '@/components/portal/kit';
 import {
   X,
@@ -44,8 +45,64 @@ type QuizCheckResponse = {
   explanation: string;
 };
 
+type QuizCheckErrorPayload = {
+  ok?: false;
+  error?: string;
+  code?: string;
+};
+
+type QuizCheckErrorState = {
+  message: string;
+  code: string | null;
+  retryable: boolean;
+  selectedIndex: number;
+};
+
+const DRAFT_STORAGE_PREFIX = 'skill-mission-draft:';
+
+function readSavedDraft(missionKey: string): string {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage.getItem(`${DRAFT_STORAGE_PREFIX}${missionKey}`) ?? '' : '';
+  } catch {
+    return '';
+  }
+}
+
+function writeSavedDraft(missionKey: string, value: string): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (value) window.sessionStorage.setItem(`${DRAFT_STORAGE_PREFIX}${missionKey}`, value);
+    else window.sessionStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${missionKey}`);
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
+const NON_RETRYABLE_CODES = new Set([
+  'unauthorized',
+  'not_enrolled',
+  'course_incomplete',
+  'mission_not_found',
+  'curriculum_version_mismatch',
+  'invalid_request',
+  'attempt_cap',
+]);
+
+function missionFailureCode(status: number, code?: string): string | null {
+  if (status === 401) return 'unauthorized';
+  if (status === 409) return 'curriculum_version_mismatch';
+  if (status >= 500) {
+    return code === 'save_failed' || code === 'coach_unavailable' || code === 'server_error' ? code : null;
+  }
+  if (status === 429) return code === 'attempt_cap' ? code : 'rate_limited';
+  if (status === 403) return code === 'course_incomplete' || code === 'not_enrolled' ? code : null;
+  if (status === 404) return 'mission_not_found';
+  return status === 400 && code === 'invalid_request' ? code : null;
+}
+
 type SkillMissionSummaryItem = {
   key: string;
+  draftOwnerId?: string;
   courseSlug: string;
   programSlug: string;
   programTitle: string;
@@ -93,6 +150,8 @@ type Props = {
   mission: SkillMissionSummaryItem;
   onClose: () => void;
   onComplete: (result: MissionEvalResponse & { ok: true }) => void;
+  /** Optional refresh hook for stale-curriculum recovery (falls back to page reload). */
+  onRefresh?: () => void;
   /** Proofs: skip quiz-check / evaluate POSTs and stay local. */
   preview?: boolean;
   /** Proofs: open a later phase without walking the quiz. */
@@ -239,23 +298,26 @@ function PhaseQuiz({
   mission,
   onFinish,
   onClose,
+  onRefresh,
   preview = false,
   onDirty,
 }: {
   mission: SkillMissionSummaryItem;
   onFinish: (answers: QuizAnswer[]) => void;
   onClose: () => void;
+  onRefresh: () => void;
   preview?: boolean;
   onDirty: () => void;
 }) {
   const t = useTranslations('skillMissions');
+  const tCommon = useTranslations('common');
   const questions = mission.quizQuestions.slice(0, 3);
   const [currentQ, setCurrentQ] = useState(0);
   const [answers, setAnswers] = useState<QuizAnswer[]>([]);
   const [selectedThisQ, setSelectedThisQ] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<QuizCheckResponse | null>(null);
   const [checking, setChecking] = useState(false);
-  const [checkError, setCheckError] = useState<string | null>(null);
+  const [checkError, setCheckError] = useState<QuizCheckErrorState | null>(null);
 
   const question = questions[currentQ];
   const questionMounted = useRef(false);
@@ -271,7 +333,7 @@ function PhaseQuiz({
   const isLast = currentQ === questions.length - 1;
 
   async function handleSelect(idx: number) {
-    if (selectedThisQ !== null || checking) return;
+    if (isAnswered || checking) return;
     onDirty();
     setSelectedThisQ(idx);
     setChecking(true);
@@ -306,16 +368,39 @@ function PhaseQuiz({
           }),
         },
       );
-      if (!res.ok) throw new Error('check failed');
+      if (!res.ok) {
+        let payload: QuizCheckErrorPayload = {};
+        try {
+          payload = (await res.json()) as QuizCheckErrorPayload;
+        } catch {
+          payload = {};
+        }
+        const code = missionFailureCode(res.status, payload?.code);
+        const translatedKey = code ? `challenge.errors.${code}` : null;
+        const message = translatedKey && t.has(translatedKey)
+          ? t(translatedKey)
+          : res.status < 500 && typeof payload?.error === 'string' && payload.error.trim()
+            ? payload.error.trim()
+            : t('challenge.checkError');
+        const retryable = !code || !NON_RETRYABLE_CODES.has(code);
+        setCheckError({ message, code, retryable, selectedIndex: idx });
+        return;
+      }
       const data = (await res.json()) as QuizCheckResponse;
+      if (typeof data?.correct !== 'boolean' || typeof data.explanation !== 'string' ||
+          !Number.isInteger(data.correctIndex) || data.correctIndex < 0 || data.correctIndex >= questions[currentQ].options.length) {
+        throw new Error('Incomplete quiz feedback');
+      }
       setFeedback(data);
       setAnswers((prev) => [
         ...prev,
         { questionIndex: currentQ, selectedIndex: idx, correct: data.correct },
       ]);
-    } catch {
-      setSelectedThisQ(null);
-      setCheckError(t('challenge.checkError'));
+    } catch (err) {
+      const message = isConnectionFailure(err)
+        ? tCommon('connectionError')
+        : t('challenge.checkError');
+      setCheckError({ message, code: null, retryable: true, selectedIndex: idx });
     } finally {
       setChecking(false);
     }
@@ -328,17 +413,21 @@ function PhaseQuiz({
       setCurrentQ((q) => q + 1);
       setSelectedThisQ(null);
       setFeedback(null);
+      setCheckError(null);
     }
   }
 
   // The option the member just chose is disabled while it is checked, which drops focus to
   // <body>. Land on the explanation when it arrives (the next Tab reaches "Next"), or back on
-  // the options when the check failed, so the keyboard never ends up behind the dialog.
+  // the selected option when the check failed, so the keyboard never ends up behind the dialog.
   useEffect(() => {
     if (feedback) feedbackRef.current?.focus();
   }, [feedback]);
   useEffect(() => {
-    if (checkError) optionsRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    if (!checkError) return;
+    const buttons = optionsRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
+    if (!buttons || buttons.length === 0) return;
+    (buttons[checkError.selectedIndex] ?? buttons[0])?.focus();
   }, [checkError]);
 
   return (
@@ -381,6 +470,8 @@ function PhaseQuiz({
               type="button"
               onClick={() => void handleSelect(idx)}
               disabled={isAnswered || checking}
+              aria-pressed={isSelected}
+              aria-busy={checking && isSelected}
               data-state={state}
               className={cx('wa-kit-focus', styles.option)}
             >
@@ -406,9 +497,31 @@ function PhaseQuiz({
       {/* Checking / error states */}
       {checking && <p className={styles.status}>{t('challenge.checking')}</p>}
       {checkError && (
-        <p role="alert" className={cx(styles.error)}>
-          {checkError}
-        </p>
+        <div role="alert" className={cx(styles.error)}>
+          <p style={{ margin: 0 }}>{checkError.message}</p>
+          {checkError.code === 'curriculum_version_mismatch' || checkError.code === 'unauthorized' || checkError.retryable ? (
+            <div className={styles.errorActions}>
+              {checkError.code === 'curriculum_version_mismatch' ? (
+                <button type="button" className={ghostCtaClass} onClick={onRefresh}>
+                  {t('challenge.reloadMission')}
+                </button>
+              ) : checkError.code === 'unauthorized' ? (
+                <Link href="/login?redirectTo=/dashboard/missions" className={ghostCtaClass}>
+                  {t('challenge.signInAgain')}
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  className={ghostCtaClass}
+                  onClick={() => void handleSelect(checkError.selectedIndex)}
+                  disabled={checking}
+                >
+                  {t('challenge.retryCheck')}
+                </button>
+              )}
+            </div>
+          ) : null}
+        </div>
       )}
 
       {/* Explanation */}
@@ -445,6 +558,7 @@ function PhaseScenario({
   onSubmit,
   onBack,
   onClose,
+  onRefresh,
   onDirty,
   initialResponse,
   onResponseChange,
@@ -454,6 +568,7 @@ function PhaseScenario({
   onSubmit: (response: string) => Promise<void>;
   onBack: () => void;
   onClose: () => void;
+  onRefresh: () => void;
   onDirty: () => void;
   initialResponse: string;
   onResponseChange: (response: string) => void;
@@ -461,6 +576,16 @@ function PhaseScenario({
   const [response, setResponse] = useState(initialResponse);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [coachHint, setCoachHint] = useState<{
+    hint: string;
+    focusSkills: string[];
+    checklist: string[];
+    remainingHintsToday: number;
+    generatedBy: 'ai' | 'template';
+  } | null>(null);
+  const [hintLoading, setHintLoading] = useState(false);
+  const [hintError, setHintError] = useState<string | null>(null);
   const submitting = useRef(false);
   const errorRef = useRef<HTMLDivElement>(null);
   const t = useTranslations('skillMissions');
@@ -474,15 +599,66 @@ function PhaseScenario({
   const correctCount = quizAnswers.filter((a) => a.correct).length;
   const canSubmit = charCount >= MIN_RESPONSE_CHARS;
 
+  async function handleRequestHint() {
+    if (hintLoading) return;
+    setHintLoading(true);
+    setHintError(null);
+    try {
+      const res = await fetch(`/api/skill-missions/${encodeURIComponent(mission.courseSlug)}/hint`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          missionKey: mission.key,
+          scenarioDraft: response.slice(0, 4_000),
+        }),
+      });
+      const payload = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        hint?: string;
+        focusSkills?: string[];
+        checklist?: string[];
+        remainingHintsToday?: number;
+        generatedBy?: 'ai' | 'template';
+        error?: string;
+      } | null;
+      if (!res.ok || !payload?.ok || !payload.hint) {
+        setHintError(payload?.error ?? 'Could not load a coaching hint right now.');
+        return;
+      }
+      setCoachHint({
+        hint: payload.hint,
+        focusSkills: Array.isArray(payload.focusSkills) ? payload.focusSkills : [],
+        checklist: Array.isArray(payload.checklist) ? payload.checklist : [],
+        remainingHintsToday: typeof payload.remainingHintsToday === 'number' ? payload.remainingHintsToday : 0,
+        generatedBy: payload.generatedBy === 'ai' ? 'ai' : 'template',
+      });
+    } catch (err) {
+      setHintError(
+        requestFailureMessage(
+          err,
+          { connection: tCommon('connectionError'), fallback: 'Could not load a coaching hint right now.' },
+          'skill-mission-hint',
+        ),
+      );
+    } finally {
+      setHintLoading(false);
+    }
+  }
+
   async function handleSubmit() {
     // A ref, not state: a second click in the same tick must not send a second request.
     if (!canSubmit || submitting.current) return;
     submitting.current = true;
     setLoading(true);
     setError(null);
+    setErrorCode(null);
     try {
       await onSubmit(response);
     } catch (err) {
+      const code = err instanceof Error && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : null;
+      setErrorCode(code);
       setError(
         requestFailureMessage(
           err,
@@ -554,9 +730,87 @@ function PhaseScenario({
         <strong>{t('challenge.tip')}</strong> {mission.evidenceHint}
       </div>
 
+      {/* Optional adaptive pre-submission coaching hint */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={ghostCtaClass}
+            onClick={handleRequestHint}
+            disabled={hintLoading || loading}
+            aria-busy={hintLoading}
+            style={{ fontSize: 13 }}
+          >
+            <Lightbulb size={14} aria-hidden="true" style={{ marginRight: 6 }} />
+            {hintLoading ? 'Getting coaching hint…' : 'Need a coaching hint?'}
+          </button>
+          {coachHint ? (
+            <span style={{ fontSize: 13, color: 'var(--wa-muted)' }}>
+              {coachHint.remainingHintsToday} hint{coachHint.remainingHintsToday === 1 ? '' : 's'} left today
+            </span>
+          ) : null}
+        </div>
+
+        {hintError ? (
+          <div role="alert" style={{ fontSize: 13, color: 'var(--wa-danger-text)' }}>
+            {hintError}
+          </div>
+        ) : null}
+
+        {coachHint ? (
+          <div
+            data-testid="skill-mission-coaching-hint"
+            style={{
+              padding: 12,
+              borderRadius: 'var(--wa-radius-sm)',
+              border: '1px solid var(--wa-border)',
+              background: 'var(--wa-bg)',
+              fontSize: 13,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <div style={{ fontWeight: 700, color: 'var(--wa-text)' }}>
+              Coaching hint {coachHint.generatedBy === 'template' ? '(starter guide)' : ''}
+            </div>
+            <p style={{ margin: 0, color: 'var(--wa-text)', fontSize: 13 }}>{coachHint.hint}</p>
+            {coachHint.focusSkills.length > 0 ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {coachHint.focusSkills.map((skill) => (
+                  <span key={skill} className="wa-kit-chip wa-kit-chip--neutral" style={{ fontSize: 13 }}>
+                    {skill}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {coachHint.checklist.length > 0 ? (
+              <ul style={{ margin: '2px 0 0', paddingLeft: 18, color: 'var(--wa-muted-strong)', fontSize: 13 }}>
+                {coachHint.checklist.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
       {error && (
         <div ref={errorRef} tabIndex={-1} role="alert" className={cx('wa-kit-focus', styles.error)}>
-          {error}
+          <p style={{ margin: 0 }}>{error}</p>
+          {errorCode === 'curriculum_version_mismatch' ? (
+            <div className={styles.errorActions}>
+              <button type="button" className={ghostCtaClass} onClick={onRefresh}>
+                {t('challenge.reloadMission')}
+              </button>
+            </div>
+          ) : errorCode === 'unauthorized' ? (
+            <div className={styles.errorActions}>
+              <Link href="/login?redirectTo=/dashboard/missions" className={ghostCtaClass}>
+                {t('challenge.signInAgain')}
+              </Link>
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -712,9 +966,9 @@ function PhaseCelebration({
       )}
 
       <div className={cx(styles.actions, styles.actionsCenter)}>
-        <a href="/dashboard/ai-tools/resume-studio" className={ghostCtaClass}>
+        <Link href="/dashboard/ai-tools/resume-studio" className={ghostCtaClass}>
           {t('challenge.openStudio')}
-        </a>
+        </Link>
         <button type="button" className={ctaClass} onClick={onComplete}>
           {t('challenge.doneCheck')}
         </button>
@@ -729,6 +983,7 @@ function ChallengeDialog({
   mission,
   onClose,
   onComplete,
+  onRefresh,
   preview = false,
   initialPhase = 0,
   initialResult = null,
@@ -736,9 +991,21 @@ function ChallengeDialog({
   const [phase, setPhase] = useState<0 | 1 | 2 | 3 | 4>(initialPhase);
   const [quizAnswers, setQuizAnswers] = useState<QuizAnswer[]>([]);
   const [evalResult, setEvalResult] = useState<(MissionEvalResponse & { ok: true }) | null>(initialResult);
-  const [scenarioDraft, setScenarioDraft] = useState('');
+  const draftKey = !preview && mission.draftOwnerId ? `${mission.draftOwnerId}:${mission.key}` : null;
+  const [scenarioDraft, setScenarioDraft] = useState(() => draftKey ? readSavedDraft(draftKey) : '');
   const [closeNotice, setCloseNotice] = useState('');
   const t = useTranslations('skillMissions');
+  const handleRefresh = useCallback(() => {
+    if (onRefresh) onRefresh();
+    else if (typeof window !== 'undefined') window.location.reload();
+  }, [onRefresh]);
+  const handleScenarioDraftChange = useCallback(
+    (value: string) => {
+      setScenarioDraft(value);
+      if (draftKey) writeSavedDraft(draftKey, value);
+    },
+    [draftKey],
+  );
   const dirty = useRef(false);
   const evaluating = useRef(false);
   const announce = useAnnounce();
@@ -805,24 +1072,31 @@ function ChallengeDialog({
           },
         );
 
-        const data: MissionEvalResponse = await res.json();
-
-        if (!data.ok) {
-          // A known reason code reads in the member's language; anything else
-          // falls back to the server's own sentence.
-          const key = data.code ? `challenge.errors.${data.code}` : null;
-          throw new Error(key && t.has(key) ? t(key) : data.error || 'Evaluation failed');
+        // Keep proxy HTML / invalid JSON on the translated connection-error path.
+        const data: MissionEvalResponse | null = await res.json();
+        if (!res.ok || data?.ok !== true ||
+            (data.verdict !== 'passed' && data.verdict !== 'needs_retry') ||
+            typeof data.coachingNote !== 'string' || !Array.isArray(data.skillsUnlocked) ||
+            !data.skillsUnlocked.every((label) => typeof label === 'string') ||
+            typeof data.starStory !== 'string' || typeof data.resumeBullet !== 'string') {
+          const failure = data?.ok === false ? data : null;
+          const code = missionFailureCode(res.status, failure?.code);
+          const key = code ? 'challenge.errors.' + code : null;
+          const err = new Error(key && t.has(key) ? t(key) : t('challenge.fallbackError'));
+          if (code) (err as Error & { code?: string }).code = code;
+          throw err;
         }
 
-        setEvalResult(data as MissionEvalResponse & { ok: true });
+        setEvalResult(data);
         dirty.current = false;
+        if (draftKey) writeSavedDraft(draftKey, '');
         setPhase(3);
       } finally {
         evaluating.current = false;
         setCloseNotice('');
       }
     },
-    [mission, quizAnswers, preview, t],
+    [mission, quizAnswers, preview, t, draftKey],
   );
 
   function handleQuizFinish(answers: QuizAnswer[]) {
@@ -862,7 +1136,7 @@ function ChallengeDialog({
         <PhaseIntro mission={mission} onAccept={() => setPhase(1)} onClose={requestClose} />
       )}
       {phase === 1 && (
-        <PhaseQuiz mission={mission} onFinish={handleQuizFinish} onClose={requestClose} preview={preview} onDirty={markDirty} />
+        <PhaseQuiz mission={mission} onFinish={handleQuizFinish} onClose={requestClose} onRefresh={handleRefresh} preview={preview} onDirty={markDirty} />
       )}
       {phase === 2 && (
         <PhaseScenario
@@ -871,9 +1145,10 @@ function ChallengeDialog({
           onSubmit={submitScenario}
           onBack={() => setPhase(1)}
           onClose={requestClose}
+          onRefresh={handleRefresh}
           onDirty={markDirty}
           initialResponse={scenarioDraft}
-          onResponseChange={setScenarioDraft}
+          onResponseChange={handleScenarioDraftChange}
         />
       )}
       {phase === 3 && evalResult && (
@@ -896,7 +1171,7 @@ export default function SkillMissionChallenge(props: Props) {
   const [host, setHost] = useState<HTMLElement | null>(null);
   useEffect(() => { setHost(document.body); }, []);
   if (!host) return null;
-  return createPortal(<ChallengeDialog {...props} />, host);
+  return createPortal(<ChallengeDialog key={`${props.mission.draftOwnerId}:${props.mission.key}`} {...props} />, host);
 }
 
 /** Proof-only: overlay intro without POSTing quiz-check / evaluate. */

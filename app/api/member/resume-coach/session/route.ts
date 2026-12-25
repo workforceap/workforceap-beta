@@ -8,6 +8,7 @@ import { fetchMemberPortalDynamicVariables } from '@/lib/ai/elevenlabsPortalCont
 import { getMemberResumePlainText } from '@/lib/member/getMemberResumePlainText';
 import {
   hasSubstantiveResumeText,
+  RESUME_PLAIN_TEXT_MAX_CHARS,
   sanitizeResumePlainText,
 } from '@/lib/resume/extractionQuality';
 import { RESUME_COACH_INITIAL_TEXT_MAX_CHARS } from '@/lib/ai/resumeCoachDataContract';
@@ -18,9 +19,9 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
 const FILE_RESUME_MAX = RESUME_COACH_INITIAL_TEXT_MAX_CHARS;
 const LIVE_DRAFT_MAX = RESUME_COACH_INITIAL_TEXT_MAX_CHARS;
 const payloadSchema = z.object({
-  // The editor posts the whole draft; only the bounded initial excerpt below
-  // is shared with the provider.
-  liveResumeDraft: z.string().max(50_000).optional(),
+  // The editor posts the whole draft, so accept anything it can hold; only the
+  // bounded initial excerpt below is shared with the provider.
+  liveResumeDraft: z.string().max(RESUME_PLAIN_TEXT_MAX_CHARS).optional(),
 });
 
 async function getResumeCoachDynamicVariables(

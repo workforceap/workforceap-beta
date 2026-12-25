@@ -7,10 +7,10 @@ import {
   type ArtifactView,
   type BillingStage,
   type Blocker,
-  type ContactSource,
+  type DraftFieldSource,
   type DraftField,
   type DraftFieldError,
-  type DraftPatch,
+  type StageDraftPatch,
   type DraftReviewDto,
   type DraftSaveDto,
   type StageVersionView,
@@ -27,6 +27,7 @@ import {
 } from '@/lib/billing/twoStage/boardCounselorDirectory';
 import { TUITION_AND_FEES_CENTS, TUITION_AND_FEES_LABEL } from '@/lib/billing/twoStage/constants';
 import { formatUsdCents } from '@/lib/billing/twoStage/lineItem';
+import { MINIMUM_REQUIREMENTS_MAX_LINES, MINIMUM_REQUIREMENTS_MAX_LINE_LENGTH, STANDARD_MINIMUM_REQUIREMENTS_TEXT } from '@/lib/billing/twoStage/minimumRequirements';
 import { formatBillingPhone } from '@/lib/billing/twoStage/phone';
 import { twoStageApi, draftPreviewPath, type ApiFailure } from './twoStageClient';
 import { CONTACT_SOURCE_LABELS, shortHash } from './twoStagePresentation';
@@ -36,6 +37,7 @@ type Values = Partial<Record<DraftField, string>>;
 
 const FIELD_LABELS: Readonly<Record<DraftField, string>> = {
   boardName: 'Workforce Solutions board',
+  minimumRequirements: 'Minimum requirements',
   'student.name': 'Student name',
   'student.email': 'Student email',
   'counselor.name': 'Counselor name',
@@ -47,6 +49,7 @@ const FIELD_LABELS: Readonly<Record<DraftField, string>> = {
 };
 
 const FIELD_HINTS: Readonly<Partial<Record<DraftField, string>>> = {
+  minimumRequirements: `One requirement per line, up to ${MINIMUM_REQUIREMENTS_MAX_LINES} lines of ${MINIMUM_REQUIREMENTS_MAX_LINE_LENGTH} characters each. The list must fit on one page.`,
   boardName: 'The board that issues the voucher, for example “Workforce Solutions Capital Area”.',
   'counselor.name': 'Any counselor can be entered; it does not have to be the assigned one.',
   'counselor.phone': 'Printed with the counselor’s name and email. US format: (512) 555-0123. International numbers and extensions are kept.',
@@ -84,13 +87,14 @@ function groupCounselorsByBoard(entries: readonly BillingCounselorEntry[]): Arra
   return [...groups.entries()].map(([label, list]) => ({ label, entries: list }));
 }
 
-function toPatch(stage: BillingStage, fields: readonly DraftField[], values: Values): DraftPatch<'j6'> {
+function toPatch(stage: BillingStage, fields: readonly DraftField[], values: Values): StageDraftPatch {
   const v = (f: DraftField) => values[f] ?? '';
-  const patch: DraftPatch<'j6'> = {
+  const patch: StageDraftPatch = {
     boardName: v('boardName'),
     student: { name: v('student.name'), email: v('student.email') },
     counselor: { name: v('counselor.name'), email: v('counselor.email'), phone: formatBillingPhone(v('counselor.phone')) },
   };
+  if (stage === 'j5' && fields.includes('minimumRequirements')) patch.minimumRequirements = v('minimumRequirements');
   if (stage === 'j6') {
     if (fields.includes('finance.name') || fields.includes('finance.email')) patch.finance = { name: v('finance.name'), email: v('finance.email') };
     if (fields.includes('boardInvoiceArtifactId')) patch.boardInvoiceArtifactId = v('boardInvoiceArtifactId') || null;
@@ -174,7 +178,7 @@ export default function TwoStageStageEditor({
     () => (onRememberEntry ? directory : mergeBillingDirectory(directory, localAdditions)),
     [directory, localAdditions, onRememberEntry],
   );
-  const [initialSources, setInitialSources] = useState<Partial<Record<DraftField, ContactSource | 'j5'>>>({});
+  const [initialSources, setInitialSources] = useState<Partial<Record<DraftField, DraftFieldSource>>>({});
   const [review, setReview] = useState<DraftReviewDto | null>(null);
   const [loadError, setLoadError] = useState<ApiFailure | null>(null);
   const [reviewPending, setReviewPending] = useState(false);
@@ -229,7 +233,7 @@ export default function TwoStageStageEditor({
     setMockPending(false);
   }, [releaseMock]);
 
-  const fields = useMemo(() => (review ? DRAFT_FIELDS.filter((f) => f in review.fields) : []), [review]);
+  const fields = useMemo(() => (review ? DRAFT_FIELDS.filter((f) => f in review.fields && (stage === 'j5' || f !== 'minimumRequirements')) : []), [review, stage]);
 
   const invalidateReview = useCallback(() => {
     reviewAbort.current?.abort();
@@ -299,7 +303,7 @@ export default function TwoStageStageEditor({
     }
     const dto = result.data;
     const next: Values = {};
-    const sources: Partial<Record<DraftField, ContactSource | 'j5'>> = {};
+    const sources: Partial<Record<DraftField, DraftFieldSource>> = {};
     for (const f of DRAFT_FIELDS) {
       const field = dto.fields[f];
       if (!field) continue;
@@ -497,7 +501,7 @@ export default function TwoStageStageEditor({
       return;
     }
     setSaveError(result);
-    if (result.body?.code === 'DRAFT_INCOMPLETE' && result.body.fields) setServerFieldErrors(result.body.fields);
+    if (result.body?.fields) setServerFieldErrors(result.body.fields);
   };
 
   const errorFor = (f: DraftField): DraftFieldError | null => {
@@ -523,6 +527,9 @@ export default function TwoStageStageEditor({
   const reviewBlockers = reviewIsCurrent && !reviewPending && !summaryRefreshing && !loadError ? review?.blockers ?? [] : [];
   const invoiceChoices = boardInvoices.filter((a) => a.kind === 'board_invoice');
   const visibleMock = mockPreview?.scope === scope ? mockPreview : null;
+  const nextScore = review?.wapatTotalPct;
+  const savedScore = current?.wapatTotalPct;
+  const scoreChanged = current && (nextScore ?? null) !== (savedScore ?? null);
 
   const currentBoardCanonical = canonicalizeBoardName(values.boardName ?? '');
   const selectedSavedBoard =
@@ -705,6 +712,12 @@ export default function TwoStageStageEditor({
             </>
           ) : <div><dt>{TUITION_AND_FEES_LABEL}</dt><dd>{formatUsdCents(TUITION_AND_FEES_CENTS)}</dd></div>}
         </dl>
+        {stage === 'j5' && review ? (
+          <p className={styles.editorNote}>
+            WAPAT Assessment Score: {nextScore == null ? 'No score on file' : `${nextScore}%`}
+            {scoreChanged ? ` on next save (saved draft: ${savedScore == null ? 'not shown' : `${savedScore}%`})` : null}
+          </p>
+        ) : null}
         <p className={styles.editorNote}>Dates come from recorded {stage === 'j5' ? 'J5 readiness' : 'class-start'} evidence. Review the PDF before signing.</p>
       </section>
 
@@ -794,7 +807,7 @@ export default function TwoStageStageEditor({
               const hint = FIELD_HINTS[f];
               const source = initialSources[f];
               const sourceText =
-                source === 'j5' ? 'Started from the J5 quote; you can change it.' : source && source !== 'none' && source !== 'draft' ? `From the ${CONTACT_SOURCE_LABELS[source]}; you can change it.` : null;
+                source === 'j5' ? 'Started from the J5 quote; you can change it.' : source && source !== 'none' && source !== 'draft' && source !== 'default' ? `From the ${CONTACT_SOURCE_LABELS[source]}; you can change it.` : null;
               const describedBy = [error ? `${id}-error` : null, hint || sourceText ? `${id}-hint` : null].filter(Boolean).join(' ') || undefined;
               const datalistId =
                 f === 'boardName'
@@ -805,11 +818,35 @@ export default function TwoStageStageEditor({
                       ? counselorEmailDatalistId
                       : undefined;
               return (
-                <div key={f} className={f === 'boardName' || f === 'boardInvoiceArtifactId' ? styles.fieldFull : styles.field}>
+                <div key={f} className={f === 'boardName' || f === 'boardInvoiceArtifactId' || f === 'minimumRequirements' ? styles.fieldFull : styles.field}>
                   <label htmlFor={id} className={styles.fieldLabel}>
                     {FIELD_LABELS[f]}
                   </label>
-                  {f === 'boardInvoiceArtifactId' ? (
+                  {f === 'minimumRequirements' ? (
+                    <>
+                      <select
+                        aria-label="Minimum requirements preset"
+                        className={styles.control}
+                        value={!values[f] ? 'none' : values[f] === STANDARD_MINIMUM_REQUIREMENTS_TEXT ? 'standard' : 'custom'}
+                        onChange={(e) => setField(f, e.target.value === 'standard' ? STANDARD_MINIMUM_REQUIREMENTS_TEXT : '')}
+                      >
+                        <option value="standard">Standard minimum requirements</option>
+                        <option value="none">None (do not print)</option>
+                        <option value="custom" disabled>Custom</option>
+                      </select>
+                      <textarea
+                        id={id}
+                        name={f}
+                        className={styles.control}
+                        rows={12}
+                        value={values[f] ?? ''}
+                        aria-invalid={error ? true : undefined}
+                        aria-describedby={describedBy}
+                        onChange={(e) => setField(f, e.target.value)}
+                        onBlur={() => setTouched((t) => ({ ...t, [f]: true }))}
+                      />
+                    </>
+                  ) : f === 'boardInvoiceArtifactId' ? (
                     <select
                       id={id}
                       className={styles.control}

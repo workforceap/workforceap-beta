@@ -1,3 +1,4 @@
+import { latestProviderCourses } from './missionCourseUnlock';
 import type { CourseProgressStatus } from '@prisma/client';
 import type { ProgramCourse } from '@/lib/content/programs';
 import { programSlugsEquivalent } from '@/lib/content/programSlug';
@@ -18,6 +19,7 @@ type StoredCourseProgress = {
 type StoredCourseraProgress = {
   programSlug: string;
   courseraCourseId: string;
+  collectionId?: string | null;
   overallProgress: unknown;
   isCompleted: boolean;
   isRemovedFromProgram: boolean;
@@ -55,17 +57,9 @@ export function buildLearningHubCourseProgress(args: {
     const course = courseId ? coursesById.get(courseId) : coursesBySlug.get(row.courseSlug);
     return course ? [{ ...row, courseSlug: course.slug }] : [];
   });
-  const providerRows = args.courseraProgress.filter((row) =>
-    programSlugsEquivalent(row.programSlug, programSlug)
-    && !row.isRemovedFromProgram
-    && coursesById.has(normalizeCourseraCourseId(row.courseraCourseId)),
-  );
-  // The loader orders newest first. Multiple external email identities can
-  // resolve to one member; do not let an older snapshot overwrite the latest.
-  const providerById = new Map<string, StoredCourseraProgress>();
-  for (const row of providerRows) {
-    const courseId = normalizeCourseraCourseId(row.courseraCourseId);
-    if (!providerById.has(courseId)) providerById.set(courseId, row);
+  const providerById = latestProviderCourses(programSlug, args.courseraProgress);
+  for (const [id, row] of providerById) {
+    if (row.isRemovedFromProgram || !coursesById.has(id)) providerById.delete(id);
   }
   const providerFacts = new Map(args.courses.flatMap((course) => {
     const row = providerById.get(normalizeCourseraCourseId(course.courseraCourseId));

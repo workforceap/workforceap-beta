@@ -13,7 +13,7 @@ import type { CascadeDispatchState } from '@/lib/milestoneCascade/dispatchState'
 type Row = {
   id: string; status: string; drafts: Prisma.JsonValue; dispatchState: CascadeDispatchState | null;
   expiresAt: Date; sentAt: Date | null; approvedByUserId: string | null;
-  user: { email: string; deletedAt: Date | null; organizationId: string };
+  user: { email: string; deletedAt: Date | null; organizationId: string; notificationsUpdates?: boolean };
 };
 const draft = (subject: string): ActionDraft => ({ type: 'celebrate_milestone', channel: 'email', subject, body: `Message ${subject}`, rationale: 'Synthetic milestone', confidence: 1 });
 let row: Row;
@@ -186,6 +186,13 @@ describe('durable milestone dispatch', () => {
     row.expiresAt = new Date(Date.now());
     await expect(dispatchApprovedCascade(request())).rejects.toMatchObject({ code: 'expired' });
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing to a member who unsubscribed, and leaves the draft for staff', async () => {
+    row.user.notificationsUpdates = false;
+    await expect(dispatchApprovedCascade(request())).rejects.toMatchObject({ code: 'recipient_opted_out', status: 409 });
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(row.status).toBe('awaiting_approval');
   });
 
   it('records advisory drafts without inventing provider sends', async () => {

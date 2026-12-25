@@ -1,3 +1,5 @@
+import { SYSTEM_ONLY_MEMBER_EVENT_NAMES } from '../member/systemMemberEvents';
+
 /**
  * Student "health score" indicator for the admin members list.
  * Red/Yellow/Green based on login recency and activity levels.
@@ -16,27 +18,7 @@ export type HealthStatus = 'green' | 'yellow' | 'red';
  * with the upper-case constant name, newer ones with the slug, and Prisma's
  * `notIn` is case-sensitive.
  */
-export const SYSTEM_GENERATED_MEMBER_EVENTS = [
-  // Cron / platform mail and digests.
-  'inactive_nudge_sent',
-  'weekly_recap_generated',
-  'course_accountability_sent',
-  'certification_celebration_sent',
-  'counselor_followup_needed',
-  'application_reminder_sent',
-  'APPLICATION_REMINDER_SENT',
-  'course_kickoff_email_sent',
-  // Staff actions recorded under the member's userId: a counselor nudging or
-  // an admin approving something is the staff member acting, not the member.
-  'application_approved',
-  'application_denied',
-  'counselor_nudge_sent',
-  'counselor_bulk_followup_sent',
-  'counselor_inbox_zero_follow_up_sent',
-  'milestone_cascade_sent',
-  'program_change_approved',
-  'employer_intro_created',
-] as const;
+export const SYSTEM_GENERATED_MEMBER_EVENTS = SYSTEM_ONLY_MEMBER_EVENT_NAMES;
 
 /**
  * Spread into any `member_events` where-clause that feeds
@@ -77,7 +59,7 @@ export interface HealthScoreInput {
   lastCourseActivityAt?: Date | null;
 }
 
-function mostRecent(...dates: Array<Date | null | undefined>): Date | null {
+export function mostRecent(...dates: Array<Date | null | undefined>): Date | null {
   let latest: Date | null = null;
   for (const date of dates) {
     if (!date || Number.isNaN(date.getTime())) continue;

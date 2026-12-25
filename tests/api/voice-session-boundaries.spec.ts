@@ -88,6 +88,8 @@ import { POST as counselor } from '@/app/api/counselor/session/route';
 import { POST as business } from '@/app/api/member/career-business-coach/voice-session/route';
 import { POST as wioa } from '@/app/api/member/wioa-qualification/voice-session/route';
 import { POST as walkthrough } from '@/app/api/counselor/sessions/voice-walkthrough/route';
+import { RESUME_COACH_INITIAL_TEXT_MAX_CHARS } from '@/lib/ai/resumeCoachDataContract';
+import { RESUME_PLAIN_TEXT_MAX_CHARS } from '@/lib/resume/extractionQuality';
 import { INTERVIEW_VOICE_GREETING_EN, INTERVIEW_VOICE_GREETING_ES } from '@/lib/ai/interviewVoiceGreeting';
 
 const request = (body: unknown = {}) => new Request('https://workforceap.org/api/test', {
@@ -255,7 +257,15 @@ describe('voice input and provider failure handling', () => {
     expect(mocks.startSession.mock.calls[0][1].dynamicVariables.live_resume_draft.length).toBe(4000);
   });
 
-  it.each([42, 'x'.repeat(50_001)])('rejects malformed or excessive resume drafts before provider work', async (liveResumeDraft) => {
+  it('starts coaching on the longest draft the editor can save, sharing only the bounded excerpt', async () => {
+    const draft = 'Led a support team. '.repeat(RESUME_PLAIN_TEXT_MAX_CHARS / 20);
+    expect(draft).toHaveLength(RESUME_PLAIN_TEXT_MAX_CHARS);
+    expect((await resume(request({ liveResumeDraft: draft }))).status).toBe(200);
+    const { dynamicVariables } = mocks.startSession.mock.calls.at(-1)![1];
+    expect(dynamicVariables.live_resume_draft).toHaveLength(RESUME_COACH_INITIAL_TEXT_MAX_CHARS);
+  });
+
+  it.each([42, 'x'.repeat(RESUME_PLAIN_TEXT_MAX_CHARS + 1)])('rejects malformed or excessive resume drafts before provider work', async (liveResumeDraft) => {
     expect((await resume(request({ liveResumeDraft }))).status).toBe(400);
     expect(mocks.startSession).not.toHaveBeenCalled();
   });

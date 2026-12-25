@@ -1,4 +1,4 @@
-import { MEMBER_ONLY_WHERE, memberOnlyEmailSql, memberOnlyRoleSql } from '@/lib/admin/memberOnlyWhere';
+import { memberOnlyEmailSql, memberOnlyRoleSql } from '@/lib/admin/memberOnlyWhere';
 import type { FunderProgramSummaryRow } from '@/lib/admin/funderProgramSummaryCsv';
 import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import { CONFIRMED_PROGRAM_ENROLLMENTS_SELECT, resolveConfirmedProgramAssignment } from '@/lib/member/confirmedProgramAssignment';
@@ -9,7 +9,10 @@ import { programDisplayTitle } from '@/lib/content/programTitle';
 import { prisma } from '@/lib/db/prisma';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { THRESHOLDS } from '@/lib/member/atRiskScoring';
-import { hasValidatedProgramCompletion } from '@/lib/reporting/programCompletion';
+import {
+  aggregateFunderOutcomes,
+  funderMemberWhere,
+} from '@/lib/reporting/funderOutcomes';
 
 const EXPORT_LIMIT = 10_000;
 
@@ -40,9 +43,8 @@ export async function getFunderProgramSummaryRows(orgId: string): Promise<{
     withTenantScope(orgId, (db) =>
       db.user.findMany({
         where: {
-          deletedAt: null,
+          ...funderMemberWhere(orgId),
           id: { in: eligible.slice(0, EXPORT_LIMIT).map((row) => row.id) },
-          ...MEMBER_ONLY_WHERE,
         },
         orderBy: { enrolledAt: 'desc' },
         take: EXPORT_LIMIT,
@@ -86,69 +88,43 @@ export async function getFunderProgramSummaryRows(orgId: string): Promise<{
     atRiskByProgram.set(row.slug, row.cnt);
   }
 
-  type Agg = {
-    totalEnrolled: number;
-    activeLast30d: number;
-    completed: number;
-    placed: number;
-  };
-
-  const aggBySlug = new Map<string, Agg>();
-
-  for (const u of users) {
+  const activeBySlug = new Map<string, number>();
+  const fixtures = users.flatMap((u) => {
     const assignment = resolveConfirmedProgramAssignment(u);
-    if (!assignment.programSlug) continue;
+    if (!assignment.programSlug) return [];
     const slug = canonicalizeProgramSlug(assignment.programSlug);
-    let agg = aggBySlug.get(slug);
-    if (!agg) {
-      agg = { totalEnrolled: 0, activeLast30d: 0, completed: 0, placed: 0 };
-      aggBySlug.set(slug, agg);
+    if (active30dSet.has(u.id)) {
+      activeBySlug.set(slug, (activeBySlug.get(slug) ?? 0) + 1);
     }
-    agg.totalEnrolled += 1;
-    if (active30dSet.has(u.id)) agg.activeLast30d += 1;
-
-    if (
-      hasValidatedProgramCompletion(
-        assignment.programSlug,
-        assignment.curriculumVersion,
-        u.memberProgramProgress,
-      )
-    ) {
-      agg.completed += 1;
-    }
-
-    // Only staff-verified placements count toward funder-reported placement totals.
-    if (u.placementRecord?.startDateVerified) agg.placed += 1;
-  }
-
-  const rows: FunderProgramSummaryRow[] = [];
-
-  const sortedSlugs = [...aggBySlug.keys()].sort((a, b) => {
-    const titleA = programDisplayTitle(a);
-    const titleB = programDisplayTitle(b);
-    return titleA.localeCompare(titleB);
+    return [{
+      id: u.id,
+      programSlug: assignment.programSlug,
+      curriculumVersion: assignment.curriculumVersion,
+      memberProgramProgress: u.memberProgramProgress,
+      placementRecord: u.placementRecord,
+    }];
   });
 
-  for (const slug of sortedSlugs) {
-    const agg = aggBySlug.get(slug)!;
-    const atRisk = atRiskByProgram.get(slug) ?? 0;
-    const completionPct =
-      agg.totalEnrolled > 0 ? Math.round((agg.completed / agg.totalEnrolled) * 100) : 0;
-    const placementPct =
-      agg.totalEnrolled > 0 ? Math.round((agg.placed / agg.totalEnrolled) * 100) : 0;
+  const shared = aggregateFunderOutcomes(fixtures);
 
-    rows.push({
-      programSlug: slug,
-      programTitle: programDisplayTitle(slug),
-      totalEnrolled: agg.totalEnrolled,
-      activeLast30d: agg.activeLast30d,
-      completed: agg.completed,
-      placed: agg.placed,
-      atRisk,
-      completionPct,
-      placementPct,
+  const rows: FunderProgramSummaryRow[] = shared.programs
+    .sort((a, b) => programDisplayTitle(a.programSlug).localeCompare(programDisplayTitle(b.programSlug)))
+    .map((p) => {
+      const atRisk = atRiskByProgram.get(p.programSlug) ?? 0;
+      const completionPct = p.enrolled > 0 ? Math.round((p.completed / p.enrolled) * 100) : 0;
+      const placementPct = p.enrolled > 0 ? Math.round((p.placed / p.enrolled) * 100) : 0;
+      return {
+        programSlug: p.programSlug,
+        programTitle: programDisplayTitle(p.programSlug),
+        totalEnrolled: p.enrolled,
+        activeLast30d: activeBySlug.get(p.programSlug) ?? 0,
+        completed: p.completed,
+        placed: p.placed,
+        atRisk,
+        completionPct,
+        placementPct,
+      };
     });
-  }
 
   return {
     rows,

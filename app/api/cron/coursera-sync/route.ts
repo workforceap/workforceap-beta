@@ -135,7 +135,7 @@ async function handle(_req: NextRequest) {
       members: 0,
       durationMs: Date.now() - startedAt,
     };
-    await logCronRun(WORKFLOW_KEY, result, 'ok');
+    await logCronRun(WORKFLOW_KEY, result, 'warn');
     return NextResponse.json(result);
   }
 

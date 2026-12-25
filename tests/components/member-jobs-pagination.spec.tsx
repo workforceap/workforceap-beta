@@ -373,6 +373,7 @@ describe('WAP-272 jobs pagination through the actual route and member page', () 
   });
 
   it('reports unavailable for a crowded legitimate-candidate set instead of inspecting it without a bound', async () => {
+    // Exercise the complete 5,001-row bound with NBSP-padded legitimate candidates.
     state.jobs = Array.from({ length: 5001 }, (_, index) => job(index + 1, {
       employer: { companyName: '\u00a0Contest Labs\u00a0', logoUrl: null, status: 'active' },
     }));
@@ -380,7 +381,8 @@ describe('WAP-272 jobs pagination through the actual route and member page', () 
     expect(response.status).toBe(500);
     expect(state.cache.size).toBe(0);
     expect(state.reads.filter((query) => query.select)).toHaveLength(26);
-  });
+    // 5,001 rows take 3 to 4 seconds in CI, so the 5 second default fails on a slow runner.
+  }, 20_000);
 
   it('invalidates both cached pages and padded-fixture exclusions through the existing listing invalidation', async () => {
     expect((await request('?page=1')).total).toBe(130);
