@@ -54,6 +54,7 @@ You do not need to be sure, and you do not need to be technical.
 - Health endpoint monitoring (`/api/health`)
 - Vercel alerting (build failures, edge errors)
 - Manual reports (members, staff, partners)
+- "Staff sign-in alert" emails to the admin inbox: repeated wrong passwords or codes, several staff accounts tried, a sign-in after repeated failures, or a new second factor
 - Supabase Auth audit logs (Authentication → Audit Logs): sign-ins, second-factor attempts and new factor enrollments
 - Automated security scanning (future: Snyk, Dependabot)
 
@@ -225,7 +226,8 @@ Work in this order. Step 4 deletes records that step 3 saves, and step 8 must no
 6. **Replace the password while the account is still locked.** Restoring an account does not change its password, so the old one would work again. An engineer sets a long random password with the Supabase admin API (`auth.admin.updateUserById`) and does not share it with anyone.
 
 7. **Find out what the account did.**
-   - `select * from audit_logs where actor_user_id = '<user id>' or actor_email_snapshot ilike '<their email>' order by created_at desc;`
+   - `select * from audit_logs where actor_user_id = '<user id>' or target_id = '<user id>' or actor_email_snapshot ilike '<their email>' order by created_at desc;`
+   - Rows whose action starts with `staff_sign_in` or `staff_second_factor` are the account's sign-in attempts, with IP address and browser. They start on the day this was released; use the Supabase records from step 3 for anything earlier.
    - Look for exports, changes to other accounts, password resets and counselor changes.
    - `/admin/audit-logs?ui=legacy` (super admin) shows the account's recent sign-ins and portal activity.
    - Not every read or export leaves a record. Unless you can show otherwise, assume that everything the account could open was read.
@@ -402,4 +404,5 @@ SEV1:      Engineer → Incident Commander + Legal → Contain → Fix → Discl
 | Date | Change |
 |------|--------|
 | 2026-05-13 | Initial incident response plan — created to address SEC-BLOCK-006 |
+| 2026-12-24 | Added staff sign-in records and the "Staff sign-in alert" email to Detect and to the compromised staff account runbook. |
 | 2026-12-24 | Added the compromised staff account runbook and the "If you see something" steps for all staff. Corrected the session-revocation step, which could not be carried out as written. Roles marked TBD are still unassigned. |

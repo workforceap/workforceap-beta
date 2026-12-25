@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db/prisma';
 import { persistEvent, trackEvent, type TrackEventParams } from '@/lib/events/track';
+import { runAfterResponse } from '@/lib/observability/runAfterResponse';
 import type { AIToolType, Prisma } from '@prisma/client';
 
 /**
@@ -56,7 +57,7 @@ export async function saveAIToolResult(
   // Other tools keep their existing best-effort, non-blocking analytics.
   const writeEvent = async (event: TrackEventParams) => {
     if (tx) await persistEvent(event, tx);
-    else void trackEvent(event).catch(() => {});
+    else runAfterResponse(`ai-result:${event.eventName}`, () => trackEvent(event));
   };
   await writeEvent({
     userId,

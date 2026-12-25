@@ -7,6 +7,8 @@ import { normalizePostLoginRedirect, resolveRoleAwarePostLoginRedirect } from '@
 import { getSupabaseEnv } from '@/lib/supabase/env';
 import { emitEmailVerifiedFromCallback } from '@/lib/events/emailVerified';
 import { trackEvent } from '@/lib/events/track';
+import { recordStaffSignIn } from '@/lib/auth/staffSignInRecords';
+import { runAfterResponse } from '@/lib/observability/runAfterResponse';
 import { logger } from '@/lib/observability/logger';
 import { withDbRetry } from '@/lib/db/withDbRetry';
 
@@ -68,13 +70,14 @@ export async function GET(request: NextRequest) {
       const destination = resolveRoleAwarePostLoginRedirect(safeNext, profile?.role);
 
       if (userId) {
-        void emitEmailVerifiedFromCallback(userId, userData.user?.email ?? null);
-        trackEvent({
+        runAfterResponse('auth-callback:email_verified', () => emitEmailVerifiedFromCallback(userId, userData.user?.email ?? null));
+        recordStaffSignIn({ userId }, { kind: 'link_used' }, request);
+        runAfterResponse('auth-callback:member_logged_in', () => trackEvent({
           userId,
           eventName: 'member_logged_in',
           metadata: { destination },
           sourcePage: '/auth/callback',
-        }).catch(() => {});
+        }));
 
       await prisma.$transaction((tx) =>
         tx.user.update({

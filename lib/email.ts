@@ -19,6 +19,7 @@ import { brandedEmailLayout } from '@/lib/email/template';
 import { escapeHtml, sanitizeEmailSubjectLine } from '@/lib/email/escapeHtml';
 import { portalMessageForwardBcc } from '@/lib/messages/portalMessageOpsInbox';
 import { getOrganizationBranding } from '@/lib/tenant/organizationBranding';
+import type { StaffSignInAlertKind } from '@/lib/auth/staffSignInAlerts';
 import type { EligibilityScreeningFields } from '@/lib/apply/eligibilityScreeningFields';
 import {
   applicationAcceptedHtml,
@@ -2608,6 +2609,79 @@ export async function sendEmployerSignupAdminAlertEmail(params: {
       return { ok: false, skipped: true, error: err.reason };
     }
     console.error('sendEmployerSignupAdminAlertEmail failed:', err);
+    return { ok: false, error: err instanceof Error ? err.message : 'Send failed' };
+  }
+}
+
+/** What each staff sign-in alert says. `count` is always a number we counted. */
+const STAFF_SIGN_IN_ALERT_COPY: Record<StaffSignInAlertKind, { subject: string; body: (count: number) => string }> = {
+  repeated_password_failures: {
+    subject: 'repeated wrong passwords',
+    body: (count) => `The wrong password was entered ${count} times in 15 minutes for this staff account.`,
+  },
+  repeated_code_failures: {
+    subject: 'repeated wrong codes',
+    body: (count) =>
+      `The password was right, but the sign-in code was wrong ${count} times in 15 minutes. If this was not them, someone else knows their password.`,
+  },
+  several_accounts: {
+    subject: 'wrong passwords on several accounts',
+    body: (count) => `Wrong passwords were entered for ${count} different staff accounts in the last hour.`,
+  },
+  signed_in_after_failures: {
+    subject: 'signed in after failed attempts',
+    body: (count) => `This staff account signed in after ${count} failed attempts in the last hour.`,
+  },
+  factor_enrolled: {
+    subject: 'new second factor',
+    body: () => 'A new second factor was set up on this staff account.',
+  },
+};
+
+/** Tell the admin inbox about unusual staff sign-in activity (lib/auth/staffSignInRecords.ts). */
+export async function sendStaffSignInAlertEmail(params: {
+  kind: StaffSignInAlertKind;
+  count: number;
+  /** Null when the alert covers several accounts. */
+  account: { name: string | null; email: string } | null;
+  ip: string | null;
+}): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
+  const resend = getResend();
+  if (!resend) {
+    console.warn('sendStaffSignInAlertEmail: RESEND_API_KEY not set');
+    return { ok: false, error: 'Email not configured' };
+  }
+  const copy = STAFF_SIGN_IN_ALERT_COPY[params.kind];
+  const facts = [
+    params.account
+      ? `<li><strong>Account:</strong> ${escapeHtml(params.account.name?.trim() || params.account.email)} (${escapeHtml(params.account.email)})</li>`
+      : '',
+    params.ip ? `<li><strong>Latest IP address:</strong> ${escapeHtml(params.ip)}</li>` : '',
+  ].join('');
+  const html = brandedEmailLayout({
+    title: 'Staff sign-in alert',
+    bodyHtml: `
+    <p>${escapeHtml(copy.body(params.count))}</p>
+    ${facts ? `<ul style="margin:1rem 0;padding-left:1.25rem;">${facts}</ul>` : ''}
+    <p><strong>What to do:</strong> call the person and ask if it was them. If it was not, or you cannot reach them, lock the account in Admin → Users and follow "Compromised Staff Account" in the incident response plan.</p>
+    <p>You will get at most one alert of this kind an hour for the same account.</p>
+  `,
+    ctaText: 'Open Admin → Users',
+    ctaUrl: `${SITE_URL}/admin/users`,
+  });
+  try {
+    await sendBrandedEmail(resend, {
+      from: getFrom(),
+      to: getAdminAlertRecipients(),
+      subject: sanitizeEmailSubjectLine(`Staff sign-in alert: ${copy.subject}`),
+      html,
+    });
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof FixtureRecipientSkippedError) {
+      return { ok: false, skipped: true, error: err.reason };
+    }
+    console.error('sendStaffSignInAlertEmail failed:', err);
     return { ok: false, error: err instanceof Error ? err.message : 'Send failed' };
   }
 }

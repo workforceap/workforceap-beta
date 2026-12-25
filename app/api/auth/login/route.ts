@@ -12,6 +12,8 @@ import { isStaffMfaEnforcementEnabled } from '@/lib/auth/mfaConfig';
 import { getSupabaseEnv } from '@/lib/supabase/env';
 import { logger } from '@/lib/observability/logger';
 import { trackEvent } from '@/lib/events/track';
+import { recordStaffSignIn } from '@/lib/auth/staffSignInRecords';
+import { runAfterResponse } from '@/lib/observability/runAfterResponse';
 import { isSupabaseAuthTokenCookieName } from '@/lib/auth/supabaseAuthCookie';
 
 import { withAnonymousGuc } from '@/lib/db/withRequestGuc';
@@ -108,6 +110,7 @@ async function handleLogin(request: Request) {
       );
     }
     if (/user.*disabled|account.*disabled|banned/i.test(msg)) {
+      recordStaffSignIn({ email }, { kind: 'password_failed', reason: 'account_locked' }, request);
       return NextResponse.json(
         { error: "Your account isn't available. Contact us at (512) 777-1808 for help." },
         { status: 401 },
@@ -135,6 +138,7 @@ async function handleLogin(request: Request) {
         { status: 503, headers: { 'Retry-After': '60' } },
       );
     }
+    recordStaffSignIn({ email }, { kind: 'password_failed', reason: 'wrong_password' }, request);
     // Always return the same generic message for a credential miss to prevent
     // account enumeration; point at the reset flow so a user holding a stale
     // password stops retrying it.
@@ -199,6 +203,7 @@ async function handleLogin(request: Request) {
   // Do not issue a portal login in that state, even with a valid old password.
   // A missing application row is different: signup reconciliation may create it.
   if (account?.deletedAt) {
+    recordStaffSignIn({ userId: data.user.id }, { kind: 'password_failed', reason: 'account_locked' }, request);
     try {
       const result = await supabase.auth.signOut({ scope: 'local' });
       if (result?.error) logger.warn('login: deleted-account session revocation failed', { userId: data.user.id });
@@ -230,6 +235,7 @@ async function handleLogin(request: Request) {
   if (staffMfaEnabled && isStaff && !needsMfa) {
     const { data: factors } = await supabase.auth.mfa.listFactors();
     if (!factors?.totp?.length) {
+      recordStaffSignIn({ userId: data.user.id }, { kind: 'password_accepted', next: 'setup' }, request);
       return NextResponse.json({ ok: true, mfaSetupRequired: true, redirectTo: `/setup-mfa?next=${encodeURIComponent(roleAwareRedirect)}` }, { headers: { 'Cache-Control': 'no-store' } });
     }
   }
@@ -244,12 +250,13 @@ async function handleLogin(request: Request) {
     });
 
     if (trustedDevice) {
-      trackEvent({
+      runAfterResponse('login:member_logged_in', () => trackEvent({
         userId: data.user.id,
         eventName: 'member_logged_in',
         metadata: { destination: roleAwareRedirect, remember_me: rememberMe, mfa_trusted: true },
         sourcePage: '/login',
-      }).catch(() => {});
+      }));
+      recordStaffSignIn({ userId: data.user.id }, { kind: 'signed_in', method: 'trusted_device' }, request);
 
       if (request.headers.get('x-wap-login-flow') === 'client') {
         return NextResponse.json({ ok: true, redirectTo: roleAwareRedirect, mfaTrusted: true }, { headers: { 'Cache-Control': 'no-store' } });
@@ -258,16 +265,18 @@ async function handleLogin(request: Request) {
       return NextResponse.redirect(new URL(roleAwareRedirect, request.url), 302);
     }
 
+    recordStaffSignIn({ userId: data.user.id }, { kind: 'password_accepted', next: 'code' }, request);
     return NextResponse.json({ ok: true, mfaRequired: true, redirectTo: `/verify-mfa?next=${encodeURIComponent(roleAwareRedirect)}` }, { headers: { 'Cache-Control': 'no-store' } });
   }
 
   const noStore = { 'Cache-Control': 'no-store' };
-  trackEvent({
+  runAfterResponse('login:member_logged_in', () => trackEvent({
     userId: data.user.id,
     eventName: 'member_logged_in',
     metadata: { destination: roleAwareRedirect, remember_me: rememberMe },
     sourcePage: '/login',
-  }).catch(() => {});
+  }));
+  recordStaffSignIn({ userId: data.user.id }, { kind: 'signed_in', method: 'password' }, request);
 
   await prisma.$transaction((tx) =>
     tx.user.update({
