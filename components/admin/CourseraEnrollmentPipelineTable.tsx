@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import DataTable from '@/components/portal/ui/DataTable';
 import { StatusTag } from '@/components/portal/kit';
+import { KitTablePager } from '@/components/portal/kit/KitTableShell';
 import { badgeVariantToKitTone } from '@/lib/ui/statusToneAdapters';
 import type { BadgeVariant } from '@/components/portal/StatusBadge';
 import ConfirmDialog from '@/components/admin/ConfirmDialog';
@@ -42,6 +43,8 @@ export default function CourseraEnrollmentPipelineTable({
   const [programFilter, setProgramFilter] = useState<string>('all');
   const [signalFilter, setSignalFilter] = useState<'all' | EnrollmentSignal>('all');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const ENROLLMENT_PAGE_SIZE = 25;
 
   const [approvePendingId, setApprovePendingId] = useState<string | null>(null);
   const [confirmApproveRow, setConfirmApproveRow] = useState<EnrollmentPipelineRow | null>(null);
@@ -168,6 +171,9 @@ export default function CourseraEnrollmentPipelineTable({
 
   const filteredIds = useMemo(() => filteredRows.map((r) => r.memberId), [filteredRows]);
   const allFilteredSelected = filteredIds.length > 0 && filteredIds.every((id) => selected.has(id));
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filteredRows.length / ENROLLMENT_PAGE_SIZE)));
+  const pageStart = (safePage - 1) * ENROLLMENT_PAGE_SIZE;
+  const pagedRows = filteredRows.slice(pageStart, pageStart + ENROLLMENT_PAGE_SIZE);
 
   function toggleOne(memberId: string) {
     setSelected((prev) => {
@@ -225,41 +231,43 @@ export default function CourseraEnrollmentPipelineTable({
     }
   }
 
+  const kitControlStyle = {
+    minHeight: '42px',
+    padding: '0.5rem 0.75rem',
+    borderRadius: 'var(--wa-radius-sm)',
+    border: '1px solid var(--wa-border)',
+    background: 'var(--wa-surface)',
+    color: 'var(--wa-text)',
+    fontSize: '0.85rem',
+  } as const;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       <div
-        className="content-card"
-        style={{ padding: '0.75rem 1rem', display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}
+        className="wa-kit-card wa-kit-card--sm"
+        style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}
       >
         <input
           type="text"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
           placeholder="Search by name or email…"
           aria-label="Search by name or email"
-          style={{
-            flex: 1,
-            minWidth: '12rem',
-            padding: '0.5rem 0.75rem',
-            borderRadius: '0.5rem',
-            border: '1px solid var(--outline-variant)',
-            background: 'var(--surface-container-high)',
-            color: 'inherit',
-            fontSize: '0.85rem',
-          }}
+          className="wa-kit-focus"
+          style={{ ...kitControlStyle, flex: 1, minWidth: '12rem' }}
         />
         <select
           value={programFilter}
-          onChange={(e) => setProgramFilter(e.target.value)}
-          aria-label="Filter by program"
-          style={{
-            padding: '0.5rem 0.75rem',
-            borderRadius: '0.5rem',
-            border: '1px solid var(--outline-variant)',
-            background: 'var(--surface-container-high)',
-            color: 'inherit',
-            fontSize: '0.85rem',
+          onChange={(e) => {
+            setProgramFilter(e.target.value);
+            setPage(1);
           }}
+          aria-label="Filter by program"
+          className="wa-kit-focus"
+          style={kitControlStyle}
         >
           <option value="all">All programs</option>
           {programs.map((p) => (
@@ -270,16 +278,13 @@ export default function CourseraEnrollmentPipelineTable({
         </select>
         <select
           value={signalFilter}
-          onChange={(e) => setSignalFilter(e.target.value as 'all' | EnrollmentSignal)}
-          aria-label="Filter by enrollment signal"
-          style={{
-            padding: '0.5rem 0.75rem',
-            borderRadius: '0.5rem',
-            border: '1px solid var(--outline-variant)',
-            background: 'var(--surface-container-high)',
-            color: 'inherit',
-            fontSize: '0.85rem',
+          onChange={(e) => {
+            setSignalFilter(e.target.value as 'all' | EnrollmentSignal);
+            setPage(1);
           }}
+          aria-label="Filter by enrollment signal"
+          className="wa-kit-focus"
+          style={kitControlStyle}
         >
           <option value="all">All signals</option>
           {(Object.keys(SIGNAL_CONFIG) as EnrollmentSignal[]).map((s) => (
@@ -300,8 +305,8 @@ export default function CourseraEnrollmentPipelineTable({
       ) : null}
 
       <div
-        className="content-card"
-        style={{ padding: '0.6rem 0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', flexWrap: 'wrap' }}
+        className="wa-kit-card wa-kit-card--sm"
+        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', flexWrap: 'wrap' }}
       >
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8125rem', fontWeight: 600, cursor: 'pointer' }}>
           <input type="checkbox" checked={allFilteredSelected} onChange={toggleAllFiltered} disabled={filteredIds.length === 0} />
@@ -325,12 +330,15 @@ export default function CourseraEnrollmentPipelineTable({
       ) : null}
 
       <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--color-on-surface-variant)', fontWeight: 600 }}>
-        Showing {filteredRows.length} of {rows.length} member{rows.length === 1 ? '' : 's'}
+        {filteredRows.length > ENROLLMENT_PAGE_SIZE
+          ? `Showing ${pageStart + 1}–${Math.min(pageStart + ENROLLMENT_PAGE_SIZE, filteredRows.length)} of ${filteredRows.length} (${rows.length} total)`
+          : `Showing ${filteredRows.length} of ${rows.length} member${rows.length === 1 ? '' : 's'}`}
       </p>
 
+      <div data-kit-list="">
       <DataTable
         density="compact"
-        rows={filteredRows}
+        rows={pagedRows}
         rowKey={(row) => row.memberId}
         emptyState={
           <div style={{ padding: '1rem', display: 'grid', gap: '0.5rem', justifyItems: 'start' }}>
@@ -460,6 +468,16 @@ export default function CourseraEnrollmentPipelineTable({
           },
         ]}
       />
+      <KitTablePager
+        pagination={{
+          page: safePage,
+          pageSize: ENROLLMENT_PAGE_SIZE,
+          totalItems: filteredRows.length,
+          onChange: setPage,
+          label: 'Coursera enrollment pagination',
+        }}
+      />
+      </div>
 
       <ConfirmDialog
         open={confirmApproveRow != null}

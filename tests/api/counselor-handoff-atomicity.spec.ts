@@ -19,7 +19,7 @@ vi.mock('@/lib/audit', () => ({ auditLog: vi.fn(async () => { }) }));
 vi.mock('@/lib/db/prisma', () => {
     const prisma: any = {
         user: { updateMany: async () => ({ count: 1 }), findFirst: async () => ({ id: f.member, email: 'synthetic@example.invalid', fullName: 'Synthetic Member', organizationId: 'org' }), findUnique: async () => ({ organizationId: 'org' }), findMany: async () => [] },
-        counselor: { findFirst: async () => ({ id: 'new-counselor', userId: f.next, active: true, user: { id: f.next, fullName: 'New Counselor' } }) },
+        counselor: { findFirst: async ({ where }: any) => (where?.userId && where.userId !== f.next ? null : { id: 'new-counselor', userId: f.next, active: true, user: { id: f.next, fullName: 'New Counselor' } }) },
         counselorAssignment: {
             findUnique: async () => null,
             findFirst: async ({ where }: any) => { const a = f.state.assignments.find(a => a.memberId === where.memberId && a.active && (!where.counselor?.userId || a.userId === where.counselor.userId)); return a ? { ...a, counselor: { userId: a.userId, active: true } } : null; },

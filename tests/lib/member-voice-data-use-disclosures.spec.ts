@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { VOICE_TRANSCRIPT_SAVED_NOTICE } from '@/lib/ai/voiceDataUse';
 
 const root = path.resolve(__dirname, '../..');
 const source = (relativePath: string) => readFileSync(path.join(root, relativePath), 'utf8');
@@ -63,18 +64,15 @@ describe('member voice data-use disclosures', () => {
     expect(completion).toContain('sendVoiceCoachTranscriptEmail({');
   });
 
-  it('distinguishes inline Voice Studio non-persistence from provider processing', () => {
+  it('discloses inline Voice Studio persistence as well as provider processing', () => {
     const studio = source('components/portal/kit/pages/VoiceStudioKit.tsx');
 
     expect(studio.match(/dataUseNotice: LILLEY_DATA_USE_NOTICE/g)).toHaveLength(2);
     expect(studio).toContain(REQUIRED_PROVIDER_PROCESSING);
     expect(studio).toContain(REQUIRED_ACCOUNT_FACTS);
     expect(studio).toContain('through approved read-only tools');
-    expect(studio).toContain(
-      'This AI Career Tools session does not save the transcript to your WorkforceAP AI history or coach memory',
-    );
-    expect(studio).toContain("phase === 'ended' ? 'NOT SAVED TO WAP'");
-    expect(studio).not.toContain('completionEndpoint');
+    expect(VOICE_TRANSCRIPT_SAVED_NOTICE).toContain(REQUIRED_APPLICATION_PERSISTENCE);
+    expect(VOICE_TRANSCRIPT_SAVED_NOTICE).toContain(REQUIRED_EMAIL_DISCLOSURE);
     expect(studio).toContain('<Link href="/privacy"');
   });
 

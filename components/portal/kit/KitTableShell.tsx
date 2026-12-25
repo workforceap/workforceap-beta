@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Pagination } from '@astryxdesign/core/Pagination';
 import { cx, type KitDataAttrs } from './base';
@@ -305,10 +305,10 @@ export function KitTableShell({
                     const isExpanded = expanded.includes(row.key);
                     const subRowId = `${shellId}-sub-${row.key}`;
                     const rowLabel = row.label ?? `row ${row.key}`;
-                    return [
-                      <tr
-                        key={row.key}
-                        onClick={clickable ? () => onRowKeyClick?.(row.key) : undefined}
+                    return (
+                      <Fragment key={row.key}>
+                        <tr
+                          onClick={clickable ? () => onRowKeyClick?.(row.key) : undefined}
                         onKeyDown={
                           clickable
                             ? (e) => {
@@ -367,13 +367,14 @@ export function KitTableShell({
                             </Cell>
                           );
                         })}
-                      </tr>,
-                      row.subRow != null && isExpanded ? (
-                        <tr key={`${row.key}-sub`} id={subRowId} className="wa-kit-table-subrow">
+                      </tr>
+                      {row.subRow != null && isExpanded ? (
+                        <tr id={subRowId} className="wa-kit-table-subrow">
                           <td colSpan={colSpan}>{row.subRow}</td>
                         </tr>
-                      ) : null,
-                    ];
+                      ) : null}
+                      </Fragment>
+                    );
                   })
                 )}
               </tbody>

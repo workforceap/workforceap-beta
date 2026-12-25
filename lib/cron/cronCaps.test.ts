@@ -53,7 +53,8 @@ test('hottest cron routes honor newly bounded takes', () => {
 
   const recap = readRepo('app/api/cron/weekly-recap-email/route.ts');
   assert.doesNotMatch(recap, /memberEvent\.groupBy/);
-  assert.match(recap, /memberEvents:\s*\{\s*none:/);
+  // At-risk comes from the shared saved-alert loader, which caps its read.
+  assert.match(recap, /loadPersistedAtRiskScores\(THRESHOLDS\.CRITICAL\)/);
 
   const sync = readRepo('lib/coursera/syncMembers.ts');
   assert.match(sync, /COURSERA_SYNC_MEMBER_CAP/);
@@ -66,7 +67,7 @@ test('hottest cron routes honor newly bounded takes', () => {
 
 test('coursera-sync and b4b-sync no longer share the same minute', () => {
   const vercel = readRepo('vercel.json');
-  assert.match(vercel, /"path": "\/api\/cron\/coursera-sync"[\s\S]*?"schedule": "0 \*\/6 \* \* \*"/);
+  assert.match(vercel, /"path": "\/api\/cron\/coursera-sync"[\s\S]*?"schedule": "3 \*\/6 \* \* \*"/);
   assert.match(vercel, /"path": "\/api\/cron\/coursera-b4b-sync"[\s\S]*?"schedule": "30 \*\/6 \* \* \*"/);
 });
 

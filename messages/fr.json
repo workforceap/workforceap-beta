@@ -738,6 +738,10 @@
             "title": "Déjà enregistré : {company}",
             "body": "Rien de nouveau n’a été envoyé à votre conseiller. Votre placement était déjà enregistré à la suite d’une confirmation précédente. Dites-lui si les détails ont changé."
           },
+          "reported_to_staff": {
+            "title": "Transmis à votre équipe : {company}",
+            "body": "Vous avez déjà un placement enregistré, donc cet emploi n’a pas été consigné automatiquement. Votre équipe WorkforceAP a été prévenue et mettra votre dossier à jour."
+          },
           "failed": {
             "title": "Enregistré pour examen : {company}",
             "body": "Nous avons enregistré votre confirmation, mais le placement n’a pas pu être consigné automatiquement. Il est signalé à votre équipe pour examen."
@@ -852,6 +856,16 @@
     "heroDesc": "Indiquez comment nous joindre et répondez à quelques questions d'éligibilité — situation professionnelle, revenus du foyer et autorisation de travail. Ensuite vous choisissez des programmes et créez votre compte.",
     "heroDescHighlight": "Les programmes sont offerts sans frais pour les membres éligibles, financés par des subventions et des partenariats.",
     "heroDescSuffix": "Aucune expérience préalable requise. Nous vous aiderons à confirmer l'adéquation et l'éligibilité pour les prochaines étapes.",
+    "heroDescSelected": "Commencez par vos coordonnées et votre admissibilité. Le programme choisi reste avec votre demande.",
+    "step1LeadSelected": "Commencez par vos coordonnées et votre admissibilité. Le programme choisi reste sélectionné. Vous le revoyez ensuite, puis vous créez votre accès.",
+    "step1WhatNextBodySelected": "L'étape 2 revoit le programme que vous avez choisi. L'étape 3 crée votre compte pour enregistrer ce choix, examiner votre candidature et vous recontacter.",
+    "continueToProgramSelected": "Continuer — revoir votre programme →",
+    "resultsHeroTitleSelected": "Votre programme de départ : {title}",
+    "resultsHeroBodySelected": "Vérifiez vos sélections ci-dessous. Vous pouvez retirer le programme de départ ou classer jusqu'à trois choix par ordre de préférence.",
+    "resultsProgressLabelSelected": "Étape 2 sur 3 — vérifiez vos choix",
+    "resultsTitleSelected": "Vérifiez vos choix",
+    "resultsHintSelected": "Nous avons présélectionné le programme de départ. Vous pouvez le retirer ou classer jusqu'à trois choix par ordre de préférence.",
+    "resultsChangeProgram": "Vérifier ou changer les programmes",
     "helpTitle": "Besoin d'aide pour commencer ?",
     "helpBody": "Vous pouvez toujours nous contacter directement. Appelez un conseiller ou envoyez un message, et nous vous aiderons à démarrer la candidature manuellement et à expliquer le chemin de financement, l'éligibilité et la prochaine étape avant de vous engager.",
     "helpCta1": "Contacter un conseiller",
@@ -2046,7 +2060,7 @@
       "cardBestFor": "Idéal pour :",
       "headlineMain": "Trouvez le bon programme",
       "headlineAccent": "pour vos objectifs",
-      "heroDesc": "Explorez les programmes de formation professionnelle offerts sans frais pour les membres éligibles, avec des certifications de IBM, Google, AWS, Microsoft et CompTIA.",
+      "heroDesc": "Développez des compétences pratiques grâce à une formation professionnelle, dont la préparation aux examens de certification des fournisseurs. Comparez les programmes et confirmez votre admissibilité et votre financement avec un conseiller.",
       "heroCta1": "Démarrage rapide",
       "heroCta2": "Trouvez votre voie",
       "catalogTitle": "Parcourir les {count} programmes",
@@ -4792,7 +4806,7 @@
       "correctAnswerSr": "(bonne réponse)",
       "wrongAnswerSr": "(votre réponse, incorrecte)",
       "checking": "Vérification…",
-      "checkError": "Impossible de vérifier votre réponse. Choisissez une option pour réessayer.",
+      "checkError": "Impossible de vérifier votre réponse pour le moment. Votre sélection est conservée. Veuillez réessayer.",
       "correct": "Correct.",
       "explainWhy": "Voici pourquoi :",
       "seeResult": "Voir votre résultat →",
@@ -4834,17 +4848,36 @@
       "copied": "Copié !",
       "closeNotice": "Votre entraînement est encore en cours de vérification. Attendez le résultat avant de fermer.",
       "leaveConfirm": "Quitter cet entraînement ? Vos réponses et votre texte non enregistrés seront perdus.",
+      "retryCheck": "Réessayer",
+      "reloadMission": "Recharger la mission",
+      "signInAgain": "Se reconnecter",
       "errors": {
         "unauthorized": "Votre session a pris fin. Reconnectez-vous pour continuer.",
         "rate_limited": "Limite de requêtes dépassée. Réessayez dans quelques minutes.",
         "mission_not_found": "Mission introuvable",
         "not_enrolled": "Vous devez être inscrit à un programme pour tenter les missions de compétences.",
         "course_incomplete": "Vous devez terminer ce cours avant de tenter sa mission de compétences.",
+        "curriculum_version_mismatch": "Le programme de votre formation a été mis à jour. Rechargez cette page pour continuer avec la dernière mission.",
+        "invalid_request": "Nous n’avons pas pu lire votre réponse. Veuillez réessayer.",
         "attempt_cap": "Limite quotidienne d’essais atteinte pour cette mission. Faites une pause et revenez demain.",
         "coach_unavailable": "Notre coach n’est pas disponible pour le moment. Votre réponse n’a pas été évaluée. Réessayez dans quelques minutes.",
-        "save_failed": "Nous n’avons pas pu enregistrer votre résultat. Votre mission n’est pas encore marquée comme réussie. Réessayez.",
+        "save_failed": "Nous n’avons pas pu confirmer votre résultat. Vérifiez le statut de votre mission avant de réessayer.",
         "server_error": "Un problème est survenu de notre côté. Votre réponse n’a pas été évaluée. Réessayez."
       }
+    },
+    "teaser": {
+      "openMissions": "Ouvrir les missions de compétences",
+      "startChallenge": "Commencer le défi",
+      "retryMission": "Refaire la mission",
+      "openCareerProof": "Ouvrir les preuves de carrière",
+      "defaultStatus": "Réussissez une mission après chaque cours pour obtenir une puce de CV.",
+      "readyCourse": "Prête pour {course}.",
+      "readyGeneric": "Une mission est prête.",
+      "retryStatus": "Relisez la tentative précédente, puis réessayez.",
+      "progressStatus": "Terminez le prochain cours pour débloquer une autre mission.",
+      "lockedStatus": "Terminez un cours pour débloquer la première mission.",
+      "passedFraction": "{passed}/{total} réussies",
+      "progressAria": "{pct} % des missions de compétences réussies"
     }
   }
 }

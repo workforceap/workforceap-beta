@@ -96,6 +96,15 @@ export const EVENT_NAMES = [
   'skill_mission_needs_retry',
   'skill_mission_passed',
   'skill_mission_submitted',
+  'hitl_outreach_queued',
+  'hitl_outreach_claimed',
+  'hitl_outreach_approved_sent',
+  'hitl_outreach_downgraded_momentum',
+  'hitl_outreach_momentum_sent',
+  'hitl_outreach_snoozed',
+  'hitl_outreach_dismissed',
+  'message_sla_escalated',
+  'skill_mission_hint_requested',
 ] as const;
 
 export type EventName = (typeof EVENT_NAMES)[number];

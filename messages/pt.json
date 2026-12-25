@@ -738,6 +738,10 @@
             "title": "Já está registrada: {company}",
             "body": "Nada novo foi enviado ao seu conselheiro. Sua colocação já estava registrada por uma confirmação anterior. Avise-o se os detalhes mudaram."
           },
+          "reported_to_staff": {
+            "title": "Enviado à sua equipe: {company}",
+            "body": "Você já tem uma colocação registrada, então este trabalho não foi registrado automaticamente. Sua equipe da WorkforceAP foi avisada e vai atualizar o seu registro."
+          },
           "failed": {
             "title": "Salvo para análise: {company}",
             "body": "Salvamos sua confirmação, mas não foi possível registrar a colocação automaticamente. Ela foi sinalizada para sua equipe analisar."
@@ -852,6 +856,16 @@
     "heroDesc": "Informe como podemos entrar em contato e responda a algumas perguntas rápidas de elegibilidade — situação de trabalho, renda familiar e autorização de trabalho. Depois você escolhe programas e cria sua conta.",
     "heroDescHighlight": "Os programas são oferecidos sem custo para membros elegíveis, financiados por subsídios e parcerias.",
     "heroDescSuffix": "Nenhuma experiência prévia necessária. Ajudaremos você a confirmar a adequação e elegibilidade para os próximos passos.",
+    "heroDescSelected": "Comece com seus dados e sua elegibilidade. O programa escolhido permanece na sua inscrição.",
+    "step1LeadSelected": "Comece com seus dados e sua elegibilidade. O programa selecionado continua selecionado. Depois você revisa esse programa e cria seu acesso.",
+    "step1WhatNextBodySelected": "A etapa 2 revisa o programa que você escolheu. A etapa 3 cria sua conta para salvar essa escolha, analisar sua inscrição e entrar em contato.",
+    "continueToProgramSelected": "Continuar — revisar seu programa →",
+    "resultsHeroTitleSelected": "Seu programa inicial: {title}",
+    "resultsHeroBodySelected": "Revise suas seleções abaixo. Você pode remover o programa inicial ou ordenar até três opções por preferência.",
+    "resultsProgressLabelSelected": "Etapa 2 de 3 — revise suas opções",
+    "resultsTitleSelected": "Revise suas opções",
+    "resultsHintSelected": "Pré-selecionamos o programa com que você começou. Você pode removê-lo ou ordenar até três opções por preferência.",
+    "resultsChangeProgram": "Revisar ou mudar programas",
     "helpTitle": "Precisa de ajuda para começar?",
     "helpBody": "Você ainda pode entrar em contato diretamente conosco. Ligue para um conselheiro ou envie uma mensagem, e ajudaremos você a iniciar a candidatura manualmente e explicar o caminho de financiamento, elegibilidade e próximo passo antes de se comprometer.",
     "helpCta1": "Contatar um conselheiro",
@@ -2046,7 +2060,7 @@
       "cardBestFor": "Ideal para:",
       "headlineMain": "Encontre o programa certo",
       "headlineAccent": "para seus objetivos",
-      "heroDesc": "Explore programas de treinamento profissional oferecidos sem custo para membros qualificados, com certificações da IBM, Google, AWS, Microsoft e CompTIA.",
+      "heroDesc": "Desenvolva habilidades práticas com treinamento profissional, incluindo preparação para exames de certificação de fornecedores. Compare programas e confirme sua elegibilidade e financiamento com um orientador.",
       "heroCta1": "Início rápido",
       "heroCta2": "Encontre seu caminho",
       "catalogTitle": "Explorar todos os {count} programas",
@@ -4792,7 +4806,7 @@
       "correctAnswerSr": "(resposta correta)",
       "wrongAnswerSr": "(sua resposta, incorreta)",
       "checking": "Verificando…",
-      "checkError": "Não foi possível verificar sua resposta. Escolha uma opção para tentar de novo.",
+      "checkError": "Não foi possível verificar sua resposta agora. Sua seleção foi mantida. Tente novamente.",
       "correct": "Correto.",
       "explainWhy": "Veja o porquê:",
       "seeResult": "Ver como você foi →",
@@ -4834,17 +4848,36 @@
       "copied": "Copiado!",
       "closeNotice": "Sua prática ainda está sendo revisada. Aguarde o resultado antes de fechar.",
       "leaveConfirm": "Sair desta prática? Suas respostas e seu texto não salvos serão perdidos.",
+      "retryCheck": "Tentar novamente",
+      "reloadMission": "Recarregar missão",
+      "signInAgain": "Entrar novamente",
       "errors": {
         "unauthorized": "Sua sessão terminou. Entre novamente para continuar.",
         "rate_limited": "Limite de solicitações excedido. Tente novamente em alguns minutos.",
         "mission_not_found": "Missão não encontrada",
         "not_enrolled": "Você precisa estar inscrito em um programa para tentar as missões de competências.",
         "course_incomplete": "Você precisa concluir este curso antes de tentar a missão de competências dele.",
+        "curriculum_version_mismatch": "O currículo do seu programa foi atualizado. Recarregue esta página para continuar com a missão mais recente.",
+        "invalid_request": "Não foi possível ler sua resposta. Tente novamente.",
         "attempt_cap": "Limite diário de tentativas atingido para esta missão. Faça uma pausa e volte amanhã.",
         "coach_unavailable": "Nosso coach não está disponível agora. Sua resposta não foi avaliada. Tente novamente em alguns minutos.",
-        "save_failed": "Não foi possível salvar seu resultado. Sua missão ainda não está marcada como aprovada. Tente novamente.",
+        "save_failed": "Não foi possível confirmar seu resultado. Confira o status da missão antes de tentar novamente.",
         "server_error": "Algo deu errado do nosso lado. Sua resposta não foi avaliada. Tente novamente."
       }
+    },
+    "teaser": {
+      "openMissions": "Abrir missões de competências",
+      "startChallenge": "Iniciar desafio",
+      "retryMission": "Tentar a missão de novo",
+      "openCareerProof": "Abrir provas de carreira",
+      "defaultStatus": "Passe em uma missão após cada curso para ganhar um tópico de currículo.",
+      "readyCourse": "Pronta para {course}.",
+      "readyGeneric": "Há uma missão pronta.",
+      "retryStatus": "Revise a última tentativa e tente novamente.",
+      "progressStatus": "Conclua o próximo curso para liberar outra missão.",
+      "lockedStatus": "Conclua um curso para liberar a primeira missão.",
+      "passedFraction": "{passed}/{total} aprovadas",
+      "progressAria": "{pct}% das missões de competências aprovadas"
     }
   }
 }

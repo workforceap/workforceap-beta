@@ -33,6 +33,7 @@ test('programDisplayTitle: a stored full title still resolves through the catalo
 
 test('humanizeProgramSlug: keeps vendor acronyms and lowercases joiners', () => {
   assert.equal(humanizeProgramSlug('ai-and-software-development-ibm'), 'AI and Software Development IBM');
+  assert.equal(humanizeProgramSlug('AI Professional Practitioner Certificate (ibm)'), 'AI Professional Practitioner Certificate (IBM)');
   assert.equal(humanizeProgramSlug('it-automation-with-python'), 'IT Automation with Python');
   assert.equal(humanizeProgramSlug('comptia-a-plus'), 'CompTIA A Plus');
   assert.equal(humanizeProgramSlug(''), '');

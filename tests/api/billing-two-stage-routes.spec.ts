@@ -28,6 +28,7 @@ const h = vi.hoisted(() => {
     payments: [] as Array<Record<string, unknown>>,
     auditCreate: null as null | (() => never),
     failBillingReads: false,
+    assessmentAnswers: null as unknown,
   };
   return { ORG, OTHER_ORG, ADMIN, MEMBER, CASE, state };
 });
@@ -92,8 +93,13 @@ function prismaFake() {
     h.state[key].filter((r) => r.caseId === where.caseId && r.organizationId === where.organizationId);
   const db = {
     user: {
-      findFirst: async ({ where }: { where: { id: string; organizationId: string } }) =>
-        h.state.userOrg.get(where.id) === where.organizationId ? { id: where.id, organizationId: where.organizationId, fullName: 'Synthetic Student', email: 'student@example.test' } : null,
+      findFirst: async ({ where, select }: { where: { id: string; organizationId: string }; select?: Record<string, unknown> }) => {
+        // Respect the select so missing the server-side answers query fails the test.
+        return h.state.userOrg.get(where.id) === where.organizationId
+          ? { id: where.id, organizationId: where.organizationId, fullName: 'Synthetic Student', email: 'student@example.test',
+              assessmentScorePct: 69, ...(select?.assessmentAnswers ? { assessmentAnswers: h.state.assessmentAnswers } : {}) }
+          : null;
+      },
       findMany: async () => [],
     },
     billingCase: {
@@ -201,6 +207,8 @@ import { signerIntentStatement } from '@/lib/billing/twoStage/signing';
 import { syntheticPng } from '../fixtures/billing/syntheticPng';
 import { getProgramSyllabus } from '@/shared/programSyllabi';
 import { validateFields } from '@/lib/billing/twoStage/api/draft';
+import { STANDARD_MINIMUM_REQUIREMENTS_TEXT } from '@/lib/billing/twoStage/minimumRequirements';
+import { ASSESSMENT_QUESTIONS } from '@/lib/assessment/answer-key';
 
 const ORIGIN = 'http://localhost';
 const base = `${ORIGIN}/api/admin/members/${h.MEMBER}/billing/two-stage/cases`;
@@ -211,6 +219,11 @@ function jsonReq(url: string, body: unknown, headers: Record<string, string> = {
 function putJson(url: string, body: unknown, headers: Record<string, string> = { origin: ORIGIN }) {
   return new Request(url, { method: 'PUT', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 }
+/** Stored answers built from the server key: Q1..`right` correct, later answered questions wrong, questions after `upTo` unanswered. */
+function storedAnswers(right: number, upTo = ASSESSMENT_QUESTIONS.length) {
+  return Object.fromEntries(ASSESSMENT_QUESTIONS.filter((q) => q.id <= upTo).map((q) => [String(q.id), q.id <= right ? q.correct : q.correct === 'A' ? 'B' : 'A']));
+}
+
 const memberParams = () => ({ params: Promise.resolve({ id: h.MEMBER }) });
 const caseParams = <T extends object>(extra: T = {} as T) => ({ params: Promise.resolve({ id: h.MEMBER, caseId: h.CASE, ...extra }) });
 
@@ -236,6 +249,7 @@ beforeEach(() => {
   h.state.signatureAssets = [];
   h.state.payments = [];
   h.state.failBillingReads = false;
+  h.state.assessmentAnswers = null;
   mocks.getUser.mockResolvedValue({ id: h.ADMIN });
   mocks.isAdmin.mockResolvedValue(true);
   mocks.isSuperAdmin.mockResolvedValue(false);
@@ -457,6 +471,17 @@ describe('member document previews: incomplete information is allowed without is
     expect(JSON.stringify(h.state.records)).toBe(savedBeforeEditorPreview);
     expect(current).not.toContain('Frozen earlier class name');
     expect(current).not.toContain('Frozen earlier class description.');
+    expect(current).toContain('MINIMUM REQUIREMENTS');
+    expect(current).toContain('Battery Life: 3+ hours');
+    const edited = await pdfText(await memberPreviewPost(jsonReq(url('j5'), {
+      caseId: h.CASE, previewSource: 'editor', minimumRequirements: ' • Memory:\t16 GB RAM  \r\n\r\n– Webcam: 1080p',
+    }), params()));
+    expect(edited.replace(/\s+/gu, ' ')).toMatch(/MINIMUM REQUIREMENTS • Memory: 16 GB RAM • Webcam: 1080p/u);
+    expect(edited).not.toContain('Battery Life');
+    const none = await pdfText(await memberPreviewPost(jsonReq(url('j5'), {
+      caseId: h.CASE, previewSource: 'editor', minimumRequirements: '',
+    }), params()));
+    expect(none).not.toContain('MINIMUM REQUIREMENTS');
     (h.state.records[0].content as { training: Record<string, unknown> }).training.classDescription = undefined;
     const legacy = await pdfText(await memberPreviewGet(new Request(url('j5', `?caseId=${h.CASE}`)), params()));
     expect(legacy.replace(/\s+/gu, ' ')).toContain('CLASS DESCRIPTION [Not provided]');
@@ -465,9 +490,36 @@ describe('member document previews: incomplete information is allowed without is
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
+  it('uses stored answers for J5 editor previews, not submitted or legacy scores', async () => {
+    const editor = () => memberPreviewPost(jsonReq(url('j5'), {
+      caseId: h.CASE, previewSource: 'editor', wapatTotalPct: 100, assessmentAnswers: storedAnswers(35),
+    }), params());
+    h.state.assessmentAnswers = storedAnswers(26);
+    expect(await pdfText(await editor())).toMatch(/WAPAT Assessment Score\s+74\.3%/u);
+    h.state.assessmentAnswers = storedAnswers(0);
+    expect(await pdfText(await editor())).toMatch(/WAPAT Assessment Score\s+0%/u);
+    for (const answers of [null, storedAnswers(34, 34)]) {
+      h.state.assessmentAnswers = answers;
+      expect(await pdfText(await editor())).not.toContain('WAPAT');
+    }
+  });
+
+  it('uses only frozen scores for saved J5 previews, including versions predating the field', async () => {
+    h.state.assessmentAnswers = storedAnswers(26);
+    const current = () => memberPreviewGet(new Request(url('j5', `?caseId=${h.CASE}`)), params());
+    const content = { kind: 'j5_quote_voucher_request', training: { className: 'Frozen class' } };
+    const record = { organizationId: h.ORG, caseId: h.CASE, stage: 'j5', status: 'signed', content };
+    h.state.records = [record];
+    expect(await pdfText(await current())).not.toContain('WAPAT');
+    h.state.records = [{ ...record, content: { ...content, wapatTotalPct: 80 } }];
+    expect(await pdfText(await current())).toMatch(/WAPAT Assessment Score\s+80%/u);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
   it('validates the final formatted phone length and retains the required-phone gate', () => {
     const values = {
       boardName: { value: 'Board', source: 'draft' as const },
+      minimumRequirements: { value: '', source: 'draft' as const },
       'student.name': { value: 'Student', source: 'draft' as const },
       'student.email': { value: 'student@example.test', source: 'draft' as const },
       'counselor.name': { value: 'Counselor', source: 'draft' as const },
@@ -1461,6 +1513,99 @@ describe('two-stage routes: signing a J5 with the approved image', () => {
     expectedVersionHash: null,
   };
 
+  function mockDraftUpdate() {
+    mocks.recordUpdate.mockImplementation(async (args) => {
+      const { where, data } = args as { where: { contentSha256: string }; data: Record<string, unknown> };
+      const row = h.state.records[0];
+      if (row.contentSha256 !== where.contentSha256) return { count: 0 };
+      Object.assign(row, data);
+      return { count: 1 };
+    });
+  }
+
+  it('refreshes an unsigned J5 from stored answers only on save and binds the score to that version', async () => {
+    const { hash } = seedDraft(null);
+    mockDraftUpdate();
+    const path = `${base}/${h.CASE}/j5/draft`;
+    const params = caseParams({ stage: 'j5' });
+    const patch = { expectedVersionHash: hash, wapatTotalPct: 100, assessmentAnswers: storedAnswers(35) };
+    h.state.assessmentAnswers = storedAnswers(26);
+    const preview = await (await reviewDraftRoute(jsonReq(`${path}/review`, patch), params)).json();
+    expect(preview.wapatTotalPct).toBe(74.3);
+    expect(preview.current).not.toHaveProperty('wapatTotalPct');
+    expect(preview.fields).not.toHaveProperty('wapatTotalPct');
+    expect(preview).not.toHaveProperty('assessmentAnswers');
+    const saved = await (await saveDraftRoute(putJson(path, patch), params)).json();
+    expect(saved.versionHash).toBe(preview.versionHashIfSaved);
+    expect(saved.record.wapatTotalPct).toBe(74.3);
+    expect(h.state.records[0].content).not.toHaveProperty('assessmentAnswers');
+
+    h.state.assessmentAnswers = storedAnswers(0);
+    const retake = await (await reviewDraftRoute(jsonReq(`${path}/review`, {}), params)).json();
+    expect(retake.current.wapatTotalPct).toBe(74.3);
+    expect(retake.wapatTotalPct).toBe(0);
+    expect(retake.versionHashIfSaved).not.toBe(saved.versionHash);
+    h.state.assessmentAnswers = storedAnswers(20, 20);
+    const incomplete = await saveDraftRoute(putJson(path, { ...patch, expectedVersionHash: saved.versionHash }), params);
+    expect(incomplete.status).toBe(200);
+    expect((await incomplete.json()).record).not.toHaveProperty('wapatTotalPct');
+    expect(h.state.records[0].content).not.toHaveProperty('wapatTotalPct');
+  });
+
+  it('defaults new and legacy J5 drafts, then freezes edits and preserves None on reopen', async () => {
+    const { hash } = seedDraft(null);
+    const seeded = h.state.records.splice(0);
+    const path = `${base}/${h.CASE}/j5/draft`;
+    const params = caseParams({ stage: 'j5' });
+    const review = (patch: object = {}) => reviewDraftRoute(jsonReq(`${path}/review`, patch), params);
+    expect((await (await review()).json()).fields.minimumRequirements).toEqual({ value: STANDARD_MINIMUM_REQUIREMENTS_TEXT, source: 'default', error: null });
+    h.state.records.push(...seeded);
+    const legacy = await (await review()).json();
+    expect(legacy.fields.minimumRequirements).toEqual({ value: STANDARD_MINIMUM_REQUIREMENTS_TEXT, source: 'default', error: null });
+    expect(legacy.versionHashIfSaved).not.toBe(hash);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    mockDraftUpdate();
+    const patch = { expectedVersionHash: hash, minimumRequirements: '  • Memory:\t16 GB RAM  \r\n\r\n- Webcam: 1080p  ' };
+    const editedReview = await (await review(patch)).json();
+    const editedResponse = await saveDraftRoute(putJson(path, patch), params);
+    expect(editedResponse.status).toBe(200);
+    const edited = await editedResponse.json();
+    expect(edited.record.minimumRequirements).toEqual(['Memory: 16 GB RAM', 'Webcam: 1080p']);
+    expect(edited.versionHash).toBe(editedReview.versionHashIfSaved);
+    expect(edited.versionHash).not.toBe(hash);
+    expect((await (await review()).json()).fields.minimumRequirements.value).toBe('Memory: 16 GB RAM\nWebcam: 1080p');
+    const noneResponse = await saveDraftRoute(putJson(path, { expectedVersionHash: edited.versionHash, minimumRequirements: '' }), params);
+    expect(noneResponse.status).toBe(200);
+    const none = await noneResponse.json();
+    expect(none.record.minimumRequirements).toEqual([]);
+    expect(none.versionHash).not.toBe(edited.versionHash);
+    const reopened = await (await review()).json();
+    expect(reopened.fields.minimumRequirements).toEqual({ value: '', source: 'draft', error: null });
+    expect(reopened.versionHashIfSaved).toBe(none.versionHash);
+  });
+
+  it.each([
+    ['non-WinAnsi text', 'Memory: 李', /characters or spacing/u],
+    ['too many lines', Array(15).fill('Memory: 8 GB').join('\n'), /at most 14/u],
+    ['overlong line', 'W'.repeat(101), /100 characters/u],
+    ['page overflow within both caps', Array(14).fill('Additional storage and network capacity '.repeat(2).trim()).join('\n'), /do not fit on one page/u],
+  ])('refuses unprintable J5 requirements at review and save: %s', async (_name, minimumRequirements, message) => {
+    const { hash } = seedDraft(null);
+    const path = `${base}/${h.CASE}/j5/draft`;
+    const params = caseParams({ stage: 'j5' });
+    const patch = { expectedVersionHash: hash, minimumRequirements };
+    const review = await reviewDraftRoute(jsonReq(`${path}/review`, patch), params);
+    expect(review.status).toBe(200);
+    const dto = await review.json();
+    expect(dto.complete).toBe(false);
+    expect(dto.fields.minimumRequirements.error).toEqual({ code: 'TEXT_NOT_PRINTABLE', message: expect.stringMatching(message) });
+    const saved = await saveDraftRoute(putJson(path, patch), params);
+    expect(saved.status).toBe(422);
+    expect((await saved.json()).fields.minimumRequirements).toEqual(dto.fields.minimumRequirements.error);
+    expect(mocks.recordUpdate).not.toHaveBeenCalled();
+    expect(h.state.records[0].contentSha256).toBe(hash);
+  });
+
   it('creates a mock directly from complete editor fields and recorded readiness with no saved draft or side effects', async () => {
     seedDraft(null);
     h.state.records = [];
@@ -1469,6 +1614,7 @@ describe('two-stage routes: signing a J5 with the approved image', () => {
     const before = JSON.stringify({ records: h.state.records, attestations: h.state.attestations, artifacts: h.state.artifacts });
     const auditCalls = mocks.auditLog.mock.calls.length;
     const emailCalls = mocks.emailSend.mock.calls.length;
+    h.state.assessmentAnswers = storedAnswers(26);
     const response = await reviewDraftRoute(jsonReq(`${base}/${h.CASE}/j5/draft/review?mode=mock`, mockEditorValues), caseParams({ stage: 'j5' }));
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('application/pdf');
@@ -1484,6 +1630,9 @@ describe('two-stage routes: signing a J5 with the approved image', () => {
       expect(text).toContain('Typed Student | typed.student@example.test');
       expect(text).toContain('Typed Counselor | typed.counselor@example.test');
       expect(text).toContain('Synthetic Review Board');
+      expect(text).toMatch(/WAPAT Assessment Score\s+74\.3%/u);
+      expect(text).toContain('MINIMUM REQUIREMENTS');
+      expect(text).toContain('Battery Life: 3+ hours');
       expect(text).toContain('March 30, 2027');
       const metadata = await pdf.getMetadata();
       expect((metadata.info as { Title?: string }).Title).toContain('WAP-MOCK-PREVIEW');

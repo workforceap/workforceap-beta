@@ -127,7 +127,7 @@ async function extractJobDescriptionFromUrl(url: string): Promise<
 }
 
 export interface MatchAnalysisOutput {
-  matchScore: number;
+  matchScore: number | null;
   strengths: string[];
   gaps: string[];
   quickWins: string[];
@@ -136,7 +136,7 @@ export interface MatchAnalysisOutput {
 
 function parseMatchAnalysis(aiOutput: string): MatchAnalysisOutput {
   const lines = aiOutput.split('\n');
-  let matchScore = 70; // Default realistic score
+  let matchScore: number | null = null;
   const strengths: string[] = [];
   const gaps: string[] = [];
   const quickWins: string[] = [];

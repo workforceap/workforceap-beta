@@ -1,7 +1,9 @@
+'use client';
+
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Handshake, Building2, HeartHandshake, Users, Plus, GraduationCap } from 'lucide-react';
 import { partnerDirectoryMeta } from '@/lib/partner/adminSchoolPartner';
-import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Token, type TokenColor } from '@astryxdesign/core/Token';
 import {
@@ -9,10 +11,12 @@ import {
   PageOpener,
   KpiStrip,
   KitEmptyState,
+  FormField,
   colorVar,
   type KpiItem,
   type KitColor,
 } from '@/components/portal/kit';
+import { KitTablePager } from '@/components/portal/kit/KitTableShell';
 import { PARTNERS_DIRECTORY_EMPTY } from '@/lib/admin/directoryEmptyState';
 import { KitLinkButton } from '@/components/portal/kit/KitLinkButton';
 
@@ -98,6 +102,27 @@ export function PartnersDirectoryKit({
   totalPlaced: totalPlacedProp,
   signupIntakeHref,
 }: PartnersDirectoryKitProps) {
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const DIRECTORY_PAGE_SIZE = 12;
+
+  const sortedAndFiltered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const sorted = [...partners].sort((a, b) => {
+      const schoolDelta = Number(partnerDirectoryMeta(b).isSchool) - Number(partnerDirectoryMeta(a).isSchool);
+      if (schoolDelta !== 0) return schoolDelta;
+      return a.name.localeCompare(b.name);
+    });
+    if (!q) return sorted;
+    return sorted.filter((p) => `${p.name} ${p.slug} ${p.referralCode ?? ''} ${p.partnerType ?? ''}`.toLowerCase().includes(q));
+  }, [partners, search]);
+
+  const safePage = Math.min(page, Math.max(1, Math.ceil(sortedAndFiltered.length / DIRECTORY_PAGE_SIZE)));
+  const pagedPartners = sortedAndFiltered.slice(
+    (safePage - 1) * DIRECTORY_PAGE_SIZE,
+    safePage * DIRECTORY_PAGE_SIZE,
+  );
+
   const count = total ?? partners.length;
   const pageReferrals = partners.reduce((sum, p) => sum + p.referrals, 0);
   const pagePlaced = partners.reduce((sum, p) => sum + p.placed, 0);
@@ -130,6 +155,21 @@ export function PartnersDirectoryKit({
         <KpiStrip items={kpis} cols={4} />
       </div>
 
+      {partners.length > 4 ? (
+        <div className="wa-mb-4" style={{ maxWidth: 28 * 16 }}>
+          <FormField
+            label="Search partners"
+            type="search"
+            placeholder="Partner name, slug, or referral code…"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPage(1);
+            }}
+          />
+        </div>
+      ) : null}
+
       {partners.length === 0 ? (
         <div className="wa-kit-card">
           <KitEmptyState
@@ -145,15 +185,19 @@ export function PartnersDirectoryKit({
             }
           />
         </div>
+      ) : sortedAndFiltered.length === 0 ? (
+        <div className="wa-kit-card">
+          <KitEmptyState
+            kind="filtered"
+            title="No matching partners"
+            description="Clear the search filter to view all partner organizations."
+            primaryAction={{ label: 'Clear search', onClick: () => { setSearch(''); setPage(1); } }}
+          />
+        </div>
       ) : (
-        <div className="wa-grid wa-grid-cols-1 md:wa-grid-cols-2 lg:wa-grid-cols-3 wa-gap-4">
-          {[...partners]
-            .sort((a, b) => {
-              const schoolDelta = Number(partnerDirectoryMeta(b).isSchool) - Number(partnerDirectoryMeta(a).isSchool);
-              if (schoolDelta !== 0) return schoolDelta;
-              return a.name.localeCompare(b.name);
-            })
-            .map((p, i) => {
+        <div data-kit-list="" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="wa-grid wa-grid-cols-1 md:wa-grid-cols-2 lg:wa-grid-cols-3 wa-gap-4">
+            {pagedPartners.map((p, i) => {
             const tile = TILE_PALETTE[i % TILE_PALETTE.length];
             const meta = partnerDirectoryMeta(p);
             const Icon = meta.isSchool ? GraduationCap : TILE_ICONS[i % TILE_ICONS.length];
@@ -219,6 +263,16 @@ export function PartnersDirectoryKit({
               </Link>
             );
           })}
+          </div>
+          <KitTablePager
+            pagination={{
+              page: safePage,
+              pageSize: DIRECTORY_PAGE_SIZE,
+              totalItems: sortedAndFiltered.length,
+              onChange: setPage,
+              label: 'Partners directory pagination',
+            }}
+          />
         </div>
       )}
     </DesignSurface>

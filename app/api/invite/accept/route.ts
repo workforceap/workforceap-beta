@@ -33,12 +33,14 @@ import {
 import { activeCurriculumVersion } from '@/lib/member/curriculumAssignment';
 import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import { upsertEquivalentCourseEnrollment } from '@/lib/member/courseEnrollmentAssignment';
+import { ensureSelfServeCounselorAssigned } from '@/lib/counselor/autoAssign';
 import {
   EXACT_EMAIL_CANDIDATE_LIMIT,
   pickExactEmailMatch,
 } from '@/lib/db/exactEmailMatch';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
+import { crossTenantOK } from '@/lib/tenant/withTenantScope';
 
 type InviteTx = Prisma.TransactionClient;
 type AuthCreateResult = Awaited<ReturnType<ReturnType<typeof getSupabaseAdmin>['auth']['admin']['createUser']>>;
@@ -761,6 +763,26 @@ async function acceptExistingUser(
   }
 
   const roleLabel = invitationRoleLabel(invitation.role);
+  if (invitation.role === 'member') {
+    after(async () => {
+      try {
+        const existingMember = await crossTenantOK(() =>
+          prisma.user.findUnique({
+            where: { id: user.id },
+            select: { organizationId: true },
+          }),
+        );
+        if (existingMember?.organizationId) {
+          await ensureSelfServeCounselorAssigned({
+            memberId: user.id,
+            organizationId: existingMember.organizationId,
+          });
+        }
+      } catch (err) {
+        console.error('[invite/accept] auto-assign existing member failed:', err);
+      }
+    });
+  }
   const inviter = await loadInviterForNotification(invitation.invitedById);
 
   if (inviter?.email) {
@@ -907,6 +929,7 @@ async function finishNewUserDbSetup(
 
   const invitationId = invitation.id;
   let txStep = 'start';
+  let assignedOrganizationId = organizationId;
   try {
     await prisma.$transaction(async (tx) => {
       inviteAcceptLog('tx:start', { invitationId });
@@ -951,6 +974,7 @@ async function finishNewUserDbSetup(
           : null,
         enrolledAt: assignProgram ? new Date() : null,
       });
+      assignedOrganizationId = stampedOrganizationId;
 
       if (assignProgram && invitation.programSlug) {
         txStep = 'sync_course_enrollment_new';
@@ -1052,6 +1076,14 @@ async function finishNewUserDbSetup(
   }
 
   const roleLabel = invitationRoleLabel(invitation.role);
+  if (invitation.role === 'member') {
+    after(() =>
+      ensureSelfServeCounselorAssigned({
+        memberId: authUserId,
+        organizationId: assignedOrganizationId,
+      }).catch((err) => console.error('[invite/accept] auto-assign new member failed:', err)),
+    );
+  }
   const inviter = await loadInviterForNotification(invitation.invitedById);
 
   if (inviter?.email) {

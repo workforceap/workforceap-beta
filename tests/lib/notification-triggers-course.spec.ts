@@ -118,6 +118,7 @@ vi.mock('@/lib/notifications/create', () =>
   }));
 
 // ─── Imports after mocks ───
+import { prisma } from '@/lib/db/prisma';
 import { completeMemberCourse } from '@/lib/member/courseCompletion';
 import { getDiscoveredProgram, getProgramBySlug } from '@/lib/content/programs';
 import { sendCourseCompletedEmail } from '@/lib/email';
@@ -183,6 +184,23 @@ describe('Trigger: course_complete', () => {
         }),
       })
     );
+  });
+
+  it('does not email a member who unsubscribed, but keeps the portal and partner notices', async () => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({
+      id: 'user-1',
+      enrolledProgram: 'it-cyber',
+      email: 'jane@example.com',
+      fullName: 'Jane Doe',
+      organizationId: 'org-1',
+      notificationsUpdates: false,
+    } as never);
+
+    await completeMemberCourse({ userId: 'user-1', courseSlug: 'net-fund', source: 'member', notify: true });
+
+    expect(sendCourseCompletedEmail).not.toHaveBeenCalled();
+    expect(sendPartnerMilestoneEmail).toHaveBeenCalledOnce();
+    expect(createNotification).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-1', title: 'Course completed!' }));
   });
 
   it('does not create notifications when notify is false', async () => {

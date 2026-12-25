@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import TwoStageStageEditor from '@/app/admin/members/[id]/billing/TwoStageStageEditor';
+import { STANDARD_MINIMUM_REQUIREMENTS_TEXT } from '@/lib/billing/twoStage/minimumRequirements';
 import type { DraftReviewDto } from '@/lib/billing/twoStage/dto';
 import { CASE_ID, HASH_A, MEMBER_ID, j5Draft, jsonResponse } from '../fixtures/billing/twoStageSummary';
 
@@ -63,6 +64,46 @@ afterEach(() => {
 });
 
 describe('editor PDF preview', () => {
+  it.each([[74.3, '74.3%'], [0, '0%'], [null, 'No score on file']] as const)('shows the server score (%s) without submitting it', async (wapatTotalPct, display) => {
+    const calls = mockNetwork(undefined, review({ wapatTotalPct }));
+    render(editor());
+    expect(await screen.findByText(`WAPAT Assessment Score: ${display}`)).toBeVisible();
+    await startPreview();
+    await screen.findByTitle('Unsaved J5 PDF preview');
+    for (const call of calls) expect(call.body).not.toHaveProperty('wapatTotalPct');
+  });
+
+  it('distinguishes the latest score from the saved draft after a retake', async () => {
+    mockNetwork(undefined, review({ current: { ...j5Draft(), wapatTotalPct: 0 }, wapatTotalPct: 74.3 }));
+    render(editor());
+    expect(await screen.findByText('WAPAT Assessment Score: 74.3% on next save (saved draft: 0%)')).toBeVisible();
+  });
+
+  it('prefills the standard requirements and sends custom or empty text to the preview', async () => {
+    const dto = review();
+    dto.fields.minimumRequirements = { value: STANDARD_MINIMUM_REQUIREMENTS_TEXT, source: 'default', error: null };
+    const calls = mockNetwork(undefined, dto);
+    render(editor());
+    const requirements = await screen.findByRole('textbox', { name: 'Minimum requirements' });
+    const preset = screen.getByRole('combobox', { name: 'Minimum requirements preset' });
+    expect(requirements).toHaveValue(STANDARD_MINIMUM_REQUIREMENTS_TEXT);
+    expect(preset).toHaveDisplayValue('Standard minimum requirements');
+    const custom = 'Memory: 16 GB RAM\nWebcam: 1080p';
+    fireEvent.change(requirements, { target: { value: custom } });
+    expect(preset).toHaveDisplayValue('Custom');
+    await startPreview();
+    await screen.findByTitle('Unsaved J5 PDF preview');
+    expect(calls.filter((call) => call.url.endsWith('/preview')).at(-1)?.body.minimumRequirements).toBe(custom);
+    fireEvent.change(preset, { target: { value: 'none' } });
+    expect(requirements).toHaveValue('');
+    await startPreview();
+    await screen.findByTitle('Unsaved J5 PDF preview');
+    expect(calls.filter((call) => call.url.endsWith('/preview')).at(-1)?.body.minimumRequirements).toBe('');
+    fireEvent.change(preset, { target: { value: 'standard' } });
+    expect(requirements).toHaveValue(STANDARD_MINIMUM_REQUIREMENTS_TEXT);
+    expect(preset).toHaveDisplayValue('Standard minimum requirements');
+  });
+
   it.each([
     ['5125550123', '(512) 555-0123'],
     ['+15125550123 ext. 42', '(512) 555-0123 ext. 42'],

@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  thread: vi.fn(), member: vi.fn(), assignment: vi.fn(),
+  thread: vi.fn(), member: vi.fn(), assignment: vi.fn(), counselor: vi.fn(),
   admin: vi.fn(), adminInOrg: vi.fn(), superAdmin: vi.fn(),
 }));
 vi.mock('@/lib/db/prisma', () => ({ prisma: {
   messageThread: { findUnique: mocks.thread },
   user: { findFirst: mocks.member },
   counselorAssignment: { findFirst: mocks.assignment },
+  counselor: { findFirst: mocks.counselor },
 } }));
 vi.mock('@/lib/auth/roles', () => ({
   isAdmin: mocks.admin, isAdminInOrg: mocks.adminInOrg, isSuperAdmin: mocks.superAdmin,
@@ -23,6 +24,7 @@ beforeEach(() => {
   mocks.adminInOrg.mockResolvedValue(false);
   mocks.superAdmin.mockResolvedValue(false);
   mocks.assignment.mockResolvedValue(null);
+  mocks.counselor.mockResolvedValue(null);
 });
 
 describe('member conversation authority follows current assignments', () => {

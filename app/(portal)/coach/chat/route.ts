@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { getUser } from '@/lib/auth/server';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
 import { chatCompletion } from '@/lib/ai/groq';
@@ -16,34 +17,19 @@ const BASE_COACH_SYSTEM = `You are a WorkforceAP career coach helping members wi
 Be practical, warm, and concise. Ask one focused question at a time when clarifying.
 Do not give medical, legal, or financial advice.`;
 
-type ChatHistoryEntry = { role: 'user' | 'assistant'; content: string };
+const MAX_MESSAGE_CHARS = 2_000;
+const MAX_HISTORY_TURNS = 20;
+const MAX_HISTORY_BYTES = 16 * 1024;
 
-function normalizeHistory(input: unknown): ChatHistoryEntry[] {
-  if (!Array.isArray(input)) return [];
-  return input
-    .map((entry): ChatHistoryEntry | null => {
-      if (!entry || typeof entry !== 'object') return null;
-      const role = 'role' in entry && entry.role === 'assistant' ? 'assistant' : 'user';
-      const content =
-        'content' in entry && typeof entry.content === 'string' ? entry.content.trim() : '';
-      if (!content) return null;
-      return { role, content };
-    })
-    .filter((entry): entry is ChatHistoryEntry => entry !== null);
-}
+const historyEntrySchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().trim().min(1).max(MAX_MESSAGE_CHARS),
+});
 
-function historyToCoachTurns(history: ChatHistoryEntry[], coachReply: string, memberMessage: string): CoachTurn[] {
-  const turns: CoachTurn[] = [];
-  for (const entry of history) {
-    turns.push({
-      role: entry.role === 'assistant' ? 'agent' : 'user',
-      text: entry.content,
-    });
-  }
-  turns.push({ role: 'user', text: memberMessage });
-  turns.push({ role: 'agent', text: coachReply });
-  return turns;
-}
+const coachChatBodySchema = z.object({
+  message: z.string().trim().min(1, 'message is required').max(MAX_MESSAGE_CHARS),
+  history: z.array(historyEntrySchema).max(MAX_HISTORY_TURNS).optional().default([]),
+});
 
 export const POST = withApiGuc(async (req: NextRequest) => {
   try {
@@ -59,43 +45,62 @@ export const POST = withApiGuc(async (req: NextRequest) => {
     if (!success) {
       return NextResponse.json(
         { error: 'Rate limit exceeded. Please try again in a few minutes.' },
-        { status: 429 }
+        { status: 429 },
       );
     }
 
-    let body: { message?: unknown; history?: unknown };
+    let rawBody: unknown;
     try {
-      body = (await req.json()) as { message?: unknown; history?: unknown };
+      rawBody = await req.json();
     } catch {
       return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
     }
 
-    const message = typeof body.message === 'string' ? body.message.trim() : '';
-    if (!message) {
-      return NextResponse.json({ error: 'message is required' }, { status: 400 });
+    const parsed = coachChatBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.errors[0]?.message ?? 'Invalid request body' },
+        { status: 400 },
+      );
     }
 
-    const history = normalizeHistory(body.history);
+    const { message, history } = parsed.data;
+    const historyBytes = Buffer.byteLength(JSON.stringify(history), 'utf8');
+    if (historyBytes > MAX_HISTORY_BYTES) {
+      return NextResponse.json(
+        { error: 'Conversation history is too large. Please start a new chat.' },
+        { status: 400 },
+      );
+    }
+
     const memorySummary = await loadCoachMemory(user.id);
     const systemPrompt = appendCoachMemoryToSystemPrompt(BASE_COACH_SYSTEM, memorySummary);
 
     const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
       { role: 'system', content: systemPrompt },
+      ...history.map((entry) => ({ role: entry.role, content: entry.content })),
+      { role: 'user', content: message },
     ];
-    for (const entry of history) {
-      messages.push({ role: entry.role, content: entry.content });
-    }
-    messages.push({ role: 'user', content: message });
 
     const raw = await chatCompletion(messages, { maxTokens: 600, temperature: 0.6 });
     const reply = cleanSpokenLine(
-      raw ?? 'I am having trouble responding right now. Please try again in a moment.'
+      raw ?? 'I am having trouble responding right now. Please try again in a moment.',
     );
 
-    const recentTurns = historyToCoachTurns(history, reply, message);
-    void updateCoachMemory({ userId: user.id, recentTurns }).catch((err) => {
-      console.error('[coach/chat] memory update failed:', err);
-    });
+    // Server-owned memory only: never persist client-forged assistant turns from
+    // `body.history` into rolling CoachMemory. Run inside `after()` so Vercel
+    // does not freeze mid-write.
+    if (raw) {
+      const serverOwnedTurns: CoachTurn[] = [
+        { role: 'user', text: message },
+        { role: 'agent', text: reply },
+      ];
+      after(() =>
+        updateCoachMemory({ userId: user.id, recentTurns: serverOwnedTurns }).catch((err) => {
+          console.error('[coach/chat] memory update failed:', err);
+        }),
+      );
+    }
 
     return NextResponse.json({ reply });
   } catch (error) {

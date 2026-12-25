@@ -91,7 +91,7 @@ test('every registry scheduleLabel is the formatted schedule', () => {
  * nothing. Fixing it changes what an existing toggle governs, so it is a
  * follow-up that needs a decision (X03 PR). This list may only shrink.
  */
-const KNOWN_WORKFLOW_KEY_DRIFT = ['data-cleanup', 'milestone-cascade-draft', 'milestone-cascade-expire'];
+const KNOWN_WORKFLOW_KEY_DRIFT: string[] = [];
 
 test('registry workflowKey is the recorded jobName, except the known drift', () => {
   const drift = CRON_REGISTRY.filter((c) => CRON_JOB_NAME_BY_PATH[c.apiPath] !== c.workflowKey).map((c) => c.id);

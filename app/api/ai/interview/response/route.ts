@@ -4,8 +4,11 @@ import { checkAIToolRateLimit } from '@/lib/rate-limit';
 import { chatCompletion } from '@/lib/ai/groq';
 import { ifAiUnconfigured } from '@/lib/ai/aiUnavailableResponse';
 import { loadCoachContextBlock } from '@/lib/ai/coachContextBlock';
-import { interviewSessions } from '../_sessionStore';
-import { interviewResponseSchema } from '@/lib/validation/aiInterview';
+import { getInterviewSession, saveInterviewSession } from '../_sessionStore';
+import {
+  interviewAnswerRequestSchema,
+  interviewResponseSchema,
+} from '@/lib/validation/aiInterview';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 
 const MAX_QUESTIONS = 5;
@@ -24,23 +27,27 @@ async function _POST(request: Request) {
     if (!success) {
       return NextResponse.json(
         { error: 'Rate limit exceeded. Please try again in a few minutes.' },
-        { status: 429 }
+        { status: 429 },
       );
     }
 
-    let body: unknown;
+    let rawBody: unknown;
     try {
-      body = await request.json();
+      rawBody = await request.json();
     } catch {
       return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
     }
 
-    const { sessionId, answer } = (body as Record<string, string>) || {};
-    if (!sessionId || typeof answer !== 'string') {
-      return NextResponse.json({ error: 'sessionId and answer are required' }, { status: 400 });
+    const reqParsed = interviewAnswerRequestSchema.safeParse(rawBody);
+    if (!reqParsed.success) {
+      return NextResponse.json(
+        { error: reqParsed.error.errors[0]?.message ?? 'Invalid request body' },
+        { status: 400 },
+      );
     }
+    const { sessionId, answer } = reqParsed.data;
 
-    const session = interviewSessions.get(sessionId);
+    const session = await getInterviewSession(sessionId);
     if (!session || session.userId !== user.id) {
       return NextResponse.json({ error: 'Interview session not found' }, { status: 404 });
     }
@@ -50,17 +57,20 @@ async function _POST(request: Request) {
     }
 
     const currentQuestion = session.questions[session.questions.length - 1];
-    session.responses.push({ question: currentQuestion.question, answer });
-
+    const nextResponses = [...session.responses, { question: currentQuestion.question, answer }];
     const isComplete = session.questions.length >= MAX_QUESTIONS;
 
     if (isComplete) {
-      session.completedAt = new Date();
+      await saveInterviewSession(sessionId, {
+        ...session,
+        responses: nextResponses,
+        completedAt: new Date().toISOString(),
+      });
       return NextResponse.json({
         sessionId,
         complete: true,
         message: "Great work! You've completed the mock interview. View your results to see personalized feedback.",
-        questionsAnswered: session.responses.length,
+        questionsAnswered: nextResponses.length,
       });
     }
 
@@ -71,7 +81,7 @@ Return ONLY a JSON object with these exact keys:
 - "type": "behavioral"
 - "category": one of [communication, leadership, problem_solving, teamwork, adaptability]`;
 
-    const history = session.responses
+    const history = nextResponses
       .map((r, i) => `Q${i + 1}: ${r.question}\nA${i + 1}: ${r.answer}`)
       .join('\n\n');
 
@@ -82,11 +92,11 @@ Return ONLY a JSON object with these exact keys:
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      { maxTokens: 800, temperature: 0.7 }
+      { maxTokens: 800, temperature: 0.7 },
     );
 
     if (!raw) {
-      return NextResponse.json({ error: 'We could not generate the next question. Please try again.' }, { status: 500 });
+      return NextResponse.json({ error: 'We could not generate the next question. Please try again.' }, { status: 503 });
     }
 
     let parsed: {
@@ -115,7 +125,11 @@ Return ONLY a JSON object with these exact keys:
       };
     }
 
-    session.questions.push({ question: parsed.question, type: parsed.type });
+    await saveInterviewSession(sessionId, {
+      ...session,
+      responses: nextResponses,
+      questions: [...session.questions, { question: parsed.question, type: parsed.type }],
+    });
 
     return NextResponse.json({
       sessionId,
@@ -123,7 +137,7 @@ Return ONLY a JSON object with these exact keys:
       question: parsed.question,
       type: parsed.type,
       category: parsed.category,
-      questionsAnswered: session.responses.length,
+      questionsAnswered: nextResponses.length,
       totalQuestions: MAX_QUESTIONS,
     });
   } catch (error) {

@@ -12,6 +12,7 @@ vi.mock('@/lib/db/prisma', () => {
   const db = {
     featureFlag: { findMany: h.findFlags, createMany: h.importFlags, upsert: h.upsert },
     workflowDiagnostic: { findFirst: h.legacyRead, create: h.diagnosticCreate, createMany: h.diagnosticCreateMany, findMany: h.diagnosticsRead },
+    $queryRaw: h.diagnosticsRead,
     $transaction: (fn: (tx: unknown) => unknown) => fn(db),
   };
   return { prisma: db };

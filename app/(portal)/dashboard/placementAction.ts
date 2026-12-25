@@ -19,12 +19,41 @@ import { partnerDataAccess, partnerMayViewMember } from '@/lib/partner/dataAcces
 export type ConfirmPlacementResult = {
   /**
    * What happened to the member's PlacementRecord: 'created' (first
-   * confirmation), 'unchanged' (already on record, nothing re-sent), or
-   * 'failed' (the record write threw; the claim event still carries the
-   * report for staff review). The strip reads this to tell the member the
-   * truth for their case.
+   * confirmation), 'corroborated' (the employer's hire confirmed on the same
+   * row), 'unchanged' (this role is already on record, nothing re-sent),
+   * 'reported_to_staff' (a placement is on file that this role does not match,
+   * because it ended or names another employer; it was left alone and staff
+   * were told), or 'failed' (the record write threw; the claim event still
+   * carries the report for staff review). The strip reads this to tell the
+   * member the truth for their case.
    */
   placementOutcome: RecordPlacementOutcome | 'failed';
+};
+
+/** What the claim event note and the partner event detail say, per outcome. */
+const OUTCOME_NOTE: Record<RecordPlacementOutcome | 'failed', string> = {
+  created:
+    'Member self-reported offer acceptance. Recorded as a member-reported placement; start date and wage stay unverified until staff review.',
+  corroborated:
+    'Member self-reported offer acceptance. Recorded as a member-reported placement; start date and wage stay unverified until staff review.',
+  reported_to_staff:
+    'Member self-reported offer acceptance of a role that differs from the placement on file. Nothing was recorded automatically; staff were notified to update the placement record.',
+  unchanged:
+    'Member confirmed a role that is already on their placement record. Nothing new was recorded.',
+  failed:
+    'Member self-reported offer acceptance. The placement could not be recorded automatically and needs staff review.',
+};
+
+const OUTCOME_PARTNER_DETAIL: Record<RecordPlacementOutcome | 'failed', string> = {
+  created:
+    'Member self-reported an accepted role. Recorded as a member-reported placement; WorkforceAP still verifies start date and wage before it is finalized.',
+  corroborated:
+    'Member self-reported an accepted role. Recorded as a member-reported placement; WorkforceAP still verifies start date and wage before it is finalized.',
+  reported_to_staff:
+    'Member reported an accepted role that differs from the placement on file. Nothing was recorded automatically; WorkforceAP staff were notified.',
+  unchanged: 'Member confirmed a role already on their placement record.',
+  failed:
+    'Member self-reported an accepted role. The placement could not be recorded automatically and needs WorkforceAP staff review.',
 };
 
 export async function confirmPlacement(jobApplicationId: string): Promise<ConfirmPlacementResult> {
@@ -101,7 +130,7 @@ export async function confirmPlacement(jobApplicationId: string): Promise<Confir
         pendingReview: true,
         placementOutcome,
         placementRecordId,
-        note: 'Member self-reported offer acceptance. Recorded as a member-reported placement; start date and wage stay unverified until staff review.',
+        note: OUTCOME_NOTE[placementOutcome],
       },
       sourcePage: '/dashboard',
     }, prisma);
@@ -128,8 +157,7 @@ export async function confirmPlacement(jobApplicationId: string): Promise<Confir
         actorUserId: user.id,
         kind: 'placement_confirmation_submitted',
         headline: PARTNER_PLACEMENT_LABELS.pendingVerification,
-        detail:
-          'Member self-reported an accepted role. Recorded as a member-reported placement; WorkforceAP still verifies start date and wage before it is finalized.',
+        detail: OUTCOME_PARTNER_DETAIL[placementOutcome],
         entityType: 'JobApplication',
         entityId: application.id,
       });

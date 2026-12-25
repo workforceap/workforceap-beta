@@ -43,8 +43,7 @@ import {
 describe('nightly scoring population', () => {
   it('scores only enrolled member-role accounts that are not yet placed', async () => {
     vi.mocked(prisma.user.findMany).mockResolvedValueOnce([]);
-    const scores = await calculateAllAtRiskScores();
-    expect(scores).toEqual([]);
+    expect(await calculateAllAtRiskScores()).toEqual({ scores: [], unscoredUserIds: [] });
     expect(prisma.user.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: AT_RISK_SCORING_POPULATION_WHERE, select: { id: true } }),
     );
@@ -58,6 +57,26 @@ describe('nightly scoring population', () => {
     });
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
+
+  it('names the members it could not score: a failed lookup, and anyone past the cap', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ids = Array.from({ length: 1001 }, (_, i) => ({ id: `m${i}` }));
+    vi.mocked(prisma.user.findMany)
+      .mockResolvedValueOnce(ids.slice(0, 1000) as never)
+      .mockResolvedValueOnce(ids.slice(1000) as never);
+    vi.mocked(prisma.message.findFirst).mockResolvedValue({ createdAt: new Date() } as never);
+    vi.mocked(prisma.user.findUnique).mockImplementation((async ({ where }: { where: { id: string } }) => {
+      if (where.id === 'm3') throw new Error('db down');
+      return { ...baseUser(), id: where.id };
+    }) as never);
+
+    const { scores, unscoredUserIds } = await calculateAllAtRiskScores();
+
+    expect(scores).toHaveLength(499);
+    expect(prisma.user.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: { id: 'm999' }, skip: 1 }));
+    expect(new Set(unscoredUserIds)).toEqual(new Set(['m3', ...ids.slice(500).map((m) => m.id)]));
+    error.mockRestore();
+  });
 });
 
 function baseUser() {
@@ -67,7 +86,6 @@ function baseUser() {
     enrolledProgram: 'cna',
     courseEnrollments: [],
     assessmentCompleted: true,
-    lastCourseraAutoSyncAt: null,
     createdAt: new Date('2026-01-01'),
     profile: { resumeOriginalPath: 'resume.pdf', resumeEnhancedPath: null },
     _count: { jobApplications: 1 },
@@ -277,6 +295,20 @@ describe('classifyMember — Coursera study suppresses portal-login yellow/red n
     });
     expect(redRes.tier).toBe('red');
     expect(redRes.reasons).toContain('No login in 10 days');
+  });
+
+  it.each([14, 40, null])('sends a member idle %s days to counselor review, never the automatic yellow check-in', (days) => {
+    const last = days === null ? null : daysAgo(days);
+    const result = classifyMember({
+      userId: 'u1',
+      lastLoginAt: last,
+      staleTrainingDetectedAt: null,
+      lastTrainingActivityAt: last,
+      allCoursesComplete: false,
+      earliestCertEarnedAt: null,
+      jobApplicationCount: 0,
+    });
+    expect(result.tier).toBe('red');
   });
 
   it('stays monotonic: Coursera 4 days ago is yellow whether the portal login is 5 days, 12 days, or never', () => {

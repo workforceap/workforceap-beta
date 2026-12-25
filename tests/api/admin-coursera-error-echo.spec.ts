@@ -32,20 +32,27 @@ vi.mock('@/lib/auth/roles', () => ({
   isAdminInOrg: vi.fn(async () => true),
   isSuperAdmin: vi.fn(async () => true),
 }));
-vi.mock('@/lib/tenant/organization', () => ({ getActorOrganizationId: vi.fn(async () => 'org-a') }));
+vi.mock('@/lib/tenant/organization', () => ({ getActorOrganizationId: vi.fn(async () => 'org-a'), getDefaultOrganizationId: async () => 'org-a' }));
 vi.mock('@/lib/tenant/withTenantScope', () => ({
-  withTenantScope: vi.fn(),
+  withTenantScope: async (_org: string, read: (db: unknown) => unknown) =>
+    read({ user: { count: async () => 0, findMany: async () => [] } }),
   crossTenantOK: (fn: () => unknown) => fn(),
 }));
 vi.mock('@/lib/db/withRequestGuc', () => ({ withApiGuc: (handler: unknown) => handler }));
-vi.mock('@/lib/db/prisma', () => ({ prisma: { $transaction: mocks.transaction } }));
+vi.mock('@/lib/db/prisma', () => ({
+  prisma: {
+    $transaction: mocks.transaction,
+    // add-to-wap refuses existing app emails and Auth ids before provisioning.
+    user: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
+  },
+}));
 vi.mock('@/lib/observability/captureApiError', () => ({ captureApiError: mocks.captureApiError }));
 vi.mock('@/lib/audit', () => ({ auditLog: vi.fn(async () => undefined) }));
 vi.mock('@/lib/audit/log', () => ({ logAuditEvent: vi.fn(async () => undefined) }));
 vi.mock('@/lib/coursera/seedCanonicalMappingsFromCatalog', () => ({ seedCanonicalMappingsFromCatalog: mocks.seedCatalog }));
 vi.mock('@/lib/coursera/seedCanonicalMappingsFromB4B', () => ({ seedCanonicalMappingsFromB4B: mocks.seedB4B }));
 vi.mock('@/lib/coursera/programContentsCache', () => ({ loadB4BContents: mocks.loadB4BContents }));
-vi.mock('@/lib/coursera/b4bClient', () => ({ listPrograms: mocks.listPrograms, listAllUsers: mocks.listAllUsers }));
+vi.mock('@/lib/coursera/b4bClient', () => ({ listPrograms: mocks.listPrograms, listAllUsers: mocks.listAllUsers, listUsers: mocks.listAllUsers }));
 vi.mock('@/lib/coursera/b4bBindingSuggestions.server', () => ({ getBindingSuggestions: mocks.getBindingSuggestions }));
 vi.mock('@/lib/coursera/b4bBindingSuggestions', () => ({ renderPatchHint: vi.fn(() => '') }));
 vi.mock('@/lib/supabase-admin', () => ({ getSupabaseAdmin: mocks.getSupabaseAdmin }));
@@ -164,10 +171,10 @@ describe('Coursera admin routes never echo upstream error text', () => {
       await expectSanitized(await call(), 500, { error: 'Supabase auth user creation failed' });
     });
 
-    it('WAP user transaction failure → 500 fixed sentence and rolls back the auth user', async () => {
+    it('WAP user transaction failure after invite success → 500 fixed sentence and keeps Auth', async () => {
       mocks.transaction.mockRejectedValue(upstream());
       await expectSanitized(await call(), 500, { error: 'Failed to create WAP user' });
-      expect(mocks.deleteUser).toHaveBeenCalledWith('sb-user-1');
+      expect(mocks.deleteUser).not.toHaveBeenCalled();
     });
   });
 });

@@ -216,6 +216,15 @@ async function renderMemberDashboard(
       certModulesDone={home.certModulesDone}
       certModulesTotal={home.certModulesTotal}
       programCoursesNote={home.programCoursesNote}
+      courseraSync={
+        home.programTitle && !home.noProgram
+          ? home.courseProgressStale
+            ? { status: 'stale' as const }
+            : (home.coursePercent ?? 0) > 0 || (home.certModulesDone ?? 0) > 0
+              ? { status: 'fresh' as const, cadenceNote: 'refreshes every 6h' }
+              : { status: 'unverified' as const }
+          : null
+      }
       pointsLedger={home.pointsLedger}
       pointsThisWeek={home.pointsThisWeek}
       pointsSpark={home.pointsSpark}

@@ -54,6 +54,49 @@ function render(ui: React.ReactElement) {
   return rtlRender(<NextIntlClientProvider locale="en" messages={pickClientMessageSlice(en, 'portal')}>{ui}</NextIntlClientProvider>);
 }
 
+describe('Counselor outreach recovery', () => {
+  const pending = {
+    queueId: 'original', alertId: 'alert-a', queuedAt: '2026-12-12T00:00:00Z',
+    proposedKind: 'stuck' as const, verdict: 'true_inactivity' as const, daysSinceAnyActivity: 19, reasons: [],
+  };
+
+  it.each([200, 409, 502])('reloads the actual decision after a blocked or failed approval (%i), without retrying it', async (status) => {
+    const submitted: string[] = [];
+    const read = vi.fn(() => Response.json({
+      results: [{ ...apiRow('a', 75), status: 'acknowledged',
+        pendingHitlOutreach: status === 502 ? null : { ...pending, verdict: 'sync_unverified', queueId: 'replacement' } }],
+    }));
+    stubFetch((_url, init) => {
+      if (init?.method !== 'PATCH') return read();
+      submitted.push(JSON.parse(String(init.body)).queueId);
+      if (submitted.length === 1) return Response.json(status === 200
+        ? { hitl: { outcome: 'blocked_sync_unverified', message: 'Activity unavailable' } }
+        : { error: 'Delivery unavailable' }, { status });
+      return Response.json({ hitl: { outcome: 'sent_stall', message: 'Sent after recheck' } });
+    });
+    render(<AtRiskDashboard initialMembers={[member('a', { pendingHitlOutreach: pending })]} />);
+    fireEvent.click(screen.getByRole('button', { name: /approve stall email/i }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    expect(submitted).toEqual(['original']);
+    if (status === 502) {
+      await waitFor(() => expect(screen.queryByTestId('hitl-pending-banner')).toBeNull());
+      expect(screen.queryByRole('button', { name: /approve stall email/i })).toBeNull();
+      return;
+    }
+    await screen.findByText(/Activity could not be verified/i);
+    expect(screen.queryByText(/verified idle/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /approve stall email/i }));
+    await screen.findByText('Sent after recheck');
+    expect(submitted).toEqual(['original', 'replacement']);
+  });
+
+  it('does not call a learner idle when the recheck found activity', () => {
+    render(<AtRiskDashboard initialMembers={[member('a', { pendingHitlOutreach: { ...pending, verdict: 'making_progress' } })]} />);
+    expect(screen.getByTestId('hitl-pending-banner')).toHaveTextContent(/recent activity/i);
+    expect(screen.queryByText(/verified idle/i)).toBeNull();
+  });
+});
+
 describe('AtRiskDashboard first paint', () => {
   it.each([
     ['en', 'Oct 22, 2026'],

@@ -1,9 +1,10 @@
 'use client';
 
 import PortalRecordLink from '@/components/portal/PortalRecordLink';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { usePartnerReferralListContext, type PartnerReferralMobileView } from './usePartnerReferralListContext';
 import { Avatar, StageTrack } from '@/components/portal/kit';
+import { KitTablePager } from '@/components/portal/kit/KitTableShell';
 import PartnerEmptyState from '@/components/partner/PartnerEmptyState';
 import { PIPELINE_STAGES_ORDERED, type PipelineStage } from '@/lib/pipeline/stage';
 import PartnerStageBadge from '@/components/partner/PartnerStageBadge';
@@ -33,6 +34,8 @@ function stageTrackIndex(stage: string): number {
 
 export default function PartnerReferredMembersMobile({ rows }: { rows: PartnerMemberRow[] }) {
   const { mobileView: filter, setMobileView: setFilter } = usePartnerReferralListContext();
+  const [page, setPage] = useState(1);
+  const MOBILE_PAGE_SIZE = 20;
 
   const counts = useMemo(
     () => ({
@@ -70,7 +73,10 @@ export default function PartnerReferredMembersMobile({ rows }: { rows: PartnerMe
             <button
               key={chip.key}
               type="button"
-              onClick={() => setFilter(chip.key)}
+              onClick={() => {
+                setFilter(chip.key);
+                setPage(1);
+              }}
               aria-pressed={active}
               aria-label={chip.count > 0 ? `${chip.label} ${chip.count}` : chip.label}
               className="wa-kit-focus"
@@ -97,13 +103,26 @@ export default function PartnerReferredMembersMobile({ rows }: { rows: PartnerMe
         })}
       </div>
 
-      <div style={{ padding: '0 1.5rem', display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+      <div data-kit-list="" style={{ padding: '0 1.5rem', display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
         {rows.length === 0 ? (
           <PartnerEmptyState variant="referrals" framed hideSecondary />
         ) : filtered.length === 0 ? (
-          <PartnerEmptyState variant="referralsFiltered" framed onPrimary={() => setFilter('all')} />
+          <PartnerEmptyState
+            variant="referralsFiltered"
+            framed
+            onPrimary={() => {
+              setFilter('all');
+              setPage(1);
+            }}
+          />
         ) : (
-          filtered.map((row) => {
+          <>
+            {filtered
+              .slice(
+                (Math.min(page, Math.max(1, Math.ceil(filtered.length / MOBILE_PAGE_SIZE))) - 1) * MOBILE_PAGE_SIZE,
+                Math.min(page, Math.max(1, Math.ceil(filtered.length / MOBILE_PAGE_SIZE))) * MOBILE_PAGE_SIZE,
+              )
+              .map((row) => {
             const initials = (row.fullName ?? '?')
               .split(' ')
               .map((name: string) => name[0])
@@ -149,7 +168,17 @@ export default function PartnerReferredMembersMobile({ rows }: { rows: PartnerMe
                 </div>
               </PortalRecordLink>
             );
-          })
+          })}
+            <KitTablePager
+              pagination={{
+                page: Math.min(page, Math.max(1, Math.ceil(filtered.length / MOBILE_PAGE_SIZE))),
+                pageSize: MOBILE_PAGE_SIZE,
+                totalItems: filtered.length,
+                onChange: setPage,
+                label: 'Referred members mobile pagination',
+              }}
+            />
+          </>
         )}
       </div>
     </>

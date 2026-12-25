@@ -106,10 +106,11 @@ Output format (JSON only):
         }, { status: 400 });
       }
   
+      const safeResumeText = resumeText.replace(/<\/?\s*resume_data\s*>/gi, '');
       const output = await chatCompletion(
         [
           { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: `<resume_data>\n${resumeText}\n</resume_data>\n\nExtract skills and score each axis. Return JSON only.` },
+          { role: 'user', content: `<resume_data>\n${safeResumeText}\n</resume_data>\n\nExtract skills and score each axis. Return JSON only.` },
         ],
         { maxTokens: 800, temperature: 0.3 },
       );

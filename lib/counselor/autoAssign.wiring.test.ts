@@ -9,6 +9,11 @@ describe('self-serve counselor and assessment copy wiring', () => {
   it('assigns on signup, enroll, and member-initiated thread open only', () => {
     const signup = read('app/api/apply/signup/route.ts');
     const enroll = read('app/api/member/enroll/route.ts');
+    const inviteAccept = read('app/api/invite/accept/route.ts');
+    const adminCreate = read('app/api/admin/members/create/route.ts');
+    const reconcileAdd = read('app/api/admin/coursera/reconcile/add-to-wap/route.ts');
+    const syncB4B = read('lib/coursera/syncUserFromB4B.ts');
+    const appReview = read('lib/admin/applicationReview.ts');
     const memberMessages = read('app/api/member/messages/route.ts');
     const memberInbox = read('app/(portal)/dashboard/messages/page.tsx');
     const thread = read('lib/messages/counselorThread.ts');
@@ -18,6 +23,11 @@ describe('self-serve counselor and assessment copy wiring', () => {
     assert.match(signup, /ensureSelfServeCounselorAssigned/);
     assert.match(signup, /autoAssignAmbassadorFromReferral/);
     assert.match(enroll, /ensureSelfServeCounselorAssigned/);
+    assert.match(inviteAccept, /ensureSelfServeCounselorAssigned/);
+    assert.match(adminCreate, /ensureSelfServeCounselorAssigned/);
+    assert.match(reconcileAdd, /ensureSelfServeCounselorAssigned/);
+    assert.match(syncB4B, /ensureSelfServeCounselorAssigned/);
+    assert.match(appReview, /ensureSelfServeCounselorAssigned/);
     assert.match(memberMessages, /assignIfUnassigned:\s*true/);
     assert.match(memberInbox, /assignIfUnassigned:\s*true/);
     assert.match(thread, /assignIfUnassigned/);

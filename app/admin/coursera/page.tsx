@@ -15,7 +15,7 @@ import SeedCanonicalMappingsFromB4BButton from '@/components/admin/SeedCanonical
 import B4BBindingsSuggestionsCard from '@/components/admin/B4BBindingsSuggestionsCard';
 import B4BProgramsListButton from '@/components/admin/B4BProgramsListButton';
 import CourseraSelfTest from '@/components/admin/CourseraSelfTest';
-import CourseraReconcileCard from '@/components/admin/CourseraReconcileCard';
+import CourseraReconcileCard, { UnlinkedCourseraAccounts } from '@/components/admin/CourseraReconcileCard';
 import CourseraInspectByEmailCard from '@/components/admin/CourseraInspectByEmailCard';
 import DataTable from '@/components/portal/ui/DataTable';
 import { CourseraCatalogHealthSection } from '@/components/admin/CourseraCatalogHealthTable';
@@ -958,7 +958,7 @@ export default async function AdminCourseraPage({
         </div>
       </details>
 
-      <details className="content-card" style={collapsibleSectionStyle} open>
+      <details id="inspect-by-email" className="content-card" style={collapsibleSectionStyle} open>
         <summary style={collapsibleSummaryStyle}>
           <span>
             Inspect by email
@@ -972,12 +972,14 @@ export default async function AdminCourseraPage({
         </div>
       </details>
 
+      {scope.superAdmin && <UnlinkedCourseraAccounts />}
+
       <details className="content-card" style={collapsibleSectionStyle}>
         <summary style={collapsibleSummaryStyle}>
           <span>
-            Reconcile with Coursera
+            Integration Health Center
             <span style={{ ...collapsibleCountStyle, marginLeft: '0.5rem' }}>
-              diff Coursera roster vs WorkforceAP and add missing learners
+              review program assignments, membership and course progress
             </span>
           </span>
         </summary>

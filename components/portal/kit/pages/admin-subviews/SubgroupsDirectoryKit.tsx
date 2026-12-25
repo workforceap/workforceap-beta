@@ -1,18 +1,20 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Users, Plus } from 'lucide-react';
 import { ClickableCard } from '@astryxdesign/core/ClickableCard';
-import { Button } from '@astryxdesign/core/Button';
 import { Token, type TokenColor } from '@astryxdesign/core/Token';
 import {
   DesignSurface,
   PageOpener,
   KpiStrip,
   KitEmptyState,
+  FormField,
   colorVar,
   type KpiItem,
 } from '@/components/portal/kit';
+import { KitTablePager } from '@/components/portal/kit/KitTableShell';
 import { SUBGROUPS_DIRECTORY_EMPTY } from '@/lib/admin/directoryEmptyState';
 import { KitLinkButton } from '@/components/portal/kit/KitLinkButton';
 
@@ -129,6 +131,22 @@ export function SubgroupsDirectoryKit({
   totalSubgroups,
   totalMembers,
 }: SubgroupsDirectoryKitProps) {
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const DIRECTORY_PAGE_SIZE = 12;
+
+  const filteredSubgroups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return subgroups;
+    return subgroups.filter((s) => `${s.name} ${s.focus} ${s.kind}`.toLowerCase().includes(q));
+  }, [subgroups, search]);
+
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filteredSubgroups.length / DIRECTORY_PAGE_SIZE)));
+  const pagedSubgroups = filteredSubgroups.slice(
+    (safePage - 1) * DIRECTORY_PAGE_SIZE,
+    safePage * DIRECTORY_PAGE_SIZE,
+  );
+
   const groups = totalSubgroups ?? subgroups.length;
   const members = totalMembers ?? subgroups.reduce((sum, s) => sum + s.members, 0);
   const avgSize = groups > 0 ? Math.round(members / groups) : 0;
@@ -162,12 +180,49 @@ export function SubgroupsDirectoryKit({
         <KpiStrip items={kpis} cols={4} />
       </div>
 
-      {subgroups.length > 0 ? (
-        <div className="wa-grid wa-grid-cols-1 md:wa-grid-cols-2 lg:wa-grid-cols-3 wa-gap-4">
-          {subgroups.map((card, index) => (
-            <SubgroupTile key={card.id} card={card} index={index} />
-          ))}
+      {subgroups.length > 4 ? (
+        <div className="wa-mb-4" style={{ maxWidth: 28 * 16 }}>
+          <FormField
+            label="Search subgroups"
+            type="search"
+            placeholder="Cohort, chapter, or focus…"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPage(1);
+            }}
+          />
         </div>
+      ) : null}
+
+      {subgroups.length > 0 ? (
+        filteredSubgroups.length > 0 ? (
+          <div data-kit-list="" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="wa-grid wa-grid-cols-1 md:wa-grid-cols-2 lg:wa-grid-cols-3 wa-gap-4">
+              {pagedSubgroups.map((card, index) => (
+                <SubgroupTile key={card.id} card={card} index={index} />
+              ))}
+            </div>
+            <KitTablePager
+              pagination={{
+                page: safePage,
+                pageSize: DIRECTORY_PAGE_SIZE,
+                totalItems: filteredSubgroups.length,
+                onChange: setPage,
+                label: 'Subgroups directory pagination',
+              }}
+            />
+          </div>
+        ) : (
+          <div className="wa-kit-card">
+            <KitEmptyState
+              kind="filtered"
+              title="No matching subgroups"
+              description="Clear the search filter to view all cohorts and chapters."
+              primaryAction={{ label: 'Clear search', onClick: () => { setSearch(''); setPage(1); } }}
+            />
+          </div>
+        )
       ) : (
         <div className="wa-kit-card">
           <KitEmptyState

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { prisma } from '@/lib/db/prisma';
 import { createNotification } from '@/lib/notifications/create';
 import { notifyDiscord } from '@/lib/notify/discord';
@@ -20,7 +21,9 @@ const JOB_NAME = 'cron_job_alerts';
  * Members who are actively job searching (have a saved job, a job
  * application, or an AI job match on file) AND are enrolled in a program
  * get ONE digest notification + email when new live jobs matching their
- * program went up since the last successful run of this cron.
+ * program went up since the last successful run of this cron. Placed members
+ * are left out unless that placement ended. The email honors "Updates from
+ * WorkforceAP" (what unsubscribing turns off); the in-app notice does not.
  * Runs Monday 9 AM UTC. Secured with CRON_SECRET (see withCronLogging).
  */
 async function handle(_request: Request) {
@@ -44,14 +47,30 @@ async function handle(_request: Request) {
   const candidates = await prisma.user.findMany({
     where: {
       deletedAt: null,
+      ...MEMBER_ONLY_WHERE,
       enrolledProgram: { not: null },
       OR: [
         { savedJobs: { some: {} } },
         { jobPostingApplications: { some: {} } },
         { aiJobMatches: { some: {} } },
       ],
+      AND: [
+        {
+          OR: [
+            { placementRecord: null },
+            { placementRecord: { OR: [{ retentionStatus: 'separated' }, { retentionDecision: 'not_retained' }] } },
+          ],
+        },
+      ],
     },
-    select: { id: true, email: true, fullName: true, enrolledProgram: true, organizationId: true },
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+      enrolledProgram: true,
+      organizationId: true,
+      notificationsUpdates: true,
+    },
     take: 1000,
   });
 
@@ -120,7 +139,7 @@ async function handle(_request: Request) {
       });
 
       notificationsCreated++;
-      if (member.email) {
+      if (member.email && member.notificationsUpdates !== false) {
         const delivery = await emailPacer.run(() => sendJobAlertDigestEmail({
           to: member.email,
           firstName: (member.fullName ?? '').trim().split(/\s+/)[0] || 'there',

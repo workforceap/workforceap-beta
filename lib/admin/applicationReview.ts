@@ -9,6 +9,7 @@ import { trackEvent } from '@/lib/events/track';
 import { recordWioaReviewSnapshot } from '@/lib/wioa/reviewSnapshot';
 import { DENIAL_REASON_REQUIRED_MESSAGE, isMissingDenialReason } from '@/lib/wioa/denialReason';
 import { lockMemberForReview } from '@/lib/counselor/lockMemberForReview';
+import { ensureSelfServeCounselorAssigned } from '@/lib/counselor/autoAssign';
 import { Prisma, type ApplicationStatus } from '@prisma/client';
 import { interactiveTransactionsGuaranteed } from '@/lib/db/transactionPolicy';
 import { captureApiError } from '@/lib/observability/captureApiError';
@@ -193,9 +194,21 @@ export async function changeApplicationStatus(args: {
       const program = interest ? getProgramByInterestValue(interest) : undefined;
       const programName = program?.title ?? application.programInterest ?? 'your selected program';
 
+      // Assign a counselor BEFORE looking up counselor contact details for the
+      // enrollment confirmation email so approved members never go out unowned.
+      await ensureSelfServeCounselorAssigned({
+        memberId: application.userId,
+        organizationId: orgId,
+      }).catch((err) => console.error('[applicationReview] auto-assign failed:', err));
+
       const assignment = await prisma.$transaction((tx) =>
         tx.counselorAssignment.findFirst({
-          where: { memberId: application.userId, active: true },
+          where: {
+            memberId: application.userId,
+            active: true,
+            counselor: { active: true, user: { deletedAt: null } },
+          },
+          orderBy: { assignedAt: 'desc' },
           include: { counselor: { include: { user: { select: { fullName: true, email: true } } } } },
         }),
       );

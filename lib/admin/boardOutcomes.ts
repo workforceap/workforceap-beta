@@ -10,6 +10,10 @@ import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import {
   validatedProgramCompletionValuesSql,
 } from '@/lib/reporting/programCompletion';
+import {
+  funderMemberWhere,
+  verifiedPlacementWhere,
+} from '@/lib/reporting/funderOutcomes';
 
 /**
  * Aggregations for the Board / Funder outcomes portal.
@@ -149,18 +153,13 @@ export async function getBoardOutcomes(
   // pilot mode — see BoardOutcomes module header). The existing
   // `/admin/outcomes` callers pass no org and still see the cumulative roll-up.
   const enrolledWhere = {
-    deletedAt: null,
     ...enrollmentHistoryWhere(start ? { gte: start, lte: end } : null),
-    ...MEMBER_ONLY_WHERE,
-    ...(organizationId ? { organizationId } : {}),
+    ...funderMemberWhere(organizationId),
   } as const;
 
-  // Placements are counted only for member-role users (same population as
-  // the denominator above), scoped by `placedAt` for the period.
-  const placementWhere = {
-    ...(start ? { placedAt: { gte: start, lte: end } } : {}),
-    user: { ...MEMBER_ONLY_WHERE, ...(organizationId ? { organizationId } : {}) },
-  } as const;
+  // Only staff-verified placements (`startDateVerified: true`) for member-role
+  // users count toward board/funder totals (shared via `lib/reporting/funderOutcomes`).
+  const placementWhere = verifiedPlacementWhere({ start, end, organizationId });
   const profileUserWhere = enrolledWhere;
   // Demographics run on `prisma.profile`, so the role predicate sits on the
   // profile row itself (see memberOnlyProfileWhere).
@@ -245,6 +244,7 @@ export async function getBoardOutcomes(
       INNER JOIN users u ON u.id = pr.user_id
       ${memberJoin}
       WHERE pr.salary_offered > 0
+        AND pr.start_date_verified = true
         ${orgSql}
         ${placedAtSql}
     `,
@@ -257,6 +257,7 @@ export async function getBoardOutcomes(
       JOIN placement_assignments pa ON pa.placement_id = pr.id
       WHERE pa.enrolled_at IS NOT NULL
         AND pr.placed_at > pa.enrolled_at
+        AND pr.start_date_verified = true
         ${orgSql}
         ${placedAtSql}
     `,
@@ -311,6 +312,7 @@ export async function getBoardOutcomes(
       ${memberJoin}
       JOIN placement_assignments pa ON pa.placement_id = pr.id
       WHERE pr.program_slug IS NULL
+        AND pr.start_date_verified = true
         ${orgSql}
         ${placedAtSql}
       GROUP BY pa.program_slug

@@ -17,7 +17,7 @@
  *   {{milestone}}    — milestone-event description (e.g. "finishing your Cloud course")
  */
 
-export type NudgeTemplateId = 'check_in' | 'stalled_step' | 'milestone_celebrate';
+export type NudgeTemplateId = 'check_in' | 'stalled_step' | 'milestone_celebrate' | 'momentum_check_in';
 
 export type NudgeTemplate = {
   id: NudgeTemplateId;
@@ -48,6 +48,13 @@ export const NUDGE_TEMPLATES: Record<NudgeTemplateId, NudgeTemplate> = {
     appliesTo: ['blue'],
     body:
 `{{firstName}} — well done on {{milestone}}. That's a real step, and it counts. Whenever you're ready, the next piece is waiting and we're here to walk through it with you. Proud of you.`,
+  },
+  momentum_check_in: {
+    id: 'momentum_check_in',
+    label: 'Making progress — keep going',
+    appliesTo: ['blue', 'yellow'],
+    body:
+`Hi {{firstName}} — I see the steady progress you're making in {{programLabel}}. Keep that momentum going! No action needed — just let me know whenever you want to talk through your next milestone or job-readiness step.`,
   },
 };
 
@@ -121,7 +128,7 @@ export function renderNudge(template: NudgeTemplate, ctx: NudgeRenderContext): s
     .replaceAll('{{programLabel}}', programLabel)
     .replaceAll('{{milestone}}', milestone);
 
-  if (template.id !== 'milestone_celebrate') {
+  if (template.id !== 'milestone_celebrate' && template.id !== 'momentum_check_in') {
     const barrierLine = barrierAwareNudgeLine(ctx.barrierTypes);
     if (barrierLine) {
       rendered = `${rendered}\n\n${barrierLine}`;

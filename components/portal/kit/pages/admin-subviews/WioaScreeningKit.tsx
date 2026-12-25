@@ -116,6 +116,8 @@ export function WioaScreeningKit({
   publicScreenings,
 }: WioaScreeningKitProps) {
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const WIOA_PAGE_SIZE = 20;
   const { sortKey, sortDirection, sortHeader } = useKitTableSort<WioaScreeningSortKey>(
     DEFAULT_WIOA_SCREENING_SORT_KEY,
     DEFAULT_WIOA_SCREENING_SORT_DIRECTION,
@@ -126,6 +128,8 @@ export function WioaScreeningKit({
     const kept = rows.filter((row) => matchesWioaScreeningSearch(row, search));
     return sortWioaScreeningRows(kept, sortKey, sortDirection);
   }, [rows, search, sortKey, sortDirection]);
+  const safePage = Math.min(page, Math.max(1, Math.ceil(visibleRows.length / WIOA_PAGE_SIZE)));
+  const pagedRows = visibleRows.slice((safePage - 1) * WIOA_PAGE_SIZE, safePage * WIOA_PAGE_SIZE);
 
   const kpis: KpiItem[] = [
     { label: INTAKE_STATUS_WORDS.staff.verified, value: verified },
@@ -243,16 +247,26 @@ export function WioaScreeningKit({
           type="search"
           placeholder="Name, source, category, docs, or reviewer"
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            setPage(1);
+          }}
         />
       </div>
 
       <DataTable<WioaScreeningRow>
         columns={columns}
-        rows={visibleRows}
+        rows={pagedRows}
         rowKey={(row) => row.id}
         minWidth={760}
         mobile="cards"
+        pagination={{
+          page: safePage,
+          pageSize: WIOA_PAGE_SIZE,
+          totalItems: visibleRows.length,
+          onChange: setPage,
+          label: 'Funding eligibility pagination',
+        }}
         cardRender={(row) => (
           <Card>
             <div

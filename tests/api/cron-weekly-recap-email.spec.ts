@@ -22,6 +22,11 @@ vi.mock('@/lib/email', () => ({
   sendAdminWeeklyRecapEmail: vi.fn(),
 }));
 
+vi.mock('@/lib/member/atRiskScoring', () => ({
+  loadPersistedAtRiskScores: vi.fn(),
+  THRESHOLDS: { CRITICAL: 70 },
+}));
+
 vi.mock('@/lib/observability/captureApiError', () => ({
   captureApiError: vi.fn(),
   captureApiResponseError: vi.fn(),
@@ -42,6 +47,7 @@ vi.mock('@/lib/cron/cronExecution', () => ({
 import { GET } from '@/app/api/cron/weekly-recap-email/route';
 import { prisma } from '@/lib/db/prisma';
 import { sendAdminWeeklyRecapEmail } from '@/lib/email';
+import { loadPersistedAtRiskScores } from '@/lib/member/atRiskScoring';
 import { captureApiError } from '@/lib/observability/captureApiError';
 import { logCronRun } from '@/lib/admin/logCronRun';
 import { setCronRecordsProcessed } from '@/lib/cron/cronExecution';
@@ -59,11 +65,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   vi.clearAllMocks();
-  vi.mocked(prisma.user.count).mockImplementation((async (args?: { where?: Record<string, unknown> }) => {
-    if (args?.where && 'createdAt' in args.where) return 3;
-    if (args?.where && 'enrolledProgram' in args.where) return 2;
-    return 0;
-  }) as never);
+  vi.mocked(prisma.user.count).mockResolvedValue(3);
+  vi.mocked(loadPersistedAtRiskScores).mockResolvedValue([{}, {}] as never);
   vi.mocked(prisma.placementRecord.count).mockResolvedValue(1);
   vi.mocked(prisma.application.count).mockResolvedValue(4);
   vi.mocked(sendAdminWeeklyRecapEmail).mockResolvedValue({ ok: true });
@@ -74,7 +77,7 @@ afterEach(() => {
 });
 
 describe('GET /api/cron/weekly-recap-email', () => {
-  it('counts live members only for new applicants and at-risk students', async () => {
+  it('counts live new applicants and the critical members the at-risk email lists', async () => {
     const res = await GET(request());
     const body = await res.json();
 
@@ -88,18 +91,10 @@ describe('GET /api/cron/weekly-recap-email', () => {
       emailSent: true,
     });
 
-    expect(prisma.user.count).toHaveBeenCalledTimes(2);
-    const applicantWhere = vi.mocked(prisma.user.count).mock.calls[0]![0]!.where;
-    const atRiskWhere = vi.mocked(prisma.user.count).mock.calls[1]![0]!.where;
-    expect(applicantWhere).toEqual({
-      deletedAt: null,
-      createdAt: { gte: daysAgo(NOW, 7) },
+    expect(prisma.user.count).toHaveBeenCalledExactlyOnceWith({
+      where: { deletedAt: null, createdAt: { gte: daysAgo(NOW, 7) } },
     });
-    expect(atRiskWhere).toEqual({
-      deletedAt: null,
-      enrolledProgram: { not: null },
-      memberEvents: { none: { createdAt: { gte: daysAgo(NOW, 14) } } },
-    });
+    expect(loadPersistedAtRiskScores).toHaveBeenCalledExactlyOnceWith(70);
 
     expect(prisma.placementRecord.count).toHaveBeenCalledWith({
       where: { placedAt: { gte: daysAgo(NOW, 7) } },

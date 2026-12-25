@@ -116,6 +116,24 @@ describe('Trigger: survey_due', () => {
     );
   });
 
+  it('does not survey a deleted member or a job already known to have ended, and keeps undecided ones', async () => {
+    const { prisma } = await import('@/lib/db/prisma');
+    vi.mocked(prisma.placementRecord.findMany).mockResolvedValue([]);
+
+    await sendDuePlacementSurveys();
+
+    for (const [args] of vi.mocked(prisma.placementRecord.findMany).mock.calls) {
+      expect(args?.where).toMatchObject({
+        user: { deletedAt: null },
+        AND: [
+          { OR: [{ retentionStatus: null }, { retentionStatus: { not: 'separated' } }] },
+          { OR: [{ retentionDecision: null }, { retentionDecision: { not: 'not_retained' } }] },
+        ],
+      });
+    }
+    expect(prisma.placementRecord.findMany).toHaveBeenCalled();
+  });
+
   it('skips members with no email', async () => {
     const { prisma } = await import('@/lib/db/prisma');
     const placedAt = new Date();

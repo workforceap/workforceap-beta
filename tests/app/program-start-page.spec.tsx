@@ -40,6 +40,7 @@ const view = (overrides: Partial<Awaited<ReturnType<typeof getActiveProgramForDa
   programTitle: null,
   legacyEnrolledProgramMismatch: false,
   noProgram: false,
+  staffPreview: false,
   ...overrides,
 });
 

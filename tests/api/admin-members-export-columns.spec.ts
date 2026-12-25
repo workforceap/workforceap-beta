@@ -236,7 +236,6 @@ describe('members CSV row selection', () => {
       | undefined;
     // `updatedAt` does not exist on CourseProgress: it threw
     // PrismaClientValidationError and the CSV returned 500.
-    expect(Object.keys(courseProgress!.courseProgress.some)).toContain('lastUpdatedAt');
-    expect(Object.keys(courseProgress!.courseProgress.some)).not.toContain('updatedAt');
+    expect(Object.keys(courseProgress!.courseProgress.some)).toEqual(['lastActivityAt']);
   });
 });

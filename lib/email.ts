@@ -76,6 +76,8 @@ import {
   memberComeBackSubject,
   memberStuckHtml,
   memberStuckSubject,
+  memberMomentumHtml,
+  memberMomentumSubject,
   jobAlertDigestHtml,
   employerPendingApplicantsHtml,
   adminStaleApplicantsDigestHtml,
@@ -2145,8 +2147,9 @@ export async function sendAdminPendingApplicantsEmail(params: {
     console.warn('sendAdminPendingApplicantsEmail: RESEND_API_KEY not set');
     return { ok: false, error: 'Email not configured' };
   }
+  const applications = `application${params.pendingCount === 1 ? '' : 's'}`;
   const html = brandedEmailLayout({
-    title: `${params.pendingCount} Pending Applications Need Review`,
+    title: `${params.pendingCount} Recent ${params.pendingCount === 1 ? 'Application Needs' : 'Applications Need'} Review`,
     bodyHtml: adminPendingApplicantsHtml({ pendingCount: params.pendingCount }),
     ctaText: 'Review Applications',
     ctaUrl: `${SITE_URL}/admin/members`,
@@ -2155,7 +2158,7 @@ export async function sendAdminPendingApplicantsEmail(params: {
     await sendBrandedEmail(resend, {
       from: getFrom(),
       to: getAdminAlertRecipients(),
-      subject: sanitizeEmailSubjectLine(`Action Needed: ${params.pendingCount} pending applications over 3 days old`),
+      subject: sanitizeEmailSubjectLine(`Action Needed: ${params.pendingCount} recent ${applications} waiting 3+ days`),
       html,
       template: { name: 'admin_pending_applicants', params: { ...params } },
     });
@@ -2411,6 +2414,7 @@ export async function sendWioaReportEmail(params: {
   periodLabel: string;
   totalActiveMembers: number;
   totalCompleters: number;
+  undatedCompleters: number;
   totalPlacements: number;
   overallAvgWage: number | null;
   programs: Array<{
@@ -3041,6 +3045,47 @@ export async function sendMemberStuckEmail(params: {
       return { ok: false, skipped: true, error: err.reason };
     }
     console.error('sendMemberStuckEmail failed:', err);
+    return { ok: false, error: err instanceof Error ? err.message : 'Send failed' };
+  }
+}
+
+/**
+ * Member momentum / making-progress check-in (counselor-initiated HITL only).
+ */
+export async function sendMemberMomentumEmail(params: {
+  to: string;
+  firstName: string;
+  counselorName?: string;
+  programTitle?: string | null;
+  dashboardUrl: string;
+}): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
+  const resend = getResend();
+  if (!resend) {
+    console.warn('sendMemberMomentumEmail: RESEND_API_KEY not set');
+    return { ok: false, error: 'Email not configured' };
+  }
+  const html = brandedEmailLayout({
+    title: 'Great momentum',
+    bodyHtml: memberMomentumHtml({
+      firstName: params.firstName,
+      counselorName: params.counselorName,
+      programTitle: params.programTitle,
+      dashboardUrl: params.dashboardUrl,
+    }),
+  });
+  try {
+    await sendBrandedEmail(resend, {
+      from: getFrom(),
+      to: params.to,
+      subject: sanitizeEmailSubjectLine(memberMomentumSubject),
+      html,
+    });
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof FixtureRecipientSkippedError) {
+      return { ok: false, skipped: true, error: err.reason };
+    }
+    console.error('sendMemberMomentumEmail failed:', err);
     return { ok: false, error: err instanceof Error ? err.message : 'Send failed' };
   }
 }

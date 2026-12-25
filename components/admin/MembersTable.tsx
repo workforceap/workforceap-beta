@@ -41,6 +41,8 @@ type Member = {
   assessmentScorePct: number | null;
   assessmentCompleted: boolean | null;
   updatedAt: Date | string;
+  /** Last thing the member did; absent when unknown. Never `updatedAt`. */
+  lastActiveAt?: Date | string | null;
   memberStatus: string | null;
   programTitle: string | null | undefined;
   coursesCompleted: string[];
@@ -218,7 +220,7 @@ function compareMembers(a: Member, b: Member, key: SortKey): number {
     case 'health':
       return (HEALTH_RANK[a.healthStatus ?? ''] ?? 99) - (HEALTH_RANK[b.healthStatus ?? ''] ?? 99);
     case 'lastActive':
-      return toTime(a.updatedAt) - toTime(b.updatedAt);
+      return toTime(a.lastActiveAt) - toTime(b.lastActiveAt);
     case 'score':
       return (a.assessmentScorePct ?? -1) - (b.assessmentScorePct ?? -1);
     default:
@@ -1004,7 +1006,7 @@ export default function MembersTable({
               cell: (m) => {
                 const rawPhone = m.profile?.profilePhone ?? m.phone;
                 const phoneDisplay = formatPhone(rawPhone);
-                const lastActive = formatMemberDate(m.updatedAt) ?? '—';
+                const lastActive = formatMemberDate(m.lastActiveAt) ?? '—';
                 return (
                   <>
                     <PortalRecordLink href={`/admin/members/${m.id}`} returnTo={returnTo} onClick={(e) => e.stopPropagation()}>
@@ -1102,7 +1104,7 @@ export default function MembersTable({
                 <SortHeader label="Last Active" sortKey="lastActive" active={sortKey === 'lastActive'} dir={sortDir} onSort={onSort} />
               ),
               columnClassName: 'members-col-md',
-              cell: (m) => formatMemberDate(m.updatedAt) ?? '—',
+              cell: (m) => formatMemberDate(m.lastActiveAt) ?? '—',
             },
             {
               key: 'session',
@@ -1126,7 +1128,7 @@ export default function MembersTable({
         {filtered.map((m) => {
           const rawPhone = m.profile?.profilePhone ?? m.phone;
           const phoneDisplay = formatPhone(rawPhone);
-          const lastActive = formatMemberDate(m.updatedAt) ?? '—';
+          const lastActive = formatMemberDate(m.lastActiveAt) ?? '—';
           return (
             <li
               key={m.id}

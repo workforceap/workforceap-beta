@@ -19,6 +19,16 @@ export interface AtRiskFactor {
 export type AtRiskLevel = RiskLevel;
 export type AtRiskAlertStatus = 'open' | 'acknowledged' | 'resolved' | 'escalated';
 
+export interface PendingHitlOutreach {
+  queueId: string;
+  alertId: string;
+  queuedAt: string;
+  proposedKind: 'stuck' | 'come_back';
+  verdict: 'making_progress' | 'sync_unverified' | 'true_inactivity';
+  daysSinceAnyActivity: number;
+  reasons: string[];
+}
+
 export interface AtRiskMember {
   userId: string;
   alertId: string;
@@ -38,8 +48,10 @@ export interface AtRiskMember {
   } | null;
   alertCreatedAt: string;
   alertUpdatedAt: string;
-  /** ISO timestamp of the latest recorded member event; null when none is recorded. */
+  /** ISO timestamp of the latest recorded member activity; null when none is recorded. */
   lastActivityAt?: string | null;
+  /** Pending counselor HITL outreach decision queued by cron, if any. */
+  pendingHitlOutreach?: PendingHitlOutreach | null;
 }
 
 /** What a saved case looks like before the page shapes it (mirrors PersistedAtRiskMember). */
@@ -59,6 +71,7 @@ export type SavedAtRiskCase = {
   alertCreatedAt: string | Date;
   alertUpdatedAt: string | Date;
   lastActivityAt: string | Date | null;
+  pendingHitlOutreach?: PendingHitlOutreach | null;
 };
 
 const ALERT_STATUSES: readonly AtRiskAlertStatus[] = ['open', 'acknowledged', 'resolved', 'escalated'];
@@ -108,5 +121,6 @@ export function toAtRiskMemberRow(row: SavedAtRiskCase): AtRiskMember {
     alertCreatedAt: isoOrNull(row.alertCreatedAt) ?? '',
     alertUpdatedAt: isoOrNull(row.alertUpdatedAt) ?? '',
     lastActivityAt: isoOrNull(row.lastActivityAt),
+    pendingHitlOutreach: row.pendingHitlOutreach ?? null,
   };
 }

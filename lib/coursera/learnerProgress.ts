@@ -9,7 +9,7 @@
  * Design constraints (per #1077):
  *   - Don't import 'server-only': makes the module unit-testable under
  *     `node --test` / `tsx`, matching the b4bClient.ts pattern.
- *   - Cache per-(email, programId) results in Redis for 30 minutes so a single
+ *   - Cache per-(email, programId, assigned track) results in Redis for 30 minutes so a single
  *     page render — and any nearby admin pulls — don't fan out into a swarm
  *     of B4B requests against the shared OAuth quota.
  *   - Fail soft: if B4B is unreachable, return an empty map so the
@@ -18,6 +18,7 @@
  *     is the only writer.
  */
 
+import { matchesLearnerTrack } from './scopedLearnerProgress';
 import {
   getEnrollmentReports,
   B4BConfigurationError,
@@ -54,6 +55,8 @@ async function withinLearnerDeadline<T>(operation: () => Promise<T>, deadline: n
 
 export type LearnerProgressEntry = {
   contentId: string;
+  collectionId?: string | null;
+  collectionName?: string | null;
   contentType: 'Course' | 'Specialization' | 'Video';
   programId: string;
   isCompleted: boolean;
@@ -153,6 +156,8 @@ function clampPercent(n: number | undefined): number {
 function reportToEntry(report: B4BEnrollmentReport): LearnerProgressEntry {
   return {
     contentId: report.contentId,
+    collectionId: report.collectionId,
+    collectionName: report.collectionName,
     contentType: normalizeContentType(report.contentType),
     programId: report.programId,
     isCompleted: report.isCompleted === true,
@@ -217,7 +222,7 @@ async function resolveProgramIds(opts: { programId?: string; deadline: number })
  */
 export async function fetchLearnerProgressFromB4B(
   email: string,
-  opts: { programId?: string; skipCache?: boolean; readOnlyAudit?: boolean } = {},
+  opts: { programId?: string; programSlug?: string; skipCache?: boolean; readOnlyAudit?: boolean } = {},
 ): Promise<LearnerProgressByContent> {
   if (!email || typeof email !== 'string' || opts.readOnlyAudit) return new Map();
 
@@ -234,7 +239,8 @@ export async function fetchLearnerProgressFromB4B(
   }
 
   // New envelope carries coverage; never reuse an older first-page-only cache.
-  const cacheKey = `coursera:learner:${learnerCacheKey(email, opts.programId)}:v2:${orgId}`;
+  const track = opts.programSlug ? ':' + opts.programSlug : '';
+  const cacheKey = `coursera:learner:${learnerCacheKey(email, opts.programId)}:v2:${orgId}${track}`;
 
   if (opts.skipCache) {
     await invalidateCache(cacheKey);
@@ -255,7 +261,7 @@ export async function fetchLearnerProgressFromB4B(
 
 async function _fetchLearnerProgressFromB4BUncached(
   email: string,
-  opts: { programId?: string } = {},
+  opts: { programId?: string; programSlug?: string } = {},
 ): Promise<LearnerProgressByContent> {
   const result: LearnerProgressByContent = new Map();
   result.coverage = 'complete';
@@ -290,6 +296,9 @@ async function _fetchLearnerProgressFromB4BUncached(
             // Preserve explicit completion when duplicate provider rows disagree,
             // then prefer higher progress within the same completion state.
             const incoming = reportToEntry(report);
+            // Scope before collapsing duplicate IDs, so another collection's
+            // completion cannot overwrite the assigned collection's partial row.
+            if (opts.programSlug && !matchesLearnerTrack(opts.programSlug, incoming)) continue;
             const existing = result.get(incoming.contentId);
             const preferred = !existing || (incoming.isCompleted && !existing.isCompleted)
               || (incoming.isCompleted === existing.isCompleted && incoming.overallProgress > existing.overallProgress)

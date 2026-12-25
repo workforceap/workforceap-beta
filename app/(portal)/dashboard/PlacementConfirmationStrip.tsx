@@ -14,12 +14,14 @@ type PlacementOutcome = ConfirmPlacementResult['placementOutcome'];
  * What the member reads after confirming. Each line is true only for its
  * outcome: a first confirmation logs a member-reported placement and alerts
  * the counselor; a repeat finds the placement already on record and sends
- * nothing new; a failed record write keeps the confirmation itself (the claim
- * event still reaches staff) but logs no placement. The tone says the same
- * thing: `ok` when a placement is on record, `warn` when it waits on staff.
+ * nothing new; a placement on file that this job does not match (it ended, or
+ * names another employer) is left alone and staff are told; a failed record
+ * write keeps the confirmation itself (the claim event still reaches staff)
+ * but logs no placement. The tone says the same thing: `ok` when a placement
+ * is on record, `warn` when it waits on staff.
  *
  * These English lines serve the `legacy` and `kit` card variants. The `row`
- * variant (the member home "This week" list) reads the same four outcomes from
+ * variant (the member home "This week" list) reads the same five outcomes from
  * `dashboard.home.placement.ack.*`, translated.
  */
 const ACKNOWLEDGEMENT: Record<PlacementOutcome, { heading: string; body: string; icon: LucideIcon; tone: 'ok' | 'warn' }> = {
@@ -40,6 +42,12 @@ const ACKNOWLEDGEMENT: Record<PlacementOutcome, { heading: string; body: string;
     body: 'Your placement is already on record from an earlier confirmation, so nothing new was sent to your counselor. Let them know if the details have changed.',
     icon: CircleCheckBig,
     tone: 'ok',
+  },
+  reported_to_staff: {
+    heading: 'Sent to your team',
+    body: 'You already have a placement on record, so this job was not logged automatically. Your WorkforceAP team has been told and will update your record.',
+    icon: Flag,
+    tone: 'warn',
   },
   failed: {
     heading: 'Saved for review',

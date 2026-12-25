@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
-import { generateSpeech } from '@/lib/ai/elevenlabs';
+import {
+  ElevenLabsApiError,
+  generateSpeech,
+  requireElevenLabsVoiceId,
+} from '@/lib/ai/elevenlabs';
 
 /**
  * POST /api/ai/interview-voice
@@ -40,6 +44,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    let safeVoiceId: string | undefined;
+    if (voiceId !== undefined) {
+      if (typeof voiceId !== 'string') {
+        return NextResponse.json({ error: 'Invalid voiceId' }, { status: 400 });
+      }
+      try {
+        safeVoiceId = requireElevenLabsVoiceId(voiceId);
+      } catch {
+        return NextResponse.json({ error: 'Invalid voiceId' }, { status: 400 });
+      }
+    }
+
     if (!process.env.ELEVENLABS_API_KEY) {
       return NextResponse.json(
         { error: 'ElevenLabs API key not configured' },
@@ -48,7 +64,7 @@ export async function POST(req: NextRequest) {
     }
 
     const audioBuffer = await generateSpeech(text, {
-      voiceId: typeof voiceId === 'string' ? voiceId : undefined,
+      voiceId: safeVoiceId,
     });
 
     return new NextResponse(audioBuffer, {
@@ -58,6 +74,13 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err) {
+    if (err instanceof ElevenLabsApiError) {
+      console.error(`[interview-voice] ElevenLabs error (${err.status})`);
+      return NextResponse.json(
+        { error: 'Voice synthesis temporarily unavailable' },
+        { status: 502 }
+      );
+    }
     console.error('[interview-voice] Error:', err);
     return NextResponse.json(
       { error: 'Internal server error' },

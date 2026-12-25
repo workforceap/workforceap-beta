@@ -556,7 +556,9 @@ the reference PDFs themselves are not committed.
 | J6: TO finance name \| email, BOARD, COPY counselor; student (names only), RE "Payment for {student} training" | `finance.*`, `boardName`, `counselor.name`, `student.name` |
 | Intro sentence (J6 cites the voucher number and the class start) | fixed template with `headerLines[0]`, `student.name`; J6 `voucher.reference`, `classStarted.classStartDate` |
 | TRAINING DETAILS: Student, Class, Training hours, Class start, Class end (J6: Voucher / PO) | `student.name`, `training.className`, `training.contactHours`, `training.classStartDate`, `training.classEndDate`; J6 `voucher.reference` (the current voucher version) |
+| WAPAT Assessment Score (J5 only), right half of the Training hours row, label then bold `74.3%` (`0%` prints) | `wapatTotalPct`: the WAPAT Total percent, computed on the server from the member's 35 stored answers, never the legacy points score (see `WAPAT-LEGACY-SCORE-CONSUMERS.md`). Refreshed on each explicit draft save, including saves of old drafts. An absent key prints nothing (no label, no value, no layout shift); J6 never prints it. Frozen into the J5 version hash, so a signed J5 keeps its score. Never client input. |
 | CLASS DESCRIPTION (J5 only; ops 10/8/26) | `training.classDescription`: the approved syllabus Program Description (`shared/programSyllabi`), **frozen into the J5 content and its version hash when the J5 is built**, so a later syllabus edit never changes a signed J5. Content frozen before this field existed prints no description. Sized so the longest description (6 lines) keeps the J5 on one page with the signature clear of the footer. |
+| MINIMUM REQUIREMENTS (J5 only) | `minimumRequirements`: ordered list frozen into the J5 version hash. The PDF prints one bullet per item beside the signature, using one or two columns. An empty array (explicit None) or an absent key (historical snapshot) prints no section. |
 | J5 cost summary / J6 single tuition row | J5 uses reviewed fixed labels Training and Fees, Books & Supplies, and Total Required Cost; training and total both use frozen `totalCents`, supplies is fixed $0.00. J6 uses `lineItems[0].label`, `totalCents`. Stored content retains one accounting item. |
 | J5 voucher-return and file-retention sentence; `Copy: {student} \| {email}` | fixed template with `headerLines[0]`; `student.name`, `student.email` |
 | J6 payment sentences | `paymentFollowUp.instruction`, then `paymentFollowUp.wording` (both frozen by M1) |
@@ -879,13 +881,14 @@ type DraftReviewRequest = {
   boardName?: string;
   student?: { name?: string; email?: string };
   counselor?: { name?: string; email?: string; phone?: string };
+  minimumRequirements?: string;                          // J5: one item per line; empty string = None
   finance?: { name?: string; email?: string };            // J6
   boardInvoiceArtifactId?: string | null;                 // J6
 };
 type DraftReviewResponse = {
   stage: 'j5' | 'j6';
   current: StageVersionView | null;                       // the saved draft, if any
-  fields: Record<DraftField, { value: string | null; source: ContactSource; error: { code: string; message: string } | null }>;
+  fields: Record<DraftField, { value: string | null; source: DraftFieldSource; error: { code: string; message: string } | null }>;
   blockers: Blocker[];                                    // case prerequisites for this stage (§6.2)
   complete: boolean;                                      // every field valid and no prerequisite blocker: PUT would succeed
   holds: HoldReason[];                                    // J6 holds the saved version would carry
@@ -898,6 +901,21 @@ Prefill: student from the member profile, counselor name and email from
 phone staff-entered, finance staff-entered. Per-field codes:
 `FIELD_REQUIRED`, `EMAIL_INVALID`, `EMAIL_DUPLICATE`, `TEXT_NOT_PRINTABLE`,
 `VOUCHER_REFERENCE_TOO_LONG`, `BOARD_INVOICE_INVALID`.
+
+J5 pre-fills the standard 12-item list for a new draft and for an unsigned draft
+that predates this field (`source: 'default'`). In the J5 editor, Standard resets
+the editable text to the preset, Custom shows modified text, and None clears it.
+An omitted patch keeps the saved value (or the preset when there is no saved
+value); an empty string saves an explicit empty array. Save the draft to bind
+the edited list to the version; older signed/sent snapshots are not rewritten.
+The unsaved editor preview accepts the same multiline field without saving it.
+
+The server normalizes tabs, runs of spaces, nonbreaking spaces, pasted leading
+bullet/dash markers and blank lines before freezing. It accepts up to **14
+non-empty lines**, each at most **100 characters** after normalization, and
+requires WinAnsi text. Column width and available space can further limit the
+list. Review and save report `TEXT_NOT_PRINTABLE` on `minimumRequirements` if
+text cannot print, including page overflow. No requirement is truncated.
 
 `PUT /cases/[caseId]/[stage]/draft` persists a version and accepts only the
 complete, validated set. The stage record holds frozen content, which M1

@@ -5,6 +5,7 @@
 
 import { escapeHtml } from '@/lib/email/escapeHtml';
 import { getCounselorContactLink } from '@/lib/counselor/bookingLink';
+import { formatCounselorActionClause } from '@/lib/counselor/safeAttribution';
 
 export function memberStuckHtml(params: {
   firstName: string;
@@ -17,9 +18,10 @@ export function memberStuckHtml(params: {
     calendarUrl,
   } = params;
   const contact = getCounselorContactLink(calendarUrl);
+  const attribution = formatCounselorActionClause(counselorName);
   const nextStep = contact.kind === 'booking'
-    ? `Book 15 minutes with ${escapeHtml(counselorName)}.`
-    : `Send ${escapeHtml(counselorName)} a message to arrange a time to talk.`;
+    ? `Book 15 minutes with ${escapeHtml(attribution.label)}.`
+    : `Send ${escapeHtml(attribution.label)} a message to arrange a time to talk.`;
   return `
     <p>Hi ${escapeHtml(firstName)},</p>
     <p>Let&rsquo;s get unstuck. When training stalls for a couple of weeks, almost every time it&rsquo;s one specific blocker &mdash; tech, schedule, a confusing module, or just not knowing what&rsquo;s next.</p>

@@ -18,7 +18,9 @@
  */
 
 import { prisma } from '@/lib/db/prisma';
+import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { CRON_SCOPED_LOOKUP_CAP } from '@/lib/db/scanCaps';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import {
   buildMemberClassificationInput,
   classifyMember,
@@ -29,12 +31,13 @@ import {
   type AtRiskTier,
   type ClassifyMemberResult,
 } from '@/lib/member/atRiskScoring';
+import { classifyMemberTrueInactivity } from '@/lib/member/trueInactivityClassifier';
+import { queueHitlOutreachCandidate } from '@/lib/counselor/hitlOutreachQueue';
+import { createNotification } from '@/lib/notifications/create';
 import {
   getAtRiskDigestRecipients,
   sendCounselorAtRiskAlertEmail,
   sendMemberCheckInEmail,
-  sendMemberComeBackEmail,
-  sendMemberStuckEmail,
 } from '@/lib/email';
 import type { createBulkEmailCronPacer } from '@/lib/email/pacing';
 import { isRecipientSkipReason } from '@/lib/email/send';
@@ -87,6 +90,10 @@ export type RetentionNudgeResult = {
   sentCheckIn: number;
   sentComeBack: number;
   sentStuck: number;
+  queuedForHitl: number;
+  suppressedMakingProgress: number;
+  suppressedSyncUnverified: number;
+  counselorDigestsSent: number;
   skippedCooldown: number;
   skippedNoEmail: number;
   errors: number;
@@ -95,43 +102,71 @@ export type RetentionNudgeResult = {
 };
 
 /**
- * G5 retention loop: classify members, send tiered nudge emails, respect
- * the shared 7-day cooldown via `MemberNudgeLog` (any nudge from any cron).
- *
- * Idempotent — re-running within the cooldown window is a no-op for any
- * member who already received a nudge in the window.
+ * G5 retention loop with HITL gate:
+ *  - `stuck` and `come_back` emails are NEVER sent unattended.
+ *  - Every candidate is verified with multi-signal `classifyMemberTrueInactivity`:
+ *    `making_progress` and `sync_unverified` are suppressed silently (no email,
+ *    no queue item).
+ *  - Only `true_inactivity` members are queued in the counselor HITL queue
+ *    (`/counselor/at-risk`), emitting at most ONE digest Notification per
+ *    verified active counselor per cron run.
+ *  - Yellow `check_in` respects the shared 7-day cooldown via `MemberNudgeLog`.
  */
 export async function runMemberRetentionNudges(pacer: BulkEmailCronPacer): Promise<RetentionNudgeResult> {
   const candidates = await prisma.user.findMany({
     take: 500,
     where: {
       deletedAt: null,
-      // Never-placed members get the full G5 retention loop. Placed members
-      // are normally excluded (they have a counselor-tracked placement
-      // journey instead), but a placement marked separated/not-retained
-      // means the member is effectively back in the job search — they
-      // should re-enter this loop rather than being permanently excluded
-      // just because a PlacementRecord row exists. Audit: job-loss
-      // re-activation (2026-07-03).
-      OR: [
-        { placementRecord: null },
+      notificationsReminders: true,
+      ...MEMBER_ONLY_WHERE,
+      AND: [
         {
-          placementRecord: {
-            OR: [{ retentionStatus: 'separated' }, { retentionDecision: 'not_retained' }],
-          },
+          OR: [
+            { enrolledProgram: { not: null } },
+            { courseEnrollments: { some: {} } },
+          ],
+        },
+        // Never-placed members get the full G5 retention loop. Placed members
+        // are normally excluded (they have a counselor-tracked placement
+        // journey instead), but a placement marked separated/not-retained
+        // means the member is effectively back in the job search — they
+        // should re-enter this loop rather than being permanently excluded
+        // just because a PlacementRecord row exists. Audit: job-loss
+        // re-activation (2026-07-03).
+        {
+          OR: [
+            { placementRecord: null },
+            {
+              placementRecord: {
+                OR: [{ retentionStatus: 'separated' }, { retentionDecision: 'not_retained' }],
+              },
+            },
+          ],
         },
       ],
     },
+    orderBy: { createdAt: 'asc' },
     select: {
       id: true,
       email: true,
       fullName: true,
+      organizationId: true,
       counselorAssignments: {
-        where: { active: true },
+        where: {
+          active: true,
+          counselor: {
+            active: true,
+            user: { deletedAt: null },
+          },
+        },
+        orderBy: { assignedAt: 'desc' },
         take: 1,
         select: {
           counselor: {
-            select: { user: { select: { fullName: true } } },
+            select: {
+              userId: true,
+              user: { select: { fullName: true, organizationId: true } },
+            },
           },
         },
       },
@@ -140,8 +175,12 @@ export async function runMemberRetentionNudges(pacer: BulkEmailCronPacer): Promi
 
   let scanned = 0;
   let sentCheckIn = 0;
-  let sentComeBack = 0;
-  let sentStuck = 0;
+  const sentComeBack = 0;
+  const sentStuck = 0;
+  let queuedForHitl = 0;
+  let suppressedMakingProgress = 0;
+  let suppressedSyncUnverified = 0;
+  let counselorDigestsSent = 0;
   let skippedCooldown = 0;
   let skippedNoEmail = 0;
   let errors = 0;
@@ -149,14 +188,17 @@ export async function runMemberRetentionNudges(pacer: BulkEmailCronPacer): Promi
   let skippedFixture = 0;
 
   const cooldownCutoff = new Date(Date.now() - NUDGE_COOLDOWN_MS);
+  const queuedByCounselorUserId = new Map<string, number>();
+  const unassignedQueuedByOrgId = new Map<string, number>();
 
   type NudgeOutcome = {
     skippedNoEmail?: boolean;
     errors?: number;
     skippedCooldown?: boolean;
     sentCheckIn?: boolean;
-    sentComeBack?: boolean;
-    sentStuck?: boolean;
+    queuedForHitl?: boolean;
+    suppressedMakingProgress?: boolean;
+    suppressedSyncUnverified?: boolean;
     skippedPacing?: boolean;
     skippedFixture?: boolean;
   };
@@ -195,55 +237,74 @@ export async function runMemberRetentionNudges(pacer: BulkEmailCronPacer): Promi
       return { skippedCooldown: true };
     }
 
-    const firstName = firstNameOf(member.fullName);
-    const counselorName =
-      member.counselorAssignments[0]?.counselor?.user?.fullName?.trim() ||
-      'Your WorkforceAP counselor';
+    // Verify true inactivity across ALL portal + Coursera + AI + Skill Mission
+    // signals before queueing HITL outreach or sending any automated check-in.
+    let trueInactivity;
+    try {
+      trueInactivity = await classifyMemberTrueInactivity(member.id, { organizationId: member.organizationId });
+    } catch (err) {
+      console.error(`[retention-nudges] true inactivity check failed for ${member.id}:`, err);
+      return { suppressedSyncUnverified: true };
+    }
 
+    if (trueInactivity.verdict === 'making_progress') {
+      return { suppressedMakingProgress: true };
+    }
+    if (trueInactivity.verdict === 'sync_unverified') {
+      return { suppressedSyncUnverified: true };
+    }
+
+    const firstName = firstNameOf(member.fullName);
+
+    // HITL GATE: `stuck` and `come_back` NEVER send unattended.
+    if (choice.kind === 'stuck' || choice.kind === 'come_back') {
+      try {
+        const queued = await queueHitlOutreachCandidate({
+          userId: member.id,
+          organizationId: member.organizationId,
+          proposedKind: choice.kind,
+          classification: trueInactivity,
+          source: 'at_risk_alerts',
+          tier: choice.tier === 'red' ? 'red' : 'yellow',
+        });
+        if (queued.queued) {
+          const assignment = member.counselorAssignments[0]?.counselor;
+          if (assignment?.userId && assignment.user?.organizationId === member.organizationId) {
+            queuedByCounselorUserId.set(
+              assignment.userId,
+              (queuedByCounselorUserId.get(assignment.userId) ?? 0) + 1,
+            );
+          } else if (member.organizationId) {
+            unassignedQueuedByOrgId.set(
+              member.organizationId,
+              (unassignedQueuedByOrgId.get(member.organizationId) ?? 0) + 1,
+            );
+          }
+          return { queuedForHitl: true };
+        }
+        return { skippedCooldown: true };
+      } catch (err) {
+        console.error(`[retention-nudges] hitl queue failed for ${member.id}:`, err);
+        return { errors: 1 };
+      }
+    }
+
+    // Yellow `check_in` — only sent after true_inactivity verification passes.
     let sent = false;
     const outcome: NudgeOutcome = {};
     try {
-      if (choice.kind === 'check_in') {
-        const result = await pacer.run(() => sendMemberCheckInEmail({
-          to: member.email,
-          firstName,
-          dashboardUrl: `${SITE_URL}/dashboard`,
-        }));
-        if ('skipped' in result) return isRecipientSkipReason(result.error)
-          ? { skippedFixture: true }
-          : { skippedPacing: true };
-        if (result.ok) {
-          outcome.sentCheckIn = true;
-          sent = true;
-        } else outcome.errors = 1;
-      } else if (choice.kind === 'come_back') {
-        const result = await pacer.run(() => sendMemberComeBackEmail({
-          to: member.email,
-          firstName,
-          counselorName,
-          nextBestActionUrl: `${SITE_URL}/dashboard`,
-        }));
-        if ('skipped' in result) return isRecipientSkipReason(result.error)
-          ? { skippedFixture: true }
-          : { skippedPacing: true };
-        if (result.ok) {
-          outcome.sentComeBack = true;
-          sent = true;
-        } else outcome.errors = 1;
-      } else {
-        const result = await pacer.run(() => sendMemberStuckEmail({
-          to: member.email,
-          firstName,
-          counselorName,
-        }));
-        if ('skipped' in result) return isRecipientSkipReason(result.error)
-          ? { skippedFixture: true }
-          : { skippedPacing: true };
-        if (result.ok) {
-          outcome.sentStuck = true;
-          sent = true;
-        } else outcome.errors = 1;
-      }
+      const result = await pacer.run(() => sendMemberCheckInEmail({
+        to: member.email,
+        firstName,
+        dashboardUrl: `${SITE_URL}/dashboard`,
+      }));
+      if ('skipped' in result) return isRecipientSkipReason(result.error)
+        ? { skippedFixture: true }
+        : { skippedPacing: true };
+      if (result.ok) {
+        outcome.sentCheckIn = true;
+        sent = true;
+      } else outcome.errors = 1;
     } catch (err) {
       console.error(`[retention-nudges] send failed for ${member.id}:`, err);
       outcome.errors = 1;
@@ -275,11 +336,57 @@ export async function runMemberRetentionNudges(pacer: BulkEmailCronPacer): Promi
       if (outcome.skippedNoEmail) skippedNoEmail++;
       if (outcome.skippedCooldown) skippedCooldown++;
       if (outcome.sentCheckIn) sentCheckIn++;
-      if (outcome.sentComeBack) sentComeBack++;
-      if (outcome.sentStuck) sentStuck++;
+      if (outcome.queuedForHitl) queuedForHitl++;
+      if (outcome.suppressedMakingProgress) suppressedMakingProgress++;
+      if (outcome.suppressedSyncUnverified) suppressedSyncUnverified++;
       if (outcome.errors) errors += outcome.errors;
       if (outcome.skippedPacing) skippedPacing++;
       if (outcome.skippedFixture) skippedFixture++;
+    }
+  }
+
+  // Fallback: for unowned carryovers (no active counselor assignment), roll
+  // their count into active org admins so nobody gets queued with zero owner.
+  for (const [orgId, count] of unassignedQueuedByOrgId) {
+    try {
+      const admins = await withTenantScope(orgId, (db) => db.user.findMany({
+        where: {
+          organizationId: orgId,
+          deletedAt: null,
+          OR: [
+            { profile: { role: { in: ['admin', 'super_admin'] } } },
+            { userRoles: { some: { role: { name: { in: ['admin', 'super_admin'] } } } } },
+          ],
+        },
+        select: { id: true },
+        take: 25,
+      }));
+      for (const admin of admins) {
+        queuedByCounselorUserId.set(
+          admin.id,
+          (queuedByCounselorUserId.get(admin.id) ?? 0) + count,
+        );
+      }
+    } catch (err) {
+      console.error(`[retention-nudges] admin fallback lookup failed for org ${orgId}:`, err);
+    }
+  }
+
+  // Send AT MOST ONE digest Notification per counselor/admin per cron run (never spam per member).
+  for (const [counselorUserId, count] of queuedByCounselorUserId) {
+    try {
+      await createNotification({
+        userId: counselorUserId,
+        type: 'task_assigned',
+        notifyOperator: false,
+        dedupeUnread: true,
+        title: `${count} member${count === 1 ? '' : 's'} need${count === 1 ? 's' : ''} an outreach decision`,
+        body: `Review verified inactivity outreach in At-risk cases to approve stall outreach, send a momentum check-in, or snooze.`,
+        data: { link: '/counselor/at-risk', queuedForHitl: count },
+      });
+      counselorDigestsSent++;
+    } catch (err) {
+      console.error(`[retention-nudges] counselor digest notification failed for ${counselorUserId}:`, err);
     }
   }
 
@@ -289,6 +396,10 @@ export async function runMemberRetentionNudges(pacer: BulkEmailCronPacer): Promi
     sentCheckIn,
     sentComeBack,
     sentStuck,
+    queuedForHitl,
+    suppressedMakingProgress,
+    suppressedSyncUnverified,
+    counselorDigestsSent,
     skippedCooldown,
     skippedNoEmail,
     errors,
@@ -392,7 +503,14 @@ export async function runAtRiskCounselorAlerts(
       fullName: true,
       email: true,
       counselorAssignments: {
-        where: { active: true },
+        where: {
+          active: true,
+          counselor: {
+            active: true,
+            user: { deletedAt: null },
+          },
+        },
+        orderBy: { assignedAt: 'desc' },
         select: {
           counselor: {
             select: {

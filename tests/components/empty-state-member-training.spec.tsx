@@ -200,18 +200,35 @@ describe('LearningHubEnrolledCourses', () => {
 });
 
 describe('/dashboard/learning page', () => {
+  it('does not show a transferred learner an old organization course through the legacy pointer', async () => {
+    const programSlug = 'it-support-professional-certificate-ibm';
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      organizationId: 'org-a', enrolledProgram: programSlug, assessmentCompleted: true,
+      courseraEnrollmentApproved: true, courseProgress: [], courseraCourseProgress: [],
+      courseEnrollments: [{ id: 'old', organizationId: 'org-b', programSlug, curriculumVersion: 'legacy-v1', isPrimary: true, enrolledAt: new Date() }],
+    } as never);
+    const { container } = portal('en', <>{await LearningPage({})}</>);
+    const section = container.querySelector<HTMLElement>('.learning-hub-enrolled-courses')!;
+    expect(section.querySelector('.training-course-card')).toBeNull();
+    expect(within(section).getByRole('heading')).toHaveTextContent(LOCALES.en.empty.enrolledCourses.title);
+  });
+
   it('renders saved partial progress and provider enrollment through the enrolled course list', async () => {
     const programSlug = 'it-support-professional-certificate-ibm';
     const courses = getProgramCoursesForCurriculumVersion(getProgramBySlug(programSlug)!, 'legacy-v1');
     const first = courses[0];
     const second = courses[1];
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      organizationId: 'org-a',
       enrolledProgram: null,
       assessmentCompleted: true,
       courseraEnrollmentApproved: true,
-      courseEnrollments: [{ id: 'assignment', programSlug, curriculumVersion: 'legacy-v1', isPrimary: true, enrolledAt: new Date('2026-10-01') }],
+      courseEnrollments: [{ id: 'assignment', organizationId: 'org-a', programSlug, curriculumVersion: 'legacy-v1', isPrimary: true, enrolledAt: new Date('2026-10-01') }],
       courseProgress: [{ programSlug, courseSlug: first.slug, courseId: first.courseraCourseId, status: 'IN_PROGRESS', percentComplete: 55, scoreScaled: 0.85 }],
-      courseraCourseProgress: [{ programSlug, courseraCourseId: second.courseraCourseId, overallProgress: 0, isCompleted: false, isRemovedFromProgram: false, courseGrade: null }],
+      courseraCourseProgress: [
+        { organizationId: 'org-b', programSlug, collectionId: null, courseraCourseId: first.courseraCourseId, overallProgress: 1, isCompleted: true, isRemovedFromProgram: false, courseGrade: 1 },
+        { organizationId: 'org-a', programSlug, collectionId: null, courseraCourseId: second.courseraCourseId, overallProgress: 0, isCompleted: false, isRemovedFromProgram: false, courseGrade: null },
+      ],
     } as never);
     const { container } = portal('en', <>{await LearningPage({})}</>);
     const firstCard = container.querySelector<HTMLElement>(`.training-course-card[data-course-slug="${first.slug}"]`)!;

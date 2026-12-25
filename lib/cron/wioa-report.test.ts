@@ -1,16 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@/lib/db/prisma', () => {
-  const user = { count: vi.fn().mockResolvedValue(0) };
-  const courseProgress = { groupBy: vi.fn().mockResolvedValue([]) };
-  const placementRecord = {
+const mockPrisma = vi.hoisted(() => ({
+  user: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) },
+  courseProgress: { groupBy: vi.fn().mockResolvedValue([]) },
+  placementRecord: {
     count: vi.fn().mockResolvedValue(0),
     aggregate: vi.fn().mockResolvedValue({ _avg: { salaryOffered: null } }),
     groupBy: vi.fn().mockResolvedValue([]),
-  };
-  const courseEnrollment = { groupBy: vi.fn().mockResolvedValue([]) };
-  return { prisma: { user, courseProgress, placementRecord, courseEnrollment } };
-});
+  },
+  courseEnrollment: { groupBy: vi.fn().mockResolvedValue([]) },
+}));
+
+vi.mock('@/lib/db/prisma', () => ({ prisma: mockPrisma }));
+
+vi.mock('@/lib/tenant/withTenantScope', () => ({
+  withTenantScope: vi.fn(async (_orgId: string, fn: (db: unknown) => Promise<unknown>) => fn(mockPrisma)),
+  crossTenantOK: vi.fn(async (fn: () => Promise<unknown>) => fn()),
+}));
 
 import { prisma } from '@/lib/db/prisma';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
@@ -23,12 +29,12 @@ function memberWhere(orgId?: string) {
   return { deletedAt: null, ...MEMBER_ONLY_WHERE, ...(orgId ? { organizationId: orgId } : {}) };
 }
 
-/** All six query families the report runs, as [name, where] pairs. */
+/** All five query families the report runs, as [name, where] pairs. */
 function allQueryWheres() {
   const whereOf = (args: unknown) => (args as { where: Record<string, unknown> }).where;
   return [
     ['user.count', whereOf(vi.mocked(prisma.user.count).mock.calls[0][0])],
-    ...vi.mocked(prisma.courseProgress.groupBy).mock.calls.map((c: unknown[], i: number) => [`courseProgress.groupBy#${i}`, whereOf(c[0])]),
+    ['user.findMany', whereOf(vi.mocked(prisma.user.findMany).mock.calls[0][0])],
     ['placementRecord.count', whereOf(vi.mocked(prisma.placementRecord.count).mock.calls[0][0])],
     ['placementRecord.aggregate', whereOf(vi.mocked(prisma.placementRecord.aggregate).mock.calls[0][0])],
     ...vi.mocked(prisma.placementRecord.groupBy).mock.calls.map((c: unknown[], i: number) => [`placementRecord.groupBy#${i}`, whereOf(c[0])]),
@@ -40,6 +46,7 @@ describe('generateWioaReport', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(prisma.user.count).mockResolvedValue(0);
+    vi.mocked(prisma.user.findMany).mockResolvedValue([]);
     vi.mocked(prisma.courseProgress.groupBy).mockResolvedValue([]);
     vi.mocked(prisma.placementRecord.count).mockResolvedValue(0);
     vi.mocked(prisma.placementRecord.aggregate).mockResolvedValue({ _avg: { salaryOffered: null } } as any);
@@ -66,9 +73,14 @@ describe('generateWioaReport', () => {
     await generateWioaReport(period);
 
     const wheres = allQueryWheres();
-    expect(wheres).toHaveLength(8);
-    const [[, userCountWhere], ...relationWheres] = wheres;
+    expect(wheres).toHaveLength(7);
+    const [[, userCountWhere], [, userFindManyWhere], ...relationWheres] = wheres;
     expect(userCountWhere).toEqual({ ...memberWhere(), createdAt: { gte: period.start, lte: period.end } });
+    expect(userFindManyWhere).toMatchObject(memberWhere());
+    expect(userFindManyWhere).toMatchObject({
+      memberProgramProgress: { some: { coursesCompleted: { gte: expect.any(Number) } } },
+    });
+    expect(JSON.stringify(userFindManyWhere)).not.toContain('lastUpdatedAt');
     for (const [name, where] of relationWheres) {
       expect(where.user, name).toEqual(memberWhere());
       expect(where, name).not.toHaveProperty('organizationId');
@@ -79,9 +91,14 @@ describe('generateWioaReport', () => {
     await generateWioaReport(period, { organizationId: 'org-a' });
 
     const wheres = allQueryWheres();
-    expect(wheres).toHaveLength(8);
-    const [[, userCountWhere], ...relationWheres] = wheres;
+    expect(wheres).toHaveLength(7);
+    const [[, userCountWhere], [, userFindManyWhere], ...relationWheres] = wheres;
     expect(userCountWhere).toMatchObject({ organizationId: 'org-a', deletedAt: null, ...MEMBER_ONLY_WHERE });
+    expect(userFindManyWhere).toMatchObject({
+      organizationId: 'org-a',
+      deletedAt: null,
+      ...MEMBER_ONLY_WHERE,
+    });
     for (const [name, where] of relationWheres) {
       expect(where.user, name).toEqual(memberWhere('org-a'));
     }
@@ -91,7 +108,7 @@ describe('generateWioaReport', () => {
 
   it('treats a null organization as platform scope', async () => {
     await generateWioaReport(period, { organizationId: null });
-    for (const [name, where] of allQueryWheres().slice(1)) {
+    for (const [name, where] of allQueryWheres().slice(2)) {
       expect(where.user, name).toEqual(memberWhere());
     }
   });

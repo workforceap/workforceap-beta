@@ -78,7 +78,6 @@ export const POST = withApiGuc(
               courseSlug: true,
               status: true,
               percentComplete: true,
-              lastUpdatedAt: true,
             },
           },
           placementRecord: {
@@ -122,8 +121,7 @@ export const POST = withApiGuc(
         : null;
 
       const assignedProgramSlug = trainingAssignment.programSlug ?? member.enrolledProgram ?? null;
-      const lastActivity =
-        trainingView?.lastTrainingActivityAt ?? member.courseProgress[0]?.lastUpdatedAt ?? null;
+      const lastActivity = trainingView?.lastTrainingActivityAt ?? null;
 
       const facts = [
         `Name: ${member.fullName ?? 'Unknown'}`,

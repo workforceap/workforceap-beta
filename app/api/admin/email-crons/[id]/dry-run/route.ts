@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
 import { requireAdmin, isSuperAdmin } from '@/lib/auth/roles';
 import { CRON_REGISTRY } from '@/lib/admin/cronRegistry';
+import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { prisma } from '@/lib/db/prisma';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { buildWeeklyRecapEmailSummary } from '@/lib/recap/buildWeeklyRecapEmailSummary';
@@ -70,11 +71,14 @@ async function simulateCron(id: string, orgId: string | null): Promise<DryRunRes
       const recipientWhere = {
         ...orgFilter,
         deletedAt: null,
+        // Same audience as /api/cron/weekly-recap.
+        notificationsUpdates: true,
+        ...MEMBER_ONLY_WHERE,
         OR: [
           { courseEnrollments: { some: {} } },
           { enrolledProgram: { not: null } },
         ],
-        weeklyRecaps: { none: { weekStartDate: { gte: weekStart } } },
+        weeklyRecaps: { none: { weekStartDate: { gte: weekStart }, emailedAt: { not: null } } },
       };
       const members = await prisma.$transaction((tx) => tx.user.findMany({
         where: recipientWhere,

@@ -34,6 +34,8 @@
  * Spec: docs/PORTING_GUIDE.md
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { RESUME_COACH_DATA_USE_NOTICE } from '@/lib/ai/resumeCoachDataContract';
+import { VOICE_PROVIDER_NOTICE, VOICE_TRANSCRIPT_SAVED_NOTICE } from '@/lib/ai/voiceDataUse';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -120,12 +122,19 @@ export type SessionAgentConfig = {
    * POST payload as `{ role, interviewType }`.
    */
   askRole?: boolean;
-  /** Provider and member-context disclosure shown before the session starts. */
-  dataUseNotice?: string;
+  /** Disclosure shown before the session starts. */
+  dataUseNotice: string;
+  /** Where the finished transcript goes: the endpoint this coach's own page uses. */
+  saveEndpoint?: string;
 };
 
+const SAVED_SESSION_NOTICE = `${VOICE_PROVIDER_NOTICE} ${VOICE_TRANSCRIPT_SAVED_NOTICE}`;
+
 const LILLEY_DATA_USE_NOTICE =
-  'ElevenLabs processes your microphone audio and live transcript during this session. WorkforceAP may share only the saved next-step, program, and progress facts needed for Lilley through approved read-only tools. This AI Career Tools session does not save the transcript to your WorkforceAP AI history or coach memory.';
+  `ElevenLabs processes your microphone audio and live transcript during this session. WorkforceAP may share only the saved next-step, program, and progress facts needed for Lilley through approved read-only tools. ${VOICE_TRANSCRIPT_SAVED_NOTICE}`;
+
+const MOCK_INTERVIEW_ENDPOINT = '/api/interview/session';
+const MOCK_INTERVIEW_SAVE_ENDPOINT = '/api/member/voice-interview/transcript';
 
 /**
  * `solid` is the fill behind `--wa-on-hero` white text on the session panel's
@@ -140,11 +149,25 @@ const AGENT_ACCENT = {
 } as const;
 
 const SESSION_AGENTS: Record<VoiceStudioAgentKey, SessionAgentConfig> = {
-  readiness: { label: 'Readiness Coach', endpoint: '/api/member/readiness/voice-session', ...AGENT_ACCENT.gold },
-  resume: { label: 'Resume Coach', endpoint: '/api/member/resume-coach/session', ...AGENT_ACCENT.crimson },
+  readiness: {
+    label: 'Readiness Coach',
+    endpoint: '/api/member/readiness/voice-session',
+    saveEndpoint: '/api/counselor/feedback',
+    dataUseNotice: SAVED_SESSION_NOTICE,
+    ...AGENT_ACCENT.gold,
+  },
+  resume: {
+    label: 'Resume Coach',
+    endpoint: '/api/member/resume-coach/session',
+    saveEndpoint: '/api/member/resume-coach/parse-suggestions',
+    dataUseNotice: RESUME_COACH_DATA_USE_NOTICE,
+    ...AGENT_ACCENT.crimson,
+  },
   mock: {
     label: 'Mock Interview',
-    endpoint: '/api/interview/session',
+    endpoint: MOCK_INTERVIEW_ENDPOINT,
+    saveEndpoint: MOCK_INTERVIEW_SAVE_ENDPOINT,
+    dataUseNotice: SAVED_SESSION_NOTICE,
     payload: { interviewType: 'behavioral' },
     askRole: true,
     ...AGENT_ACCENT.crimson,
@@ -152,12 +175,14 @@ const SESSION_AGENTS: Record<VoiceStudioAgentKey, SessionAgentConfig> = {
   counselor: {
     label: 'Lilley · AI career coach',
     endpoint: '/api/counselor/session',
+    saveEndpoint: '/api/counselor/feedback',
     dataUseNotice: LILLEY_DATA_USE_NOTICE,
     ...AGENT_ACCENT.blue,
   },
   business: {
     label: 'Career & Business Coach',
     endpoint: '/api/member/career-business-coach/voice-session',
+    saveEndpoint: '/api/member/career-business-coach/completion',
     dataUseNotice: LILLEY_DATA_USE_NOTICE,
     ...AGENT_ACCENT.crimson,
   },
@@ -233,15 +258,18 @@ export interface VoiceStudioKitProps {
   initialAgent?: VoiceStudioAgentKey;
   /** Optional route overrides for credential-free fixture destinations. */
   destinationHrefs?: Partial<Record<ToolHrefKey, string>>;
+  /** Count of saved AI outputs in `/dashboard/ai-tools/history`. */
+  savedOutputsCount?: number;
 }
 
 export function VoiceStudioKit({
   initialTab = 'coaches',
   resumeStudio = { hasResume: false },
-  sessionEndpoint = '/api/interview/session',
+  sessionEndpoint = MOCK_INTERVIEW_ENDPOINT,
   sessionPayload = { role: 'a general professional role', interviewType: 'behavioral' },
   initialAgent,
   destinationHrefs,
+  savedOutputsCount = 0,
 }: VoiceStudioKitProps) {
   const t = useTranslations('aiToolsDiscovery');
   const ti = useTranslations('memberWorkspace.interviews');
@@ -315,6 +343,9 @@ export function VoiceStudioKit({
     endpoint: sessionEndpoint,
     payload: sessionPayload,
     askRole: true,
+    ...(sessionEndpoint === MOCK_INTERVIEW_ENDPOINT
+      ? { saveEndpoint: MOCK_INTERVIEW_SAVE_ENDPOINT, dataUseNotice: SAVED_SESSION_NOTICE }
+      : { dataUseNotice: VOICE_PROVIDER_NOTICE }),
     ...AGENT_ACCENT.crimson,
   };
   const agent = selectedAgentKey ? SESSION_AGENTS[selectedAgentKey] : fallbackAgent;
@@ -369,6 +400,15 @@ export function VoiceStudioKit({
       >
         <PageOpener
           title="AI Career Tools"
+          action={
+            <KitLinkButton
+              href="/dashboard/ai-tools/history"
+              label={savedOutputsCount > 0 ? `Saved AI outputs (${savedOutputsCount})` : 'Saved AI outputs'}
+              variant="secondary"
+              size="sm"
+              icon={<Clock size={14} aria-hidden="true" />}
+            />
+          }
         />
         <div className="wa-page-tabs">
           <SegmentedControl
@@ -681,6 +721,17 @@ function CoachCardView({ card, onPick }: { card: CoachCard; onPick: (agent: Sess
 type SessionPhase = 'idle' | 'connecting' | 'active' | 'ended';
 type TranscriptLine = { speaker: 'agent' | 'user'; text: string };
 
+type SaveState = 'none' | 'saving' | 'saved' | 'short' | 'failed';
+const SAVE_LABEL: Record<SaveState, string> = {
+  none: 'ENDED',
+  saving: 'SAVING…',
+  saved: 'SAVED',
+  short: 'TOO SHORT FOR HISTORY',
+  failed: 'NOT SAVED',
+};
+/** Browsers reject larger keepalive requests. */
+const KEEPALIVE_MAX_BYTES = 60_000;
+
 /** Always-dark session stage — tint from `--wa-sidebar-*`, never raw white. */
 /* Live-session chrome is --wa-sidebar-bg (dark in both themes). White at 40%
    over it measures ~3.8:1, so SESSION_FAINT is reserved for non-text (the idle
@@ -713,7 +764,7 @@ function formatClock(totalSeconds: number): string {
  */
 function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
   const t = useTranslations('memberWorkspace.ai');
-  const { label: originalLabel, endpoint, payload, accent, accentDark, solid, askRole, dataUseNotice } = agent;
+  const { label: originalLabel, endpoint, payload, accent, accentDark, solid, askRole, dataUseNotice, saveEndpoint } = agent;
   const label = agent === SESSION_AGENTS.counselor ? t('lilley') : originalLabel;
   const [phase, setPhase] = useState<SessionPhase>('idle');
   const [error, setError] = useState('');
@@ -723,7 +774,11 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
   const [lines, setLines] = useState<TranscriptLine[]>([]);
   const [role, setRole] = useState('');
   const [interviewType, setInterviewType] = useState('behavioral');
+  const [saveState, setSaveState] = useState<SaveState>('none');
 
+  const linesRef = useRef<TranscriptLine[]>([]);
+  const saveClaimedRef = useRef(false);
+  const sessionInfoRef = useRef<Record<string, string>>({});
   const convRef = useRef<Conversation | null>(null);
   const startupRef = useRef<AbortController | null>(null);
   const intentionalRef = useRef(false);
@@ -758,6 +813,53 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [lines]);
 
+  /** Saves this session's transcript once. A failed save can be tried again. */
+  const saveTranscript = useCallback(async (leaving = false) => {
+    if (!saveEndpoint || saveClaimedRef.current) return;
+    if (!linesRef.current.some((line) => line.speaker === 'user')) return;
+    saveClaimedRef.current = true;
+    const session = startupRef.current;
+    const isCurrent = () => startupRef.current === session;
+    const body = JSON.stringify({
+      ...sessionInfoRef.current,
+      transcript: linesRef.current.map(({ speaker, text }) => ({ speaker, role: speaker, text })),
+    });
+    setSaveState('saving');
+    let result: SaveState = 'failed';
+    try {
+      const response = await fetch(saveEndpoint, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        keepalive: leaving && new Blob([body]).size < KEEPALIVE_MAX_BYTES,
+      });
+      const data = await response.json().catch(() => null) as { saved?: boolean; reason?: string } | null;
+      if (response.ok && data?.saved === true) result = 'saved';
+      else if (response.ok && data?.reason === 'too_short') result = 'short';
+    } catch {
+      // Reported below as not saved.
+    }
+    if (!isCurrent()) return;
+    if (result === 'failed') saveClaimedRef.current = false;
+    setSaveState(result);
+  }, [saveEndpoint]);
+
+  useEffect(() => {
+    if (phase === 'ended') void saveTranscript();
+  }, [phase, saveTranscript]);
+
+  // Leaving, or closing the page, must not lose a live conversation or one whose
+  // save failed. A transcript already saved or being saved is not sent again.
+  useEffect(() => {
+    const saveBeforeLeaving = () => void saveTranscript(true);
+    window.addEventListener('pagehide', saveBeforeLeaving);
+    return () => {
+      window.removeEventListener('pagehide', saveBeforeLeaving);
+      saveBeforeLeaving();
+    };
+  }, [saveTranscript]);
+
   // End any live session if the user leaves the tab/page.
   useEffect(() => {
     return () => {
@@ -768,11 +870,20 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
   }, []);
 
   const start = useCallback(async () => {
+    // Last chance for the previous conversation if its save failed.
+    void saveTranscript(true);
     const startup = new AbortController();
     startupRef.current?.abort();
     startupRef.current = startup;
     setError('');
     setLines([]);
+    linesRef.current = [];
+    saveClaimedRef.current = false;
+    setSaveState('none');
+    sessionInfoRef.current = {
+      sessionId: crypto.randomUUID(),
+      ...(askRole ? { role: role.trim(), interviewType } : {}),
+    };
     intentionalRef.current = false;
     setPhase('connecting');
 
@@ -833,18 +944,16 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
         if (!text) return;
         const isAgent = ev.role === 'agent' || ev.source === 'ai' || ev.type === 'agent_response';
         const isUser = ev.role === 'user' || ev.source === 'user' || ev.type === 'user_transcript';
-        if (isAgent) {
-          setAgentSpeaking(true);
-          setLines((prev) => [...prev, { speaker: 'agent', text }]);
-        } else if (isUser) {
-          setAgentSpeaking(false);
-          setLines((prev) => [...prev, { speaker: 'user', text }]);
-        }
+        if (!isAgent && !isUser) return;
+        setAgentSpeaking(isAgent);
+        linesRef.current = [...linesRef.current, { speaker: isAgent ? 'agent' : 'user', text }];
+        setLines(linesRef.current);
       },
       onError: (msg: unknown) => {
         if (startup.signal.aborted) return;
         setError(typeof msg === 'string' && msg ? msg : 'Connection error. Please try again.');
-        setPhase('idle');
+        // A dropped conversation has ended: keep what was said.
+        setPhase(phaseRef.current === 'active' ? 'ended' : 'idle');
       },
     };
 
@@ -872,7 +981,7 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
       setError(err instanceof Error ? err.message : 'Voice session failed to start.');
       setPhase('idle');
     }
-  }, [endpoint, payload, askRole, role, interviewType]);
+  }, [endpoint, payload, askRole, role, interviewType, saveTranscript]);
 
   // Live audio level (0..1) for the reactive orb — max of mic + agent volume.
   const getLevel = useCallback(() => {
@@ -1104,7 +1213,7 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
               </div>
             ) : null}
 
-            {dataUseNotice && (phase === 'idle' || phase === 'ended') ? (
+            {phase === 'idle' || phase === 'ended' ? (
               <p
                 role="note"
                 aria-label="Voice session data use"
@@ -1221,13 +1330,23 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
               flexDirection: 'column',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 8, marginBottom: 16 }}>
               <h3 style={{ fontWeight: 700, color: 'var(--wa-sidebar-text)', fontSize: 'var(--wa-type-body)', display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Captions size={15} color={sessionAccentText(accent)} aria-hidden="true" />
                 Live Transcript
               </h3>
-              <span style={{ fontSize: 'var(--wa-type-meta)', color: SESSION_MUTED, fontWeight: 700 }}>
-                {isLive ? 'LIVE' : phase === 'ended' ? 'NOT SAVED TO WAP' : 'IDLE'}
+              <span role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--wa-type-meta)', color: SESSION_MUTED, fontWeight: 700 }}>
+                {isLive ? 'LIVE' : phase === 'ended' ? SAVE_LABEL[saveState] : 'IDLE'}
+                {phase === 'ended' && saveState === 'failed' ? (
+                  <button
+                    type="button"
+                    className="vs-focus-dark"
+                    onClick={() => void saveTranscript()}
+                    style={{ background: 'none', border: 'none', minHeight: 44, padding: '0 4px', color: 'var(--wa-sidebar-text)', font: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
+                  >
+                    Save again
+                  </button>
+                ) : null}
               </span>
             </div>
 
@@ -1675,13 +1794,45 @@ function ToolkitToolTag({ tag }: { tag: ToolTag }) {
 }
 
 function ToolkitPanel({ toolHrefs }: { toolHrefs: ToolHrefMap }) {
+  const [toolQuery, setToolQuery] = useState('');
   // Computed (not hardcoded) so the count can never drift from what's
   // actually rendered below as tools are added or removed from a step.
   const toolCount = TOOLKIT_STEPS.reduce((n, step) => n + step.tools.length, 0);
+  const q = toolQuery.trim().toLowerCase();
+  const filteredSteps = q
+    ? TOOLKIT_STEPS.map((step) => ({
+        ...step,
+        tools: step.tools.filter((tool) =>
+          `${tool.title} ${tool.body} ${step.label} ${step.title}`.toLowerCase().includes(q),
+        ),
+      })).filter((step) => step.tools.length > 0)
+    : TOOLKIT_STEPS;
+
   return (
     <section className="wa-kit-toolkit" aria-label="All career tools">
       <header className="wa-kit-toolkit__intro">
-        <p className="wa-kit-toolkit__lede">{toolCount} tools in three stages.</p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <p className="wa-kit-toolkit__lede" style={{ margin: 0 }}>{toolCount} tools in three stages.</p>
+          <input
+            type="search"
+            value={toolQuery}
+            onChange={(e) => setToolQuery(e.target.value)}
+            aria-label="Filter career tools"
+            placeholder="Filter tools by name or goal…"
+            className="wa-kit-focus"
+            style={{
+              minHeight: 40,
+              width: '100%',
+              maxWidth: 280,
+              padding: '0 12px',
+              borderRadius: 'var(--wa-radius-sm)',
+              border: '1px solid var(--wa-border)',
+              background: 'var(--wa-surface)',
+              color: 'var(--wa-text)',
+              fontSize: 'var(--wa-type-meta)',
+            }}
+          />
+        </div>
         <nav aria-label="Job-search path">
           <ol className="wa-kit-toolkit-path">
             {TOOLKIT_STEPS.map((step) => (
@@ -1702,7 +1853,7 @@ function ToolkitPanel({ toolHrefs }: { toolHrefs: ToolHrefMap }) {
       </header>
 
       <div className="wa-kit-toolkit-stages">
-        {TOOLKIT_STEPS.map((step) => (
+        {filteredSteps.map((step) => (
           <section
             key={step.n}
             id={`toolkit-stage-${step.n}`}

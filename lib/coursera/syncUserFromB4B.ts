@@ -1,5 +1,6 @@
 import 'server-only';
-import { LEGACY_CURRICULUM_VERSION, normalizeCourseraCourseId } from '@/lib/content/programCurriculumManifest';
+import { normalizeCourseraCourseId } from '@/lib/content/programCurriculumManifest';
+import { activeCurriculumVersion } from '@/lib/member/curriculumAssignment';
 
 import { CourseProgressStatus } from '@prisma/client';
 
@@ -41,6 +42,7 @@ import { invalidateLearnerProgressCacheForEmail } from '@/lib/coursera/learnerPr
 import { getMilestonesCrossed, trackLearningMilestoneServer } from '@/lib/analytics/track';
 import { extractGradebookCourseScoreScaled } from '@/lib/coursera/courseGradeDisplay';
 import { upsertEquivalentCourseEnrollment } from '@/lib/member/courseEnrollmentAssignment';
+import { ensureSelfServeCounselorAssigned } from '@/lib/counselor/autoAssign';
 import {
   matchLearningPathReport,
   resolveReportCollection,
@@ -120,6 +122,8 @@ export type SyncUserFromB4BResult = {
     learningPaths: LearningPathItem[];
     /** CourseProgress rows upserted from the merged gradebook+enrollment signal. */
     courseProgressUpserted: number;
+    /** CourseProgress upserts that failed and were reported (never faked as success). */
+    courseProgressFailed?: number;
   };
   xapi: {
     statementsReplayed: number;
@@ -532,16 +536,16 @@ export async function syncUserFromB4B(args: {
       const isPrimary = primaryPlan.movePrimary && slug === chosenProgramSlug;
       // WAP-174: the canonical writer resolves retired-alias rows, pins the
       // immutable curriculumVersion and is the only module allowed to create
-      // CourseEnrollment rows. A raw provider course signal cannot prove which
-      // learning-path version the learner was assigned to, so new rows stay on
-      // legacy; existing rows keep their stored version.
+      // CourseEnrollment rows. New enrollments use activeCurriculumVersion(slug)
+      // (stays on legacy until the external track is validated/enabled);
+      // existing rows always keep their stored version.
       const assignment = await withTenantScope(args.orgId, (db) =>
         upsertEquivalentCourseEnrollment(db, {
           userId: args.wapUserId,
           programSlug: slug,
           create: {
             organizationId: args.orgId,
-            curriculumVersion: LEGACY_CURRICULUM_VERSION,
+            curriculumVersion: activeCurriculumVersion(slug),
             isPrimary,
             enrolledAt,
             enrolledByAdminId: args.enrolledByAdmin,
@@ -563,6 +567,12 @@ export async function syncUserFromB4B(args: {
       } else {
         updatedEnrollments += 1;
       }
+    }
+    if (seededEnrollments > 0 || updatedEnrollments > 0) {
+      await ensureSelfServeCounselorAssigned({
+        memberId: args.wapUserId,
+        organizationId: args.orgId,
+      }).catch((err) => console.warn('[syncUserFromB4B] auto-assign failed:', err instanceof Error ? err.message : err));
     }
     primaryProgramSlug = primaryPlan.primaryProgramSlug;
 
@@ -637,6 +647,7 @@ export async function syncUserFromB4B(args: {
   // value is still surfaced through `courseGradebookReports` for the
   // cohort-hours dashboard backlog item.
   let courseProgressUpserted = 0;
+  let courseProgressFailed = 0;
 
   // Build a map keyed by courseraContentId so we don't double-process a
   // course that appeared in BOTH enrollmentReports and gradebook.
@@ -776,7 +787,7 @@ export async function syncUserFromB4B(args: {
         : null;
 
     try {
-      await upsertMergedCourseProgress(prisma, {
+      const writeResult = await upsertMergedCourseProgress(prisma, {
         userId: args.wapUserId,
         programSlug: signal.wapProgramSlug,
         courseSlug: signal.wapCourseSlug,
@@ -787,7 +798,66 @@ export async function syncUserFromB4B(args: {
         scoreScaled: gbGradeScaled,
       });
       courseProgressUpserted += 1;
+
+      if (writeResult?.newlyCompleted) {
+        try {
+          const { loadValidatedProgramCourses } = await import('@/lib/coursera/programCourseList');
+          const { courseCompletionMilestoneRef } = await import('@/lib/coursera/milestones');
+          const { detectTrainingMilestone } = await import('@/lib/milestoneCascade/detectCompletionMilestone');
+          const matchedAssignment = curriculumAssignments.find((row) =>
+            programSlugsEquivalent(row.programSlug, signal.wapProgramSlug),
+          );
+          const validated = await loadValidatedProgramCourses({
+            organizationId: args.orgId,
+            programSlug: signal.wapProgramSlug,
+            checkB4BContents: false,
+            curriculumVersion: matchedAssignment?.curriculumVersion ?? activeCurriculumVersion(signal.wapProgramSlug),
+          });
+          const completedRows = await prisma.courseProgress.findMany({
+            where: {
+              userId: args.wapUserId,
+              programSlug: signal.wapProgramSlug,
+              status: CourseProgressStatus.COMPLETED,
+            },
+            select: { courseSlug: true },
+            take: MEMBER_PROGRESS_CAP,
+          });
+          const validatedSlugs = validated.courses.map((c) => c.slug);
+          const completedCount = completedRows.filter((r) => validatedSlugs.includes(r.courseSlug)).length;
+          await detectTrainingMilestone({
+            userId: args.wapUserId,
+            milestoneType: 'course_completed',
+            milestoneRef: courseCompletionMilestoneRef(signal.wapProgramSlug, signal.wapCourseSlug),
+            courseSlug: signal.wapCourseSlug,
+            courseName: signal.wapCourseSlug,
+            programSlug: signal.wapProgramSlug,
+            completedCount,
+            totalCourses: validated.courses.length,
+            source: 'coursera-enterprise-sync',
+          });
+        } catch (milestoneErr) {
+          captureApiError(milestoneErr, {
+            route: 'coursera/sync-user-from-b4b',
+            extra: {
+              step: 'training-milestone',
+              userId: args.wapUserId,
+              programSlug: signal.wapProgramSlug,
+              courseSlug: signal.wapCourseSlug,
+            },
+          });
+        }
+      }
     } catch (err) {
+      courseProgressFailed += 1;
+      captureApiError(err, {
+        route: 'coursera/sync-user-from-b4b',
+        extra: {
+          step: 'course-progress-upsert',
+          userId: args.wapUserId,
+          programSlug: signal.wapProgramSlug,
+          courseSlug: signal.wapCourseSlug,
+        },
+      });
       console.warn(
         `[syncUserFromB4B] courseProgress upsert failed for user=${args.wapUserId} course=${signal.wapCourseSlug}:`,
         err instanceof Error ? err.message : err,
@@ -874,12 +944,17 @@ export async function syncUserFromB4B(args: {
       `Upserted ${courseProgressUpserted} CourseProgress row(s) from merged enrollment+gradebook signal.`,
     );
   }
+  if (courseProgressFailed > 0) {
+    messageParts.push(
+      `${courseProgressFailed} CourseProgress upsert(s) failed and were logged for retry.`,
+    );
+  }
   messageParts.push(
     `Replayed ${xapiReplayed} xAPI statement(s); ${xapiCredited} now credited.`,
   );
 
   return {
-    ok: true,
+    ok: courseProgressFailed === 0,
     wapUserId: args.wapUserId,
     coursera: {
       programsChecked: programs.length,
@@ -894,6 +969,7 @@ export async function syncUserFromB4B(args: {
       droppedNoMapping,
       learningPaths,
       courseProgressUpserted,
+      ...(courseProgressFailed > 0 ? { courseProgressFailed } : {}),
     },
     xapi: {
       statementsReplayed: xapiReplayed,

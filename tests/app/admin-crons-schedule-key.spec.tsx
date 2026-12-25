@@ -91,6 +91,7 @@ const RECORDED_JOB_NAME_BY_PATH: Record<string, string> = {
   '/api/cron/onboarding-stalls': 'cron_onboarding_stalls',
   '/api/cron/employer-pending-applicants': 'cron_employer_pending_applicants',
   '/api/cron/job-expiry': 'cron_job_expiry',
+  '/api/cron/message-sla-escalation': 'cron_message_sla_escalation',
   '/api/cron/retention-decisions': 'cron_retention_decisions',
   '/api/cron/job-alerts': 'cron_job_alerts',
   '/api/cron/milestone-cascade-draft': 'milestone_cascade_draft',

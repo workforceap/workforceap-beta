@@ -50,6 +50,8 @@ export default function CounselorInactiveView({ embedded = false }: { embedded?:
   const tEmpty = useTranslations('empty');
   const [days, setDays] = useState(7);
   const [members, setMembers] = useState<InactiveMember[]>([]);
+  const [page, setPage] = useState(1);
+  const INACTIVE_PAGE_SIZE = 20;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   // Per-action error is intentionally separate from the page-load `error`
@@ -72,6 +74,7 @@ export default function CounselorInactiveView({ embedded = false }: { embedded?:
       const data = await res.json();
       if (!isCurrentLoad()) return;
       setMembers(data.members || []);
+      setPage(1);
     } catch {
       if (isCurrentLoad()) {
         setError(true);
@@ -300,10 +303,20 @@ export default function CounselorInactiveView({ embedded = false }: { embedded?:
           />
           <DataTable<InactiveMember>
             columns={columns}
-            rows={members}
+            rows={members.slice(
+              (Math.min(page, Math.max(1, Math.ceil(members.length / INACTIVE_PAGE_SIZE))) - 1) * INACTIVE_PAGE_SIZE,
+              Math.min(page, Math.max(1, Math.ceil(members.length / INACTIVE_PAGE_SIZE))) * INACTIVE_PAGE_SIZE,
+            )}
             rowKey={(m) => m.id}
             minWidth={640}
             mobile="cards"
+            pagination={{
+              page: Math.min(page, Math.max(1, Math.ceil(members.length / INACTIVE_PAGE_SIZE))),
+              pageSize: INACTIVE_PAGE_SIZE,
+              totalItems: members.length,
+              onChange: setPage,
+              label: 'Inactive members pagination',
+            }}
             cardRender={(m) => {
               const sev = severity(m.daysInactive);
               const sent = reminderSent.has(m.id);

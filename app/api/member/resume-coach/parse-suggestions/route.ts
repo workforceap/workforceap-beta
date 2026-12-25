@@ -61,12 +61,14 @@ function buildHistoryOutput(transcript: ResumeTranscriptTurn[], suggestions: Arr
     }
   
     const suggestions = await parseResumeCoachSuggestionsFromTranscript(transcript);
+    let saved = false;
   
     try {
       await ensureUserInDb(user);
       const inputSummary = `Resume Helper voice session (${suggestions.length} suggestion${suggestions.length === 1 ? '' : 's'})`;
       const output = buildHistoryOutput(transcript, suggestions);
       await saveAIToolResult(user.id, 'resume_rewriter', inputSummary, output);
+      saved = true;
 
       const coachTranscript: CoachTurn[] = transcript.map((turn) => ({
         role: turn.speaker === 'agent' ? 'agent' : 'user',
@@ -112,7 +114,7 @@ function buildHistoryOutput(transcript: ResumeTranscriptTurn[], suggestions: Arr
       console.error('[parse-suggestions] failed to persist session transcript', saveErr);
     }
   
-    return NextResponse.json({ suggestions });
+    return NextResponse.json({ suggestions, saved });
   } catch (error) {
     console.error('/member/resume-coach/parse-suggestions:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

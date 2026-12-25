@@ -64,7 +64,7 @@ export async function dispatchApprovedCascade(args: {
   const now = new Date();
   const row = await prisma.$transaction(tx => tx.milestoneCascade.findFirst({
     where: { id: args.cascadeId, AND: [args.scopeWhere ?? {}, { user: { deletedAt: null, email: { equals: args.recipientEmail.trim().toLowerCase(), mode: 'insensitive' } } }] },
-    include: { user: { select: { email: true, deletedAt: true } } },
+    include: { user: { select: { email: true, deletedAt: true, notificationsUpdates: true } } },
   }));
   if (!row || row.user.deletedAt) throw new CascadeDispatchError('Cascade is unavailable.', 'not_found', 404);
   const recipientEmail = args.recipientEmail.trim().toLowerCase();
@@ -96,6 +96,9 @@ export async function dispatchApprovedCascade(args: {
     // In that case only finalize the row; do not contact the provider again.
   }
   const hasRemaining = state.entries.some(e => e.status !== 'accepted' && e.status !== 'advisory');
+  if (hasRemaining && row.user.notificationsUpdates === false) {
+    throw new CascadeDispatchError('This member turned off update emails, so this cannot be emailed. Reach out personally instead.', 'recipient_opted_out', 409);
+  }
   if (row.expiresAt <= now && hasRemaining) throw new CascadeDispatchError('Cascade has expired; no further messages will be sent.', 'expired', 409);
   const claimId = randomUUID();
   state = { ...state, claimId, leaseUntil: new Date(now.getTime() + CASCADE_DISPATCH_LEASE_MS).toISOString() };

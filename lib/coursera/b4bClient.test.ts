@@ -13,6 +13,7 @@ import {
   getOrgInfo,
   inviteUserToProgram,
   listPrograms,
+  listAllUsers,
   listUsers,
 } from './b4bClient';
 
@@ -81,6 +82,33 @@ test('rejects opaque paging cursors instead of silently truncating the response'
     ? { access_token: 'fixture-token', expires_in: 1799 }
     : { elements: [], paging: { next: 'opaque:200' } }));
   await assert.rejects(() => listPrograms(), /unsupported pagination cursor/);
+});
+
+test('membership reads preserve decimal totals and reject malformed coverage rather than inferring a complete page', async (t) => {
+  setupTestEnv();
+  t.after(teardownTestEnv);
+  let payload: unknown = { elements: [{}], paging: { total: '2' } };
+  _setFetchForTesting(async (url) => jsonResponse(url.includes('/oauth2/')
+    ? { access_token: 'fixture-token', expires_in: 1799 } : payload));
+  for (const read of [() => listUsers(), () => getEnrollmentReports({ byProgramId: true, programId: 'P' })]) {
+    payload = { elements: [{}], paging: { total: '2' } };
+    assert.equal((await read()).paging.total, 2);
+    for (payload of [{}, { elements: 'invalid' }, { elements: [], paging: [] },
+      { elements: [{}], paging: { total: -1 } }, { elements: [{}], paging: { total: 'many' } }]) {
+      await assert.rejects(async () => read(), /Coursera/);
+    }
+    payload = { elements: [] };
+    assert.deepEqual((await read()).elements, []);
+  }
+});
+
+test('a capped short page with more roster entries is not a complete scan', async (t) => {
+  setupTestEnv();
+  t.after(teardownTestEnv);
+  _setFetchForTesting(async (url) => jsonResponse(url.includes('/oauth2/')
+    ? { access_token: 'fixture-token', expires_in: 1799 }
+    : { elements: [{}], paging: { next: 1, total: 2 } }));
+  assert.equal((await listAllUsers({ safetyCap: 1 })).complete, false);
 });
 
 test('first call fetches token then makes the API request', async (t) => {

@@ -16,6 +16,7 @@ import {
 } from './constants';
 import type { TwoStageDocumentFacts } from './documentPdf';
 import { classEndDate } from './dates';
+import { STANDARD_MINIMUM_REQUIREMENTS } from './minimumRequirements';
 import { getProgramSyllabus } from '@/shared/programSyllabi';
 import { WAP_BILLING_LETTERHEAD } from './letterhead';
 
@@ -77,6 +78,8 @@ export function getMockBillingDocumentFacts(stage: BillingStage, logoPng: Uint8A
     ...common,
     stage,
     classDescription: getProgramSyllabus(sample.programSlug)?.description.replace(/\s+/gu, ' ').trim(),
+    minimumRequirements: STANDARD_MINIMUM_REQUIREMENTS,
+    wapatTotalPct: 74.3,
   };
   return {
     ...common,

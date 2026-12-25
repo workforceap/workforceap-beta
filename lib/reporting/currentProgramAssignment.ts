@@ -37,7 +37,8 @@ export function confirmedCurrentProgramAssignmentsSql(): Prisma.Sql {
     LEFT JOIN LATERAL (
       SELECT ce.user_id, ce.program_slug, ce.curriculum_version, ce.enrolled_at
       FROM course_enrollments ce
-      WHERE ce.user_id = u.id AND (ce.is_primary OR ${saved} = ${legacy})
+      WHERE ce.user_id = u.id AND ce.organization_id = u.organization_id
+        AND (ce.is_primary OR ${saved} = ${legacy})
       ORDER BY ce.is_primary DESC, ce.enrolled_at DESC, ce.program_slug ASC
       LIMIT 1
     ) chosen ON true

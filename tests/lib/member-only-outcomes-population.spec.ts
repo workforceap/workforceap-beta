@@ -23,7 +23,7 @@ type SeededUser = {
   profile: { role: string; veteranStatus: string | null } | null;
   /** `roles.name` per `user_roles` row — the source of truth since #2433. */
   userRoles: string[];
-  placement: { placedAt: Date; salaryOffered: number | null } | null;
+  placement: { placedAt: Date; salaryOffered: number | null; startDateVerified?: boolean } | null;
 };
 
 const ORG = 'org-1';
@@ -76,7 +76,7 @@ const roster: SeededUser[] = [
     enrolledAt,
     profile: { role: 'super_admin', veteranStatus: 'Veteran' },
     userRoles: ['member'],
-    placement: { placedAt, salaryOffered: null },
+    placement: { placedAt, salaryOffered: null, startDateVerified: true },
   },
   {
     id: 'staff-admin',
@@ -99,7 +99,7 @@ const roster: SeededUser[] = [
     enrolledAt,
     profile: { role: 'member', veteranStatus: null },
     userRoles: ['member'],
-    placement: { placedAt, salaryOffered: 52000 },
+    placement: { placedAt, salaryOffered: 52000, startDateVerified: true },
   },
   // A seeded referral fixture (role = member, pattern-matched email, in a program).
   // Mike, 2026-09-20: "make sure test members get cut out".
@@ -199,6 +199,7 @@ function matchesPlacement(where: Record<string, unknown>, u: SeededUser): boolea
       case 'user': if (!matchesUser(filter as UserWhere, u)) return false; break;
       case 'placedAt': if (!matchScalar(filter, u.placement.placedAt)) return false; break;
       case 'salaryOffered': if (!matchScalar(filter, u.placement.salaryOffered)) return false; break;
+      case 'startDateVerified': if (!matchScalar(filter, u.placement.startDateVerified ?? false)) return false; break;
       case 'programSlug': break;
       default: throw new Error(`unsupported placement filter ${key}`);
     }
