@@ -475,6 +475,60 @@ describe('a hire the row on file does not match (ended, or another employer)', (
     expect(vi.mocked(createNotification).mock.calls[0][0].body).toContain('Their placement on file is Globex. Nothing was changed');
   });
 
+  it('(c2) employer hire at a different company does not overwrite the member-reported row', async () => {
+    vi.mocked(prisma.placementRecord.findUnique).mockResolvedValue({
+      ...memberReportedRow,
+      employerName: 'Globex',
+    } as never);
+
+    const result = await report({
+      source: 'employer_hired',
+      employerName: 'Acme Corporation',
+      actorUserId: 'employer-user',
+    });
+
+    expect(result.outcome).toBe('reported_to_staff');
+    expect(result.placement.employerName).toBe('Globex');
+    expect(prisma.placementRecord.update).not.toHaveBeenCalled();
+    expect(prisma.placementRecord.create).not.toHaveBeenCalled();
+    expect(awardPoints).not.toHaveBeenCalled();
+    expect(auditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'placement_new_hire_reported',
+        metadata: expect.objectContaining({
+          source: 'employer_hired',
+          onFileEnded: false,
+          onFileEmployerName: 'Globex',
+          reportedEmployerName: 'Acme Corporation',
+        }),
+      }),
+    );
+    expect(vi.mocked(createNotification).mock.calls[0][0].body).toMatch(
+      /^An employer marked a member you counsel hired at Acme Corporation/,
+    );
+    expect(vi.mocked(createNotification).mock.calls[0][0].body).toContain(
+      'Their placement on file is Globex. Nothing was changed',
+    );
+  });
+
+  it('(c3) a second employer hire does not overwrite an existing employer-created placement at another company', async () => {
+    vi.mocked(prisma.placementRecord.findUnique).mockResolvedValue({
+      ...memberReportedRow,
+      employerName: 'Globex',
+      notes: EMPLOYER_HIRED_NOTE,
+    } as never);
+
+    const result = await report({
+      source: 'employer_hired',
+      employerName: 'Acme Corporation',
+      actorUserId: 'employer-user',
+    });
+
+    expect(result.outcome).toBe('reported_to_staff');
+    expect(result.placement.employerName).toBe('Globex');
+    expect(prisma.placementRecord.update).not.toHaveBeenCalled();
+  });
+
   it('two members reporting to one counselor are two notifications, never merged into one', async () => {
     vi.mocked(prisma.placementRecord.findUnique).mockResolvedValue(endedRow as never);
     await report();

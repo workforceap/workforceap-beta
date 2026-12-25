@@ -30,7 +30,9 @@ import {
   currentOrganizationEnrollments,
   resolveProgressBackedProgramSlug,
 } from '@/lib/member/currentOrganizationEnrollments';
-import { missionCompletionEvidence } from '@/lib/member/missionCourseUnlock';
+import { missionCompletionEvidenceWithLive } from '@/lib/member/skillMissionCompletion';
+import { isReadOnlyPortalAuditHeader } from '@/lib/audit/readOnlyPortalAudit';
+import { headers } from 'next/headers';
 import { buildLearningHubCourseProgress } from '@/lib/member/learningHubCourseProgress';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -141,18 +143,25 @@ export default async function LearningPage({ searchParams }: { searchParams?: Pr
       ? dbUser.courseraCourseProgress?.filter((row) => row.organizationId === dbUser.organizationId) ?? []
       : [],
   });
+  const missionEvidence = dbUser && enrolledProgram
+    ? await missionCompletionEvidenceWithLive({
+        programSlug: enrolledProgram,
+        user: {
+          organizationId: dbUser.organizationId,
+          courseProgress: (dbUser.courseProgress ?? []).filter((row) => row.status === 'COMPLETED'),
+          courseraCourseProgress: dbUser.courseraCourseProgress ?? [],
+        },
+        userEmail: user.email,
+        readOnlyAudit: isReadOnlyPortalAuditHeader(await headers()),
+        curriculumVersion,
+      })
+    : { completedCourseSlugs: [] };
   const [skillMissionSummary, memberSkillsetProgress] = await Promise.all([
     loadSkillMissionSummary({
       userId: user.id,
       programSlug: enrolledProgram,
       curriculumVersion,
-      ...(dbUser && enrolledProgram
-        ? missionCompletionEvidence(enrolledProgram, {
-            organizationId: dbUser.organizationId,
-            courseProgress: (dbUser.courseProgress ?? []).filter((row) => row.status === 'COMPLETED'),
-            courseraCourseProgress: dbUser.courseraCourseProgress ?? [],
-          })
-        : { completedCourseSlugs: [] }),
+      ...missionEvidence,
     }),
     loadMemberSkillsetProgress(user.id),
   ]);
