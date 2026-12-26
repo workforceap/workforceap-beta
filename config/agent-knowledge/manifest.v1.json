@@ -10,12 +10,12 @@
       "owner": "Workforce Advancement Project",
       "reviewer": "Workforce Solutions Capital Area",
       "sourcePath": "shared/programSyllabi.ts",
-      "sourceSha": "ff2c5b98649100f20bb9275df2e467dada889b865c5908fe460821959fd74ab1",
+      "sourceSha": "c3ae5bfa3d90bd7d80b4fd0f3cd0056079549d06647191a397b14ebb2178d57e",
       "version": "2026-approved-v2",
       "effectiveAt": "2026-08-27T00:00:00-04:00",
       "reviewBy": "2027-08-27T23:59:59-04:00",
       "citationLabel": "WorkforceAP regulated program syllabi, including the August 2026 approved amendments",
-      "contentHash": "7118fd833747aeeb34c46a24a05d537b725ca1fe14e6b8d51ecbf127bededa05",
+      "contentHash": "2fa94d8fe64f4dca2f575e53b1732e6d85c9dfb883b420fca1b0eaa9477f0f69",
       "content": {
         "kind": "approved_program_catalog",
         "catalogVersion": "2026-approved-v2",
@@ -49,9 +49,9 @@
             "programSlug": "project-management-professional-certificate-microsoft",
             "title": "Project Management Professional Certificate (Microsoft)",
             "totalHours": 160,
-            "courseCount": 10,
-            "sourceDocument": "4-Project_Management_Professional_Certificate_Microsoft.docx",
-            "syllabusSourceSha256": "d8cf4a5b52674f3c025115b29f59d49b4460eafbdab120e31a35ca395ba4539f"
+            "courseCount": 11,
+            "sourceDocument": "5-(New) Project_Management_Professional_Certificate_Microsoft_PMP_Focused.pdf",
+            "syllabusSourceSha256": "403b73db0e85d8e5dbb7126e7be785911b670da3f12c975e1c0f36c51e9afdfe"
           },
           {
             "programSlug": "ai-practitioner-professional-certificate-aws",

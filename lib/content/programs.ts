@@ -239,8 +239,36 @@ type OperationalCourseSnapshot = {
  * launch an unrelated legacy course by array index. Public marketing reads the
  * approved syllabus directly; the portal stays on this snapshot until the
  * curriculum-version migration and B4B assignment are completed together.
+ *
+ * Project Management (December 26, 2026 owner revision): the public syllabus
+ * moved to 11 courses (both PM4R courses retired; Agile and Hybrid Approaches,
+ * High Performing PMOs and Managing Projects with AI added; four courses
+ * reordered). The portal keeps the 10-course list below, which is the list
+ * every current learner was assigned and the list in the committed Coursera
+ * Curriculum download for collection `1cvGr`, because:
+ * - the three new courses have no Coursera course id in this repo yet, so
+ *   they could not be launched or credited and would fall back to positional
+ *   `-course-N` keys;
+ * - completion is strict `coursesCompleted === totalCourses`, so swapping the
+ *   list in place would turn a finished 10/10 learner into 8/11 and drop them
+ *   from completer counts in funder reports.
+ * Remove this entry only together with the three real course ids, a fresh
+ * Curriculum download, and the program owner's decision for learners who
+ * already completed a retired PM4R course.
  */
 const LEGACY_OPERATIONAL_COURSES: Readonly<Record<string, readonly OperationalCourseSnapshot[]>> = {
+  'project-management-professional-certificate-microsoft': [
+    { name: 'Project Management Fundamentals', hours: 16, description: 'Introduction to key concepts such as scope, schedule, and risk in managing successful projects.' },
+    { name: 'Team Building and Leadership in Project Management', hours: 14, description: 'Covers leadership styles, motivation, and strategies for building and managing strong project teams.' },
+    { name: 'Project Manager Engagement with Stakeholders', hours: 12, description: 'Identify stakeholders and build effective communication and engagement strategies.' },
+    { name: 'Process Groups and Processes in Project Management', hours: 15, description: "Details PMI's five process groups and their roles in organizing and executing project activities." },
+    { name: 'PMP Formulas', hours: 16, description: 'Focus on quantitative PMP exam formulas including cost and schedule performance metrics.' },
+    { name: 'Project Management Principles', hours: 14, description: 'Reviews ethical and foundational principles that guide decision-making and project leadership.' },
+    { name: 'PM4R Agile: Agile Mindset in Development Projects', hours: 21, description: 'Introduces Agile values and tools in international development and nonprofit project environments.' },
+    { name: 'PM4R Agile: 5 Steps for Hybrid Management of Projects', hours: 19, description: 'Teaches a hybrid methodology for blending traditional and Agile practices across sectors.' },
+    { name: 'Project Management Performance Domains', hours: 14, description: 'Explores PMI-defined domains such as planning, delivery, and stakeholder engagement.' },
+    { name: 'PMP Application Process and Practice Exam', hours: 19, description: 'Provides step-by-step application support and includes a full-length practice PMP® exam.' },
+  ],
   'data-analytics-professional-certificate-google': [
     { name: 'Introduction to Management Consulting', hours: 5, description: 'What management consultants do and how to implement these skills in an organizational setting.' },
     { name: 'Introduction to Business Analysis', hours: 13, description: 'Learn the fundamentals of business analysis and its significance within organizations.' },

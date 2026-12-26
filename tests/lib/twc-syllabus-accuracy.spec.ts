@@ -22,7 +22,7 @@ const EXPECTED_SYLLABI = {
   'it-support-professional-certificate-ibm': ['IT Support Professional Certificate (IBM)', 160, 10],
   'comptia-a-professional-certificate': ['CompTIA A+ Professional Certificate (CompTIA A+)', 160, 10],
   'cybersecurity-professional-certificate-google': ['Networking and Cybersecurity Professional Certificate (Net+, Sec+)', 160, 14],
-  'project-management-professional-certificate-microsoft': ['Project Management Professional Certificate (Microsoft)', 160, 10],
+  'project-management-professional-certificate-microsoft': ['Project Management Professional Certificate (Microsoft)', 160, 11],
   'ai-practitioner-professional-certificate-aws': ['AI Practitioner Professional Certificate (AWS)', 160, 17],
   'data-analytics-professional-certificate-google': ['Management Analyst & Business Intelligence Professional Certificate', 160, 11],
   'data-science-professional-certificate-ibm': ['Database Administrator (DBA) Professional Certificate (IBM)', 160, 9],
@@ -85,6 +85,26 @@ describe('TWC syllabus source lock', () => {
         expect(nextProgram?.courses).toHaveLength(12);
         expect(nextProgram?.courses.reduce((sum, course) => sum + course.estimatedHours, 0)).toBe(syllabus.totalHours);
         expect(nextProgram?.courses.filter((course) => Boolean(course.courseraCourseId && course.courseraSlug))).toHaveLength(11);
+      } else if (slug === 'project-management-professional-certificate-microsoft') {
+        // December 26, 2026 owner revision: the public syllabus is 11 courses, while the
+        // portal stays on the 10-course list current learners were assigned (Coursera
+        // collection 1cvGr as last downloaded) until the three new course ids arrive.
+        expect(nextProgram?.courses).toHaveLength(10);
+        expect(nextProgram?.courses.reduce((sum, course) => sum + course.estimatedHours, 0)).toBe(syllabus.totalHours);
+        expect(nextProgram?.courses.every((course) => Boolean(course.courseraCourseId && course.courseraSlug))).toBe(true);
+        expect(nextProgram?.courses.map((course) => course.slug)).toEqual([
+          'project-management-fundamentals-microsoft',
+          'team-building-and-leadership-in-project-management',
+          'project-manager-engagement-with-stakeholders',
+          'process-groups-and-processes-in-project-management',
+          'pmp-formulas',
+          'project-management-principles',
+          'pm4r-agile-mindset-in-development-projects',
+          'pm4r-agile-5-steps-for-hybrid-management-of-projects',
+          'project-management-performance-domains',
+          'pmp-application-process-and-practice-exam',
+        ]);
+        expect(nextProgram?.curriculumMigrationPending).toBe(false);
       } else if (!nextProgram?.curriculumMigrationPending) {
         expect(nextProgram?.courses.map(({ name, estimatedHours, description }) => ({ name, estimatedHours, description }))).toEqual(
           syllabus.courses.map((course) => ({

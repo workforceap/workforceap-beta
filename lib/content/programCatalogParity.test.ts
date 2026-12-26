@@ -37,10 +37,16 @@ const FROZEN_OPERATIONAL_PROGRAMS = new Set([
 // portal runs the live Coursera Learning Path collections (plus Mike's
 // 2026-09-20 WorkforceAP Lab row where the syllabus carries one), scaled to the
 // same 160h total so progress, launches, and Skill Missions match Coursera.
+//
+// Project Management (December 26, 2026 owner revision): marketing shows the
+// revised 11-course syllabus; the app keeps the 10 courses of collection 1cvGr
+// as last downloaded, so existing learner progress and completion counts do
+// not move until the three new course ids and a fresh download are committed.
 const LIVE_COURSERA_COLLECTION_OVERRIDES = new Map([
   ['cybersecurity-professional-certificate-google', '81uci'],
   ['comptia-a-professional-certificate', 'JpPZG'],
   ['digital-marketing-e-commerce-google', 'pzskj'],
+  ['project-management-professional-certificate-microsoft', '1cvGr'],
 ]);
 
 test('October catalog funding exclusions change public claims without changing enrollment policy', () => {
