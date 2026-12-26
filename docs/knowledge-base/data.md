@@ -47,6 +47,8 @@ This overview shows selected declared relationships. Use the [complete Mermaid r
 | Audits and workflow logs | `AuditLog`, `AuditEvent`, `MemberEvent`, `WebhookEvent`, `CronExecution`, `WorkflowDiagnostic` | These record different events and audiences. They are not interchangeable audit trails or proof that an external effect completed. |
 | AI output and conversation memory | `AIToolResult`, `CoachMemory`, `ApplicationAiFeedback` | Application/member data stays within its authorized product context. GBrain's developer KB is a source-navigation layer, not a mirror of this content. |
 
+The [December PMP revision](../source-of-truth/TWC-PROGRAM-SYLLABI-2026-07.md) is the 11-course source for listings and new J5 descriptions. The portal keeps the original ten-course assignment for existing learners. Applications may continue; new assignments are held until an exact organization catalog and ordered learning path are verified and versioned mappings are released. Use the read-only `coursera:validate-approved-catalog` and `coursera:validate-approved-track` commands with the PMP program slug and the actual provider collection for the track check. Public course IDs alone do not authorize activation.
+
 Orphan recovery uses the verified Auth ID. Tenant hints come from the resolved
 request or server-controlled Auth `app_metadata`, never user-editable
 `user_metadata`. If an existing non-member app user lacks a profile, recovery

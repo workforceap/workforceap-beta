@@ -13,6 +13,7 @@ import { MEMBER_TREND_WEEK_MS } from './memberPointsTrend';
 import { EVENT_LABELS } from './pointsConfig';
 import { ACTIVE_APPLICATION_STATUSES } from './jobPipelineDisplay';
 import { getProgramBySlug } from '@/lib/content/programs';
+import { loadValidatedProgramCourses } from '@/lib/coursera/programCourseList';
 import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 
 const NOW = new Date('2026-10-25T15:00:00.000Z').getTime();
@@ -333,6 +334,47 @@ test('the ledger is the newest rows, capped, with Home\'s labels', async () => {
   assert.equal(metrics.ledger?.length, PROGRESS_LEDGER_ROWS);
   assert.deepEqual(metrics.ledger?.map((entry) => entry.amount), [1, 2, 3, 4, 5]);
   assert.equal(metrics.ledger?.[0].label, EVENT_LABELS.course_completed);
+});
+
+test('PMP graduates without an enrollment version keep 10/10 despite stale organization courses', async () => {
+  const programSlug = 'project-management-professional-certificate-microsoft';
+  const original = getProgramBySlug(programSlug)!.courses;
+  const stale = [{
+    programSlug, courseSlug: 'retired-row', name: 'Old import', estimatedHours: 10,
+    courseraCourseId: null, courseraSlug: null,
+  }];
+  const validated = await loadValidatedProgramCourses(
+    { organizationId: 'org-1', programSlug, checkB4BContents: false },
+    {
+      async loadCourseDbRows() { return stale; },
+      async loadCanonicalMappingRows() { return []; },
+      async loadCourseraContents() { return { status: 'unavailable', contents: [] }; },
+    },
+  );
+  assert.equal(validated.courses.length, 10);
+  assert.deepEqual(validated.courses.map((c) => c.slug), original.map((c) => c.slug));
+
+  for (const enrolledProgram of [programSlug, null]) {
+    const row = fixture({
+      enrolledProgram, courseEnrollments: [], organization: { courses: stale },
+      courseProgress: original.map((c) => ({
+        programSlug, courseSlug: c.slug, courseId: c.courseraCourseId ?? null,
+        percentComplete: 100, status: 'COMPLETED',
+      })),
+    });
+    const { db } = mockDb({ rows: { [USER_ID]: row } });
+    const metrics = await loadProgressMetrics(USER_ID, db);
+    const homeRow = {
+      ...row, fullName: 'Sample Graduate', assessmentCompleted: true,
+      nextBestActions: [], jobApplications: [], goals: [],
+    };
+    const home = await loadMemberDashboardHome({ userId: USER_ID }, {
+      $transaction: async <T,>(fn: (tx: { user: { findUnique: () => Promise<unknown> } }) => Promise<T>) =>
+        fn({ user: { findUnique: async () => homeRow } }),
+    } as never);
+    assert.equal(metrics.coursePercent, 100);
+    assert.equal(home.coursePercent, 100);
+  }
 });
 
 test('parity: the numbers equal what loadMemberDashboardHome computes from the same member row', async () => {

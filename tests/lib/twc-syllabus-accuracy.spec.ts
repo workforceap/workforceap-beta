@@ -22,7 +22,7 @@ const EXPECTED_SYLLABI = {
   'it-support-professional-certificate-ibm': ['IT Support Professional Certificate (IBM)', 160, 10],
   'comptia-a-professional-certificate': ['CompTIA A+ Professional Certificate (CompTIA A+)', 160, 10],
   'cybersecurity-professional-certificate-google': ['Networking and Cybersecurity Professional Certificate (Net+, Sec+)', 160, 14],
-  'project-management-professional-certificate-microsoft': ['Project Management Professional Certificate (Microsoft)', 160, 10],
+  'project-management-professional-certificate-microsoft': ['Project Management Professional Certificate (Microsoft)', 160, 11],
   'ai-practitioner-professional-certificate-aws': ['AI Practitioner Professional Certificate (AWS)', 160, 17],
   'data-analytics-professional-certificate-google': ['Management Analyst & Business Intelligence Professional Certificate', 160, 11],
   'data-science-professional-certificate-ibm': ['Database Administrator (DBA) Professional Certificate (IBM)', 160, 9],
@@ -130,6 +130,7 @@ describe('TWC syllabus source lock', () => {
   });
 
   it('accepts applications but guards every direct training-enrollment writer during migration', () => {
+    expect(isCurriculumMigrationPending('project-management-professional-certificate-microsoft')).toBe(true);
     expect(isCurriculumMigrationPending('data-analytics-professional-certificate-google')).toBe(true);
     expect(isCurriculumMigrationPending('Database Administrator (DBA) Professional Certificate (IBM)')).toBe(true);
     expect(isCurriculumMigrationPending('ux-design-professional-certificate-google')).toBe(true);
@@ -156,6 +157,12 @@ describe('TWC syllabus source lock', () => {
 
   it.each([
     [
+      'project-management-professional-certificate-microsoft',
+      '5-(New) Project_Management_Professional_Certificate_Microsoft_PMP_Focused.pdf',
+      '403b73db0e85d8e5dbb7126e7be785911b670da3f12c975e1c0f36c51e9afdfe',
+      11,
+    ],
+    [
       'data-analytics-professional-certificate-google',
       '6-Management Analyst & Business Intelligence Professional Certificate (IBM).pdf',
       '49079c1479a516089f3a374dbcbc35dc2b0b267eb99c22b22db93ea9777a41af',
@@ -174,7 +181,7 @@ describe('TWC syllabus source lock', () => {
       7,
     ],
   ] as const)(
-    '%s is locked to the approved PDF and preserves its official Coursera links',
+    '%s is locked to the approved PDF and carries verified Coursera links',
     (slug, sourceDocument, sourceSha256, linkedCourseCount) => {
       const syllabus = PROGRAM_SYLLABI[slug];
       expect(syllabus.sourceDocument).toBe(sourceDocument);

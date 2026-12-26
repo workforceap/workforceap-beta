@@ -193,3 +193,21 @@ describe('approved Coursera organization catalog validation', () => {
     }]);
   });
 });
+
+it('validates the new PMP syllabus without registering the old enterprise path as the replacement', () => {
+  const programSlug = 'project-management-professional-certificate-microsoft';
+  const catalog = validateApprovedCurriculumCatalog({ programSlug, providerContents: [] });
+  assert.equal(catalog.missingProviderIds.length, 11);
+  assert.equal(catalog.exactMappingValid, false);
+  const courses = catalog.expectedProviderCourses.map((c) => ({ ...c, contentType: 'Course' }));
+  assert.equal(new Set(courses.map((c) => c.id)).size, 11);
+  assert.equal(courses[3]?.slug, 'project-management-principles');
+  assert.equal(courses[10]?.slug, 'pmp-application-process-and-practice-exam');
+  assert.equal(validateApprovedCurriculumTrack({
+    programSlug, providerProgram: { id: 'ordered', courses },
+  }).exactMatch, true);
+  assert.equal(validateApprovedCurriculumTrack({
+    programSlug, providerProgram: { id: 'wrong-order', courses: [...courses].reverse() },
+  }).exactMatch, false);
+  assert.equal(getProgramCurriculumManifest(programSlug), null);
+});

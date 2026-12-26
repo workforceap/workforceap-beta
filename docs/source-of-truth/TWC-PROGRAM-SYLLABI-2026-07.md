@@ -1,6 +1,6 @@
 # TWC program syllabus source manifest
 
-**Received:** July 2026; rows 6, 7, and 9 superseded by EDvera-approved PDF amendments received August 27, 2026
+**Received:** July 2026; rows 6, 7, and 9 superseded by EDvera-approved PDF amendments received August 27, 2026; row 4 replaced by WAP on December 26, 2026
 **Canonical transcription:** `shared/programSyllabi.ts`
 **Website mappings:** Existing public and enrollment slugs are preserved.
 
@@ -11,7 +11,7 @@ The SHA-256 values below identify the exact source documents supplied by the pro
 | 1 | `it-support-professional-certificate-ibm` | `1-IT_Support_Professional_Certificate_IBM.docx` | `107b080538dbd2b9dbf9a15274a071cbce40cb480092ee96c66f4cee1bf5aeac` |
 | 2 | `comptia-a-professional-certificate` | `2-CompTIA_A_Professional_Certificate_CompTIA_A.docx` | `e25f11cea5d1fb19078a74a715f0e608fc40d5e82297785f3137323eaea36a9e` |
 | 3 | `cybersecurity-professional-certificate-google` | `3-Cybersecurity_and_Networking_Professional_Certificate_Net_Sec.docx` | `90cf7911a4e909f5fc13e6d60c634ebf743bce10251b22aaf00894bb41e48960` |
-| 4 | `project-management-professional-certificate-microsoft` | `4-Project_Management_Professional_Certificate_Microsoft.docx` | `d8cf4a5b52674f3c025115b29f59d49b4460eafbdab120e31a35ca395ba4539f` |
+| 4 | `project-management-professional-certificate-microsoft` | `5-(New) Project_Management_Professional_Certificate_Microsoft_PMP_Focused.pdf` | `403b73db0e85d8e5dbb7126e7be785911b670da3f12c975e1c0f36c51e9afdfe` |
 | 5 | `ai-practitioner-professional-certificate-aws` | `5-AI_Practitioner_Professional_Certificate_AWS.docx` | `463235611e3bbdc611e382bbfd6bd19a1c895d5e70ea34f572549e4447f3b3ab` |
 | 6 | `data-analytics-professional-certificate-google` | `6-Management Analyst & Business Intelligence Professional Certificate (IBM).pdf` | `49079c1479a516089f3a374dbcbc35dc2b0b267eb99c22b22db93ea9777a41af` |
 | 7 | `data-science-professional-certificate-ibm` | `7-Database Administrator (DBA) Professional Certificate (IBM).pdf` | `f1c3f8eb3838bc76bc7863b72ab7245ca5f632131cde28775f1b212037a1289f` |
@@ -35,3 +35,9 @@ The public Astro catalog now renders the approved Management Analyst & Business 
 Management and DBA are repurposed curricula. Existing portal course-progress keys remain frozen to their previously assigned Coursera curricula until a versioned migration is reconciled with live Coursera for Business assignments. This prevents a public syllabus update from resetting member progress or launching a retired course by array position.
 
 No assumptions or silent corrections were made for these conflicts.
+
+## December 26, 2026 — Microsoft project management
+
+WAP designated the revised PDF for program listings and new funding paperwork. This records the WAP decision, not an external filing or Coursera activation. The PDF assigns 19 clock hours to High Performing PMOs (not the rounded 20 in the accompanying note), for 160 total. Course IDs and slugs supplement the PDF with Coursera catalog identities. No placeholder footer is part of the program text.
+
+Previous source: `4-Project_Management_Professional_Certificate_Microsoft.docx` (`d8cf4a5b52674f3c025115b29f59d49b4460eafbdab120e31a35ca395ba4539f`). Existing assignments retain all ten course keys and their hours. Eight courses are shared, including the first three; neither PM4R course grants credit for the new Agile/Hybrid, PMO or AI courses. Do not move a learner based on an array index or overwrite issued documents.

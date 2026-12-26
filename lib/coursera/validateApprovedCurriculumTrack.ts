@@ -3,6 +3,23 @@ import {
   getProgramCurriculumManifest,
   normalizeCourseraCourseId,
 } from '@/lib/content/programCurriculumManifest';
+import { PROGRAM_SYLLABI } from '@/shared/programSyllabi';
+
+// A published syllabus can be checked before its mappings are approved for
+// enrollment. Keep this read-only target out of sync, assignment and launch.
+function validationTarget(programSlug: string) {
+  const registered = getProgramCurriculumManifest(programSlug, APPROVED_CURRICULUM_VERSION);
+  if (registered) return registered;
+  const pmp = PROGRAM_SYLLABI['project-management-professional-certificate-microsoft'];
+  if (programSlug !== pmp.slug) throw new Error(`No approved curriculum manifest for ${programSlug}`);
+  return {
+    programSlug: pmp.slug,
+    version: '2026-12-26-syllabus',
+    courses: pmp.courses.map(({ courseraCourseId, courseraSlug }) => ({
+      kind: 'coursera' as const, courseraCourseId, courseraSlug,
+    })),
+  };
+}
 
 export type ProviderContent = {
   id: string;
@@ -124,11 +141,7 @@ export function validateApprovedCurriculumCatalog(args: {
   programSlug: string;
   providerContents: readonly ProviderContent[];
 }): ApprovedCurriculumCatalogValidation {
-  const manifest = getProgramCurriculumManifest(
-    args.programSlug,
-    APPROVED_CURRICULUM_VERSION,
-  );
-  if (!manifest) throw new Error(`No approved curriculum manifest for ${args.programSlug}`);
+  const manifest = validationTarget(args.programSlug);
 
   const expectedProviderCourses = manifest.courses
     .filter((course) => course.kind === 'coursera')
@@ -206,11 +219,7 @@ export function validateApprovedCurriculumTrack(args: {
   programSlug: string;
   providerProgram: ProviderTrack;
 }): ApprovedCurriculumTrackValidation {
-  const manifest = getProgramCurriculumManifest(
-    args.programSlug,
-    APPROVED_CURRICULUM_VERSION,
-  );
-  if (!manifest) throw new Error(`No approved curriculum manifest for ${args.programSlug}`);
+  const manifest = validationTarget(args.programSlug);
 
   const expectedProviderIds = manifest.courses
     .filter((course) => course.kind === 'coursera')
