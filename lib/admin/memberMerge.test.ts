@@ -326,6 +326,55 @@ describe('checkMergeConflicts', () => {
     expect(conflicts[0].field).toBe('enrolledProgram');
     expect(conflicts[0].message).toContain('tech vs health');
   });
+
+  it('refuses to attach a counselor profile the primary does not already have', async () => {
+    const tx = makeMockTx();
+    (tx as unknown as { counselor: { findUnique: (args: { where: { userId: string } }) => Promise<{ id: string } | null> } }).counselor.findUnique =
+      async ({ where }) => (where.userId === 'secondary' ? { id: 'counselor-1' } : null);
+
+    const conflicts = await checkMergeConflicts(tx, 'primary', 'secondary');
+    expect(conflicts).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        field: 'counselorProfile',
+        primaryValue: false,
+        secondaryValue: true,
+      }),
+    ]));
+    await expect(executeMemberMerge(tx, 'primary', 'secondary', 'admin-1')).rejects.toThrow(
+      'counselor profile this member does not',
+    );
+    expect((tx as unknown as MockTxExtras).calls.some((call) => call.startsWith('user.update'))).toBe(false);
+  });
+
+  it('refuses to move a role the primary does not already hold', async () => {
+    const tx = makeMockTx({
+      rows: {
+        userRole: [
+          { userId: 'primary', roleId: 'role-member' },
+          { userId: 'secondary', roleId: 'role-member' },
+          { userId: 'secondary', roleId: 'role-admin' },
+        ],
+      },
+    });
+
+    const conflicts = await checkMergeConflicts(tx, 'primary', 'secondary');
+    expect(conflicts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: 'userRole' }),
+    ]));
+    await expect(executeMemberMerge(tx, 'primary', 'secondary', 'admin-1')).rejects.toThrow(
+      'holds a role this member does not',
+    );
+    expect((tx as unknown as MockTxExtras).calls.some((call) => call.startsWith('user.update'))).toBe(false);
+  });
+
+  it('still allows merging a member into an account that already has the counselor profile', async () => {
+    const tx = makeMockTx();
+    (tx as unknown as { counselor: { findUnique: (args: { where: { userId: string } }) => Promise<{ id: string } | null> } }).counselor.findUnique =
+      async ({ where }) => (where.userId === 'primary' ? { id: 'counselor-1' } : null);
+
+    const conflicts = await checkMergeConflicts(tx, 'primary', 'secondary');
+    expect(conflicts.filter((conflict) => conflict.field === 'counselorProfile')).toEqual([]);
+  });
 });
 
 describe('executeMemberMerge', () => {

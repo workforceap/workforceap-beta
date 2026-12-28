@@ -676,18 +676,33 @@ export async function checkMergeConflicts(
     });
   }
 
-  // Unique-constrained persona conflicts (both have one — can't merge)
-  const [primaryCounselor, secondaryCounselor, primaryMentor, secondaryMentor, primaryPartnerUser, secondaryPartnerUser, primaryEmployer, secondaryEmployer] =
-    await Promise.all([
-      tx.counselor.findUnique({ where: { userId: primaryId } }),
-      tx.counselor.findUnique({ where: { userId: secondaryId } }),
-      tx.mentor.findUnique({ where: { userId: primaryId } }),
-      tx.mentor.findUnique({ where: { userId: secondaryId } }),
-      tx.partnerUser.findUnique({ where: { userId: primaryId } }),
-      tx.partnerUser.findUnique({ where: { userId: secondaryId } }),
-      tx.employer.findUnique({ where: { userId: primaryId } }),
-      tx.employer.findUnique({ where: { userId: secondaryId } }),
-    ]);
+  // Unique-constrained persona conflicts. `uniqueMoves` silently copies a
+  // counselor / partner / employer / mentor row onto the survivor when only
+  // the duplicate holds it, and `userRole` repoints any roleId the primary
+  // lacks. `isCounselor` / `isPartner` / `isAdmin` then grant that portal.
+  const [
+    primaryCounselor, secondaryCounselor,
+    primaryMentor, secondaryMentor,
+    primaryPartnerUser, secondaryPartnerUser,
+    primaryEmployer, secondaryEmployer,
+    primaryRoles, secondaryRoles,
+  ] = await Promise.all([
+    tx.counselor.findUnique({ where: { userId: primaryId } }),
+    tx.counselor.findUnique({ where: { userId: secondaryId } }),
+    tx.mentor.findUnique({ where: { userId: primaryId } }),
+    tx.mentor.findUnique({ where: { userId: secondaryId } }),
+    tx.partnerUser.findUnique({ where: { userId: primaryId } }),
+    tx.partnerUser.findUnique({ where: { userId: secondaryId } }),
+    tx.employer.findUnique({ where: { userId: primaryId } }),
+    tx.employer.findUnique({ where: { userId: secondaryId } }),
+    tx.userRole.findMany({ where: { userId: primaryId }, select: { roleId: true } }),
+    tx.userRole.findMany({ where: { userId: secondaryId }, select: { roleId: true } }),
+  ]);
+
+  refuseOneSidedPersona(conflicts, 'counselorProfile', primaryCounselor, secondaryCounselor, 'a counselor profile');
+  refuseOneSidedPersona(conflicts, 'mentorProfile', primaryMentor, secondaryMentor, 'a mentor profile');
+  refuseOneSidedPersona(conflicts, 'partnerUser', primaryPartnerUser, secondaryPartnerUser, 'a partner user profile');
+  refuseOneSidedPersona(conflicts, 'employer', primaryEmployer, secondaryEmployer, 'an employer profile');
 
   if (primaryCounselor && secondaryCounselor) {
     conflicts.push({ field: 'counselorProfile', primaryValue: true, secondaryValue: true, message: 'Both members have counselor profiles' });
@@ -702,7 +717,39 @@ export async function checkMergeConflicts(
     conflicts.push({ field: 'employer', primaryValue: true, secondaryValue: true, message: 'Both members have employer profiles' });
   }
 
+  const primaryRoleIds = new Set(primaryRoles.map((row) => row.roleId));
+  if (secondaryRoles.some((row) => !primaryRoleIds.has(row.roleId))) {
+    conflicts.push({
+      field: 'userRole',
+      primaryValue: [...primaryRoleIds],
+      secondaryValue: secondaryRoles.map((row) => row.roleId),
+      message:
+        'The duplicate holds a role this member does not. Merging would grant that access to the surviving account. ' +
+        'Keep the privileged account as primary, or remove the extra role before merging.',
+    });
+  }
+
   return conflicts;
+}
+
+function refuseOneSidedPersona(
+  conflicts: MergeConflict[],
+  field: string,
+  primaryHas: unknown,
+  secondaryHas: unknown,
+  noun: string,
+) {
+  if (secondaryHas && !primaryHas) {
+    conflicts.push({
+      field,
+      primaryValue: false,
+      secondaryValue: true,
+      message:
+        `The duplicate has ${noun} this member does not. ` +
+        'Merging would grant that access to the surviving account. ' +
+        'Keep the staff account as primary, or remove the extra profile before merging.',
+    });
+  }
 }
 
 /**
