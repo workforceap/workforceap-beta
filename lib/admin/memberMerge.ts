@@ -3,6 +3,7 @@ import { Prisma, type CourseProgressStatus, type User } from '@prisma/client';
 import { getLevelForPoints } from '@/lib/member/pointsConfig';
 import { interactiveTransactionsGuaranteed } from '@/lib/db/transactionPolicy';
 import { MAX_ASSESSMENT_ATTEMPTS } from '@/lib/assessment/attempts';
+import { normalizeRoleName, ROLE_PRECEDENCE } from '@/lib/auth/roleAccess';
 import {
   MEMBER_MERGE_PREVIEW_ONLY,
   MEMBER_MERGE_REPOINT_PLAN,
@@ -695,8 +696,14 @@ export async function checkMergeConflicts(
     tx.partnerUser.findUnique({ where: { userId: secondaryId } }),
     tx.employer.findUnique({ where: { userId: primaryId } }),
     tx.employer.findUnique({ where: { userId: secondaryId } }),
-    tx.userRole.findMany({ where: { userId: primaryId }, select: { roleId: true } }),
-    tx.userRole.findMany({ where: { userId: secondaryId }, select: { roleId: true } }),
+    tx.userRole.findMany({
+      where: { userId: primaryId },
+      select: { roleId: true, role: { select: { name: true } } },
+    }),
+    tx.userRole.findMany({
+      where: { userId: secondaryId },
+      select: { roleId: true, role: { select: { name: true } } },
+    }),
   ]);
 
   refuseOneSidedPersona(conflicts, 'counselorProfile', primaryCounselor, secondaryCounselor, 'a counselor profile');
@@ -717,12 +724,15 @@ export async function checkMergeConflicts(
     conflicts.push({ field: 'employer', primaryValue: true, secondaryValue: true, message: 'Both members have employer profiles' });
   }
 
-  const primaryRoleIds = new Set(primaryRoles.map((row) => row.roleId));
-  if (secondaryRoles.some((row) => !primaryRoleIds.has(row.roleId))) {
+  const primaryPrivileged = privilegedRoleNames(primaryRoles);
+  const extraPrivileged = [...privilegedRoleNames(secondaryRoles)].filter(
+    (name) => !primaryPrivileged.has(name),
+  );
+  if (extraPrivileged.length > 0) {
     conflicts.push({
       field: 'userRole',
-      primaryValue: [...primaryRoleIds],
-      secondaryValue: secondaryRoles.map((row) => row.roleId),
+      primaryValue: [...primaryPrivileged],
+      secondaryValue: extraPrivileged,
       message:
         'The duplicate holds a role this member does not. Merging would grant that access to the surviving account. ' +
         'Keep the privileged account as primary, or remove the extra role before merging.',
@@ -730,6 +740,21 @@ export async function checkMergeConflicts(
   }
 
   return conflicts;
+}
+
+const PRIVILEGED_ROLE_NAMES = new Set<string>(
+  ROLE_PRECEDENCE.filter((name) => name !== 'member'),
+);
+
+function privilegedRoleNames(
+  rows: Array<{ role?: { name?: string } | null }>,
+): Set<string> {
+  const names = new Set<string>();
+  for (const row of rows) {
+    const name = normalizeRoleName(row.role?.name);
+    if (PRIVILEGED_ROLE_NAMES.has(name)) names.add(name);
+  }
+  return names;
 }
 
 function refuseOneSidedPersona(

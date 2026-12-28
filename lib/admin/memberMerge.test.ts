@@ -346,20 +346,20 @@ describe('checkMergeConflicts', () => {
     expect((tx as unknown as MockTxExtras).calls.some((call) => call.startsWith('user.update'))).toBe(false);
   });
 
-  it('refuses to move a role the primary does not already hold', async () => {
+  it('refuses to move a privileged role the primary does not already hold', async () => {
     const tx = makeMockTx({
       rows: {
         userRole: [
-          { userId: 'primary', roleId: 'role-member' },
-          { userId: 'secondary', roleId: 'role-member' },
-          { userId: 'secondary', roleId: 'role-admin' },
+          { userId: 'primary', roleId: 'role-member', role: { name: 'member' } },
+          { userId: 'secondary', roleId: 'role-member', role: { name: 'member' } },
+          { userId: 'secondary', roleId: 'role-admin', role: { name: 'admin' } },
         ],
       },
     });
 
     const conflicts = await checkMergeConflicts(tx, 'primary', 'secondary');
     expect(conflicts).toEqual(expect.arrayContaining([
-      expect.objectContaining({ field: 'userRole' }),
+      expect.objectContaining({ field: 'userRole', secondaryValue: ['admin'] }),
     ]));
     await expect(executeMemberMerge(tx, 'primary', 'secondary', 'admin-1')).rejects.toThrow(
       'holds a role this member does not',
@@ -368,12 +368,19 @@ describe('checkMergeConflicts', () => {
   });
 
   it('still allows merging a member into an account that already has the counselor profile', async () => {
-    const tx = makeMockTx();
+    const tx = makeMockTx({
+      rows: {
+        userRole: [
+          { userId: 'primary', roleId: 'role-counselor', role: { name: 'counselor' } },
+          { userId: 'secondary', roleId: 'role-member', role: { name: 'member' } },
+        ],
+      },
+    });
     (tx as unknown as { counselor: { findUnique: (args: { where: { userId: string } }) => Promise<{ id: string } | null> } }).counselor.findUnique =
       async ({ where }) => (where.userId === 'primary' ? { id: 'counselor-1' } : null);
 
     const conflicts = await checkMergeConflicts(tx, 'primary', 'secondary');
-    expect(conflicts.filter((conflict) => conflict.field === 'counselorProfile')).toEqual([]);
+    expect(conflicts.filter((conflict) => conflict.field === 'counselorProfile' || conflict.field === 'userRole')).toEqual([]);
   });
 });
 
