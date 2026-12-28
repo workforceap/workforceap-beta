@@ -20,11 +20,12 @@ export type WioaGateResult =
 
 /**
  * Seat gate (WAP-165): before a paid Coursera seat is spent on a WIOA-funded
- * program, the member must have counselor-verified WIOA status. An admin who
- * assigned the program (`enrolledByAdminId`) counts as an override. After
- * staff mark a member `not_eligible`, a new screening does not reopen
- * enrollment until staff decide again (`lastStaffDecision`, read from
- * `WioaReviewSnapshot`); a resubmission after `needs_info` does reopen.
+ * program (member self-enroll or admin one-click), the member must have
+ * counselor-verified WIOA status. An admin who assigned the program
+ * (`enrolledByAdminId`) counts as an override. After staff mark a member
+ * `not_eligible`, a new screening does not reopen enrollment until staff
+ * decide again (`lastStaffDecision`, read from `WioaReviewSnapshot`); a
+ * resubmission after `needs_info` does reopen.
  */
 export function isMemberWioaVerified(input: {
   wioaReviewStatus: string | null | undefined;

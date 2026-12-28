@@ -18,11 +18,17 @@ import { buildB4BPort, CourseraRosterIncompleteError, writeEnrollAudit } from '@
 import { captureApiError } from '@/lib/observability/captureApiError';
 import { resolveActiveDashboardProgram } from '@/lib/member/resolveActiveDashboardProgram';
 import { getProgramBySlug } from '@/lib/content/programs';
+import { programSlugsEquivalent } from '@/lib/content/programSlug';
 import { getProgramCoursesForCurriculumVersion } from '@/lib/member/curriculumAssignment';
 import {
   getProgramCurriculumManifest,
   normalizeCourseraCourseId,
 } from '@/lib/content/programCurriculumManifest';
+import { loadLastWioaStaffDecision } from '@/lib/wioa/reviewSnapshot';
+import { isMemberWioaVerified } from '@/lib/platform/trainingEnrollmentGate';
+
+const WIOA_NOT_ELIGIBLE_MESSAGE =
+  "This member's WIOA review is not eligible. Change the review, or assign the program as an admin override, before spending a Coursera seat.";
 
 /**
  * POST /api/admin/coursera/enroll-member
@@ -45,6 +51,11 @@ import {
  *   - `courseraEnrollmentApproved` must already be true → 409 otherwise.
  *     This button does NOT auto-approve: approval is the budget gate and
  *     stays an explicit, separately-audited decision;
+ *   - for WIOA-funded programs, a recorded negative WIOA review
+ *     (`not_eligible` / `needs_info`, including a staff `not_eligible`
+ *     decision that a later screening reset to pending) blocks the seat
+ *     unless an admin assigned the program (`enrolledByAdminId`). Same
+ *     WAP-165 gate as POST /api/member/coursera/enroll-in-course;
  *   - member must have an assigned program that exists in the catalog;
  *   - every B4B write lands in `audit_logs` with `enrolledByAdmin`.
  */
@@ -89,6 +100,7 @@ async function _POST(request: Request) {
           fullName: true,
           enrolledProgram: true,
           courseraEnrollmentApproved: true,
+          wioaReviewStatus: true,
           courseEnrollments: {
             select: {
               id: true,
@@ -96,6 +108,7 @@ async function _POST(request: Request) {
               curriculumVersion: true,
               isPrimary: true,
               enrolledAt: true,
+              enrolledByAdminId: true,
             },
             orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
           },
@@ -129,7 +142,7 @@ async function _POST(request: Request) {
       );
     }
     const enrollment = member.courseEnrollments.find(
-      (row) => row.programSlug === enrolledProgram,
+      (row) => programSlugsEquivalent(row.programSlug, enrolledProgram),
     );
     const curriculumVersion = enrollment?.curriculumVersion ?? 'legacy-v1';
     const program = getProgramBySlug(enrolledProgram);
@@ -154,6 +167,26 @@ async function _POST(request: Request) {
         { error: "Course not in the member's program.", code: 'COURSE_NOT_IN_PROGRAM' },
         { status: 400 },
       );
+    }
+
+    // WAP-165: the paid seat is spent here, same as member self-enroll.
+    // Counselor approval above is the budget gate; a recorded negative
+    // WIOA review still stops the seat unless an admin assigned the program.
+    if ((program.fundingSource ?? 'WIOA') === 'WIOA') {
+      const lastStaffDecision = await withTenantScope(subjectOrgId, (db) =>
+        loadLastWioaStaffDecision(db, memberId, subjectOrgId),
+      );
+      const wioa = isMemberWioaVerified({
+        lastStaffDecision,
+        wioaReviewStatus: member.wioaReviewStatus,
+        enrolledByAdminId: enrollment?.enrolledByAdminId,
+      });
+      if (!wioa.ok && wioa.code === 'WIOA_NOT_ELIGIBLE') {
+        return NextResponse.json(
+          { error: WIOA_NOT_ELIGIBLE_MESSAGE, code: wioa.code },
+          { status: 409 },
+        );
+      }
     }
 
     const approvedTrack = getProgramCurriculumManifest(enrolledProgram, curriculumVersion)?.externalTrack;
