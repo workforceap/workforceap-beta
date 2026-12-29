@@ -10,7 +10,7 @@ From the repository root, Node 22 with the locked dependencies installed:
 node --import tsx scripts/coursera-curriculum-watch.ts --demo
 ```
 
-[Four synthetic pages](../../lib/coursera/curriculumWatch/demo.json) model a Data Analytics pathway. The program and course slugs come from the [curriculum manifest](../../lib/content/programCurriculumManifest.ts); all organizations, course IDs, versions, module references and timestamps are illustrative. Nothing asserts that the pending external track is available. Expect **two additions**, **one modification** (a module revision and availability change affecting Spreadsheet Detective) and **one removal** (a chart course missing from the next full catalog). The first full catalog establishes the baseline and surfaces each course for initial review.
+[Four synthetic pages](../../lib/coursera/curriculumWatch/demo.json) model a Data Analytics pathway. The program and course slugs come from the [curriculum manifest](../../lib/content/programCurriculumManifest.ts); all organizations, course IDs, versions, module references and timestamps are illustrative. Nothing asserts that the pending external track is available. Expect **two additions**, **one modification** (a module revision and availability change affecting Spreadsheet Detective and Payment desk) and **one removal** (a chart course missing from the next full catalog). The first full catalog establishes the baseline and surfaces each course for initial review.
 
 For an interruption exercise, split that JSON array into a one-page array and a three-page array. Use a new private local directory outside the repository, dedicated to **one** WAP organization and **one** provider organization.
 

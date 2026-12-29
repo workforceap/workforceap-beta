@@ -10,7 +10,10 @@ With the repository dependencies installed and Node 22, run from the root. Use a
 
 ```sh
 node --import tsx scripts/innovation/build-lab.ts ../spreadsheet-detective.html
+node --import tsx scripts/innovation/build-lab.ts ../payment-desk.html --fieldwork
+node --import tsx scripts/innovation/build-lab.ts ../compare-attempts.html --compare
 npm run test:unit -- --only scripts/innovation/reports.test.cjs --only scripts/innovation/review-sheet.test.cjs
+npm run test:unit -- --only scripts/innovation/fieldwork/cases.test.cjs --only scripts/innovation/fieldwork/evidence.test.cjs --only scripts/innovation/fieldwork/portfolio.test.cjs --only scripts/innovation/fieldwork/comparison.test.cjs
 ```
 
 Open the resulting HTML file in a browser. It includes the [portal colors and dimensions](../../css/portal-tokens.css) and runs offline. The source template in [scripts/innovation](../../scripts/innovation) is not the built file.
@@ -21,13 +24,23 @@ Open the resulting HTML file in a browser. It includes the [portal colors and di
 4. Write a short fictional message for a colleague and download the review HTML. The learner chooses whether to share it. The sheet preserves the practice attempt count, hint level, separate first check, outside-help flag, arithmetic and message. Type feedback and print or save as PDF before closing. The sheet does not self-save. Restart and reload clear the exercise, not downloaded files.
 5. Review evidence, uncertainty and next action using the [original counselor rubric](career-conversations.md). The separate conversation pair there is for facilitated follow-up, not another automatic grade.
 
+## Payment desk · fieldwork after the warm-up
+
+1. In Payment desk, compare seven invoices with five purchase orders. Use the supplied register and policy, or download the two CSV files. Preserve intake order. Practice unlocks three optional hints after the first saved decision. The independent check and follow-up use new data and have no hints.
+2. Save one decision per invoice, enter the proposed release amount, and report outside help. Lock the decisions. Brief finance and respond to the manager’s new information before seeing any answers. The case script is fixed, not a live chat. First decisions and amount are scored separately; even a correct amount can hide a duplicate payment.
+3. Download a private review JSON. In a fresh copy of Payment desk choose **Open review file** and confirm. Read the evidence, rate the calculation, uncertainty and next action using the three descriptions for each, and give specific feedback. Finish the review and download the feedback JSON or print the private review. A shared device also works. The file contains original text and decisions; it is neither encrypted nor authenticated. Use fictional details only.
+4. The learner opens the feedback file in Payment desk and revises the memo. Preview, edit and save a separate HTML work sample. It shows reconciled figures, first-pass errors, the revised text and assistance, not the private conversation, feedback or ratings. Check the revised text itself before sharing. Print from the downloaded sample. Reload or start over to clear the session; remove files and printouts separately.
+5. For a later conversation, ask permission and open **Compare attempts**. Choose either the review or feedback JSON for each case in one selection. Confirm they are the same learner’s files. A fresh selection clears the prior report. A missing or assisted check withholds the difference. Practice never contributes. This is a comparison of first decisions, not a normalized test or evidence of retention. Files cannot establish the participant, date, authorship or time between cases.
+
+The [cases](../../scripts/innovation/fieldwork/cases.js), [review format and rubric](../../scripts/innovation/fieldwork/evidence.js) and policy are a single v1 set. Treat them as frozen for any distributed copy. Bump the file version and keep the old build for earlier work before changing the meaning of a case, rule or rating. Import rejects unsupported versions and fields, unknown rows and invalid choices. Reconciliation is recomputed from the bundled register. No file is proof of a human’s identity or authorization. The answer key is inspectable in an offline build; reserve this for practice.
+
 ## The connection to the roadmap
 
 | Existing piece | Pilot use and boundary |
 | --- | --- |
 | [Program occupation mapping](../../lib/content/programOccupationAlignment.ts) | Management Analysts, O*NET-SOC 13-1111.00. [O*NET OnLine](https://www.onetonline.org/link/summary/13-1111.00) identifies data analysis, spreadsheet software and critical thinking. The proposed local mapping is for curriculum review, not a validated proficiency claim. |
 | [Versioned curriculum](../../lib/content/programCurriculumManifest.ts) | Data Visualization and Dashboards with Excel and Cognos is a reference, not a new prerequisite. The builder resolves the pinned demo slug against the real manifest. At audit the external track was pending and assignment disabled. No order-based transfer of progress. |
-| [Curriculum Watch](curriculum-watch.md) | The [synthetic provider pin](../../lib/coursera/curriculumWatch/demo.json) links a module to `spreadsheet-detective`, `spreadsheet-validation` and `ai-output-verification`. The demo flags a changed, unavailable course; the exercise remains usable. Real provider rights and stable cursor semantics need separate verification. |
+| [Curriculum Watch](curriculum-watch.md) | The [synthetic provider pin](../../lib/coursera/curriculumWatch/demo.json) links a module to `spreadsheet-detective` and `payment-desk`. Staff see both activities and four proposed competencies when the module changes. An unavailable course leaves the exercises usable. Real provider rights and stable cursor semantics need separate verification. |
 | [Member labs](../../lib/member/labWorkspace.ts) and [skill missions](../../components/portal/SkillMissionPanel.tsx) | Existing lab review is assignment-specific and existing missions have their own completion gates. A downloadable sample neither bypasses those gates nor inserts an official portfolio result. |
 | [Exam lifecycle review](credential-lifecycle.md) | Resolve the IT Support wording with the syllabus owner. Keep version checks separate from both earned credentials and the practice activity. |
 

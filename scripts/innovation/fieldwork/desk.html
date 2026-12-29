@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en" data-portal-role="member">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'self' about:">
+<title>Payment desk · WorkforceAP SkillLab</title>
+<style>/* styles */</style>
+</head>
+<body data-surface="warm">
+<header><div class="bar wrap">
+  <b>WorkforceAP <span class="slash">/</span> SkillLab</b>
+  <div class="tools">
+    <button id="open" type="button">Open review file</button>
+    <input type="file" accept=".json,application/json" hidden id="file" aria-label="Open private review or feedback file">
+    <button id="reset" type="button">Start over</button>
+  </div>
+</div></header>
+<nav aria-label="Stage"><ol class="steps wrap"><li>Reconcile</li><li>Briefing</li><li>Review</li><li>Portfolio</li></ol></nav>
+<main class="wrap">
+  <p id="fileStatus" role="alert" tabindex="-1" class="error"></p>
+  <div class="bar headline"><h1 id="title" tabindex="-1">Payment desk</h1>
+    <label id="mode">Case <select id="batch" aria-label="Choose a case"></select></label>
+  </div>
+  <p class="lead" id="intro"></p>
+  <section id="desk" aria-label="Payment desk">
+    <div class="bar browse">
+      <button id="policyBtn">Payment rules</button>
+      <div class="tools"><button id="ordersCsv">Purchase orders ↓</button><button id="billsCsv">Invoices ↓</button></div>
+    </div>
+    <div class="split">
+      <div id="ledger">
+        <div class="bar"><h2>Invoice register</h2><span class="faint" id="period"></span></div>
+        <p id="progress" role="status"></p>
+        <table aria-label="Invoices in intake order" id="bills">
+          <thead><tr><th scope="col">Intake</th><th scope="col">Vendor / invoice</th><th scope="col" class="num">Billed</th><th scope="col">Decision</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <details id="register">
+          <summary>View all purchase orders</summary>
+          <table aria-label="Purchase orders"><thead>
+            <tr><th scope="col">PO</th><th scope="col">Vendor</th><th class="num" scope="col">Qty</th><th class="num" scope="col">Unit</th></tr>
+          </thead><tbody id="orders"></tbody></table>
+        </details>
+      </div>
+      <section class="panel" id="inspector" aria-labelledby="active">
+        <form id="line" autocomplete="off">
+          <h2 id="active" tabindex="-1"></h2>
+          <p id="ref" class="faint"></p>
+          <table id="compare" aria-label="Invoice compared to purchase order">
+            <thead><tr><th scope="col">Compare</th><th scope="col" class="num">Invoice</th><th scope="col" class="num">Order</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p class="bar billed">Billed total <strong id="price"></strong></p>
+          <label for="choice">Your decision</label>
+          <select id="choice" required></select>
+          <p id="status" role="status" class="caption"></p>
+          <div class="bar">
+            <button class="primary" type="submit" id="save">Save &amp; continue</button>
+            <button type="button" class="subtle" id="rules">Rules</button>
+          </div>
+          <button id="backLedger" type="button" class="mobile">Back to invoices</button>
+        </form>
+        <form id="total" hidden autocomplete="off">
+          <h2 tabindex="-1" id="totalTitle">What can you release?</h2>
+          <p>Sum only the invoices you marked for release. To change a decision, select its intake number.</p>
+          <label for="amount">Release amount (USD)</label>
+          <input type="text" id="amount" inputmode="decimal" maxlength="12" required>
+          <label class="check"><input id="help" type="checkbox"> I used outside help on this case.</label>
+          <button type="submit" class="primary">Lock decisions &amp; brief manager</button>
+          <p class="caption">You’ll see the answer key after both messages. Your first decisions stay in the work sample.</p>
+        </form>
+        <div id="coaching">
+          <p class="caption" id="hintIntro">A hint is available after your first decision.</p>
+          <button id="hint" disabled>Get a hint</button>
+          <p role="status" id="advice"></p>
+        </div>
+      </section>
+    </div>
+  </section>
+  <section id="briefing" class="split" hidden aria-label="Brief the manager">
+    <form class="panel" id="messages" autocomplete="off">
+      <h2>Message from finance</h2><blockquote id="manager"></blockquote>
+      <label for="memo">Your recommendation</label><textarea id="memo" maxlength="600" required rows="4" spellcheck="false"></textarea>
+      <div id="follow" hidden>
+        <h2 tabindex="-1" id="updateTitle">The manager replies</h2><blockquote id="update"></blockquote>
+        <label for="reply">What changes, if anything?</label><textarea id="reply" maxlength="600" rows="4" spellcheck="false"></textarea>
+      </div>
+      <div class="bar"><button class="primary" id="send">Show manager’s reply</button><span class="caption">600 characters per message</span></div>
+    </form>
+    <aside aria-label="First decisions"><h2>Your recommendation</h2><p id="proposed"></p><div id="draftRows"></div></aside>
+  </section>
+  <section id="results" hidden aria-label="Performance and feedback">
+    <h1 class="paper">WorkforceAP · Private practice review</h1>
+    <div class="split">
+      <section aria-labelledby="scoreTitle">
+        <h2 id="scoreTitle">First decisions</h2>
+        <p class="result" id="score"></p>
+        <p id="totals"></p><p class="caption" id="assistance"></p>
+        <details id="audit" open><summary>Reconciliation by invoice</summary><ol class="findings" id="findings"></ol></details>
+        <details id="transcript"><summary>Manager conversation</summary><div id="thread"></div></details>
+        <button id="print">Print private review</button>
+      </section>
+      <div class="panel">
+        <section id="exchange">
+          <h2>Get counselor feedback</h2>
+          <p>Download your decisions, assistance and messages. Give the file to a counselor with this activity. They can use <b>Open review file</b> and return their comments the same way.</p>
+          <button class="primary" id="saveDraft">Download private review file</button>
+          <button id="sameDevice">Review on this device</button>
+        </section>
+        <form id="rating" autocomplete="off" hidden>
+          <h2 id="ratingTitle" tabindex="-1">Counselor feedback</h2>
+          <p>Use the invoice evidence and both messages. Select a description for each skill.</p>
+          <button type="button" id="recoverDraft">Download original review file</button>
+          <div id="rubric"></div>
+          <label for="feedback">Quote one strength and suggest one revision.</label>
+          <textarea id="feedback" rows="5" required maxlength="900" spellcheck="false"></textarea>
+          <button type="submit" class="primary">Finish feedback</button>
+        </form>
+        <section id="return" hidden>
+          <h2>Feedback ready</h2>
+          <p>Return the private file to the learner. It includes the original answers and your feedback.</p>
+          <button class="primary" id="sendBack">Download feedback file</button>
+          <button id="sameLearner">Revise on this device</button>
+        </section>
+        <section id="reviewed" hidden>
+          <h2>Counselor feedback</h2>
+          <div id="comments"></div>
+        </section>
+        <form id="rework" autocomplete="off" hidden>
+          <h2>Revise your recommendation</h2>
+          <button type="button" id="recoverFeedback">Download feedback file</button>
+          <label for="revision">Final memo for your work sample</label>
+          <textarea id="revision" maxlength="900" required rows="7" spellcheck="false"></textarea>
+          <p class="caption">Use fictional details only. Exclude private feedback and names. Up to 900 characters.</p>
+          <button class="primary" type="submit">Preview work sample</button>
+        </form>
+        <p class="caption privacy">Local exercise. Files are editable and do not verify identity, a grade or attendance.</p>
+        <p id="downloadNote" role="status"></p>
+      </div>
+    </div>
+  </section>
+  <section id="sample" hidden aria-label="Preview and save">
+    <div class="bar">
+      <div class="tools"><button class="primary" id="export">Download work sample</button><button id="edit">Edit memo</button></div>
+      <button class="subtle" id="nextCase">Try another case</button>
+    </div>
+    <p role="status" id="exportStatus"></p>
+    <iframe id="preview" sandbox="" title="Exact work sample preview"></iframe>
+  </section>
+  <footer><b id="pathway"></b><p id="course"></p>
+    <p>Local simulation · No payments, messages or course records are sent. Reload clears this session. Files you download stay on your device.</p>
+  </footer>
+</main>
+<dialog id="policy" aria-labelledby="policyTitle">
+  <h2 id="policyTitle">Payment rules</h2><ol id="policyText"></ol><button id="closeRules" class="primary">Back to the case</button>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirmTitle">
+  <h2 id="confirmTitle">Leave this case?</h2>
+  <p id="question"></p>
+  <div class="bar"><button id="cancel" autofocus>Keep working</button><button id="discard" class="primary">Continue</button></div>
+</dialog>
+<script>/* pilot */</script>
+</body>
+</html>

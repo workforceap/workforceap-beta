@@ -13,8 +13,8 @@
       "canonicalCourseSlug": "data-visualization-dashboards-excel-cognos",
       "curriculumVersion": "demo-v1",
       "moduleId": "demo-totals",
-      "competencyIds": ["spreadsheet-validation", "ai-output-verification"],
-      "lessonIds": ["spreadsheet-detective"]
+      "competencyIds": ["spreadsheet-validation", "ai-output-verification", "invoice-reconciliation", "decision-communication"],
+      "lessonIds": ["spreadsheet-detective", "payment-desk"]
     }]
   },
   {

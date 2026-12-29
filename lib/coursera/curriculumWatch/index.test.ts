@@ -22,8 +22,10 @@ test('reconcile full and incremental metadata without disturbing historical prac
   assert.equal(reviews[2].after?.available, false);
   assert.equal(reviews[2].before?.modules[0].revision, 'v1');
   assert.equal(reviews[2].after?.modules[0].revision, 'v2');
-  assert.deepEqual(reviews[2].affected[0].lessonIds, ['spreadsheet-detective']);
-  assert.deepEqual(reviews[2].affected[0].competencyIds, ['spreadsheet-validation', 'ai-output-verification']);
+  assert.deepEqual(reviews[2].affected[0].lessonIds, ['spreadsheet-detective', 'payment-desk']);
+  assert.deepEqual(reviews[2].affected[0].competencyIds, [
+    'spreadsheet-validation', 'ai-output-verification', 'invoice-reconciliation', 'decision-communication',
+  ]);
   assert.equal(reviews[3].snapshotId, full.snapshotId);
   assert.deepEqual(reviews[3].affected, []);
 });

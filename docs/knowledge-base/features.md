@@ -219,7 +219,7 @@ for confirmed repairs and the report's outdated or intentional controls.
 
 ## Offline curriculum review and practice
 
-The [Spreadsheet Detective pilot](../innovation/README.md) connects a synthetic course update to a standalone spreadsheet exercise, hint-aware practice, a separate first check and a downloadable human review sheet. [Curriculum Watch](../innovation/curriculum-watch.md) and the [exam audit](../innovation/credential-lifecycle.md) are local staff commands. None of these tools writes enrollments, attendance, learner evidence or public guidance.
+The [Spreadsheet Detective pilot](../innovation/README.md) connects a synthetic course update to a standalone spreadsheet exercise, hint-aware practice, a separate first check and a downloadable human review sheet. Payment desk adds invoice reconciliation, a manager exchange, private feedback files, a printable work sample and a facilitator comparison of first decisions. [Curriculum Watch](../innovation/curriculum-watch.md) and the [exam audit](../innovation/credential-lifecycle.md) are local staff commands. None of these tools writes enrollments, attendance, learner evidence or public guidance.
 
 ## Shared files with a wide change impact
 
