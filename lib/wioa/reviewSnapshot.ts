@@ -12,9 +12,12 @@ import { assertDenialReason } from '@/lib/wioa/denialReason';
  * comment in prisma/schema.prisma for why this exists and why the subject
  * (`userId`/`applicationId`) is a plain column, not a foreign key.
  *
- * Every write goes through `recordWioaReviewSnapshot`. There is no update or
- * delete path for this table by design — never add one; a correction is a
- * new row, same as the source-of-truth WIOA statuses this exists to audit.
+ * Every write of a decision goes through `recordWioaReviewSnapshot`. There is
+ * no update or delete of decision content — a correction is a new row, same as
+ * the source-of-truth WIOA statuses this exists to audit. Member merge may
+ * rewrite `userId` so the surviving account still has the history the
+ * enrollment gates read (`loadLastWioaStaffDecision`); the decision, notes,
+ * actor and eligibility snapshot never change.
  */
 
 export type WioaReviewSnapshotSource = 'wioa_review' | 'application_decision' | 'enrollment_funding';

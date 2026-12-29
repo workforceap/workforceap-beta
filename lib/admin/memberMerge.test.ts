@@ -697,6 +697,54 @@ describe('collision planning (the duplicate key never reaches PostgreSQL)', () =
     expect(primaryRow.completed).toBe(true);
   });
 
+  it('moves WIOA review history onto the surviving account so a staff not_eligible is not forgotten', async () => {
+    const rows = {
+      wioaReviewSnapshot: [
+        {
+          id: 'snap-not-eligible',
+          userId: 'secondary',
+          source: 'wioa_review',
+          decision: 'not_eligible',
+        },
+        {
+          id: 'snap-pending',
+          userId: 'secondary',
+          source: 'wioa_review',
+          decision: 'pending',
+        },
+        {
+          id: 'snap-primary-verified',
+          userId: 'primary',
+          source: 'wioa_review',
+          decision: 'verified',
+        },
+      ],
+    };
+    const tx = makeMockTx({ rows });
+    const preview = await buildMergePreview(tx, 'primary', 'secondary');
+    expect(preview.relationsToRepoint).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          model: 'wioaReviewSnapshot',
+          field: 'userId',
+          count: 2,
+          moving: 2,
+          keptOnSecondary: 0,
+        }),
+      ]),
+    );
+
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+    const owner = (id: string) => rows.wioaReviewSnapshot.find((row) => row.id === id)?.userId;
+    expect(owner('snap-not-eligible')).toBe('primary');
+    expect(owner('snap-pending')).toBe('primary');
+    expect(owner('snap-primary-verified')).toBe('primary');
+    expect(rows.wioaReviewSnapshot.find((row) => row.id === 'snap-not-eligible')?.decision).toBe(
+      'not_eligible',
+    );
+    expect(result.repointed).toContain('wioaReviewSnapshot.userId(2)');
+  });
+
   it('moves study history to the survivor and keeps the survivor\'s reading on the same course and day', async () => {
     const day = () => new Date('2026-12-23T00:00:00.000Z');
     const rows = {

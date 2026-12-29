@@ -169,6 +169,13 @@ export const MEMBER_MERGE_REPOINT_PLAN: RepointSpec[] = [
   { model: 'messageThread', field: 'counselorUserId' },
   { model: 'messageThread', field: 'staffUserId' },
   { model: 'application', field: 'userId' },
+  // userId is a plain column, not a User FK, so GDPR erase can drop the member
+  // while the federal audit row survives. Enrollment still reads it
+  // (`loadLastWioaStaffDecision`). Leaving the rows on the merged-away account
+  // forgot a staff `not_eligible` after merge, and a new screening reopened
+  // enrollment (WAP-165). Only the subject pointer moves; the decision, notes,
+  // actor and eligibility snapshot do not.
+  { model: 'wioaReviewSnapshot', field: 'userId' },
   { model: 'learningProgress', field: 'userId', uniqueWith: ['pathwayId'], stranded: { noun: 'progress on a learning pathway', plural: 'learning pathways with progress', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'completed', kind: 'boolean' }, { column: 'progress', kind: 'number' }], copy: ['completed', 'progress'] } },
   { model: 'userCertification', field: 'userId', uniqueWith: ['certName'], stranded: { noun: 'a certification', plural: 'certifications', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'status', kind: 'rank', order: ['rejected', 'pending', 'approved'] }, { column: 'earnedAt', kind: 'date' }], copy: ['status', 'earnedAt', 'proofUrl', 'submittedAt', 'reviewedAt', 'reviewedById'] } },
   { model: 'readinessChecklist', field: 'userId', uniqueWith: ['itemKey'], stranded: { noun: 'a completed readiness item', plural: 'completed readiness items', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'completed', kind: 'boolean' }, { column: 'completedAt', kind: 'date' }], copy: ['completed', 'completedAt', 'completedBy', 'notes', 'valueText'] } },
