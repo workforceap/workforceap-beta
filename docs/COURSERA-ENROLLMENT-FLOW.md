@@ -19,8 +19,12 @@ budget — there is no second-chance check downstream.
 defaults):
 
 1. **Counselor program-change approval** —
-   `app/api/admin/program-change-requests/[id]/route.ts`. When an admin
-   approves a counselor-submitted program change, the flag flips to true
+   `app/api/admin/program-change-requests/[id]/route.ts`. Approval requires
+   the same guardian consent as the enrollment toggle, including for super-admins.
+   For a minor without consent, the API returns 409 before recording the decision.
+   The request stays pending and the current enrollment is unchanged. Record
+   consent and retry, or deny the request without activating a seat.
+   When an admin approves a program change, the flag flips to true
    and an `audit_logs` row is written with `action =
    coursera_enrollment_approved` and `metadata.source =
    program_change_request_approved`.

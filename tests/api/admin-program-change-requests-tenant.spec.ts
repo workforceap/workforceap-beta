@@ -7,6 +7,7 @@
  * rather than "fixing" it to 500.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MINOR_CONSENT_REQUIRED_MESSAGE } from '@/lib/admin/courseraConsentGate';
 
 const h = vi.hoisted(() => ({
   getUser: vi.fn(),
@@ -215,7 +216,7 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
     h.findFirst.mockResolvedValue(pendingRequest);
     h.updateMany.mockResolvedValue({ count: 1 });
     h.userUpdate.mockResolvedValue({ id: MEMBER_ID });
-    h.userFindUnique.mockResolvedValue({ organizationId: ORG_ID });
+    h.userFindUnique.mockResolvedValue({ profile: null });
     h.enrollmentUpdateMany.mockResolvedValue({ count: 1 });
     h.upsertEnrollment.mockResolvedValue({ id: 'enroll-1' });
     h.findUnique.mockResolvedValue(reviewedRequest);
@@ -297,6 +298,52 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
     expect(h.userUpdate).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])('leaves the request pending until guardian consent is recorded (super admin: %s)', async (superAdmin) => {
+    h.isSuperAdmin.mockResolvedValue(superAdmin);
+    h.userFindUnique.mockResolvedValue({
+      profile: { isMinor: true, parentalConsentGiven: false },
+    });
+
+    const blocked = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toEqual({ error: MINOR_CONSENT_REQUIRED_MESSAGE });
+    expect(h.userFindUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: MEMBER_ID, organizationId: ORG_ID },
+      select: expect.objectContaining({
+        profile: { select: { isMinor: true, parentalConsentGiven: true } },
+      }),
+    }));
+    expect(h.updateMany).not.toHaveBeenCalled();
+    expect(h.userUpdate).not.toHaveBeenCalled();
+    expect(h.enrollmentUpdateMany).not.toHaveBeenCalled();
+    expect(h.upsertEnrollment).not.toHaveBeenCalled();
+    expect(h.rewardReferral).not.toHaveBeenCalled();
+    expect(h.trackEvent).not.toHaveBeenCalled();
+    expect(h.auditLog).not.toHaveBeenCalled();
+    expect(h.logAuditEvent).not.toHaveBeenCalled();
+
+    h.userFindUnique.mockResolvedValue({
+      profile: { isMinor: true, parentalConsentGiven: true },
+    });
+    const retry = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
+    expect(retry.status).toBe(200);
+    expect(h.updateMany).toHaveBeenCalledOnce();
+    expect(h.userUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ courseraEnrollmentApproved: true }),
+    }));
+    expect(h.upsertEnrollment).toHaveBeenCalledOnce();
+    expect(h.rewardReferral).toHaveBeenCalledOnce();
+  });
+
+  it('does not approve a member who is no longer in the reviewed organization', async () => {
+    h.userFindUnique.mockResolvedValue(null);
+    const res = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
+    expect(res.status).toBe(404);
+    expect(h.updateMany).not.toHaveBeenCalled();
+    expect(h.userUpdate).not.toHaveBeenCalled();
+    expect(h.upsertEnrollment).not.toHaveBeenCalled();
+  });
+
   it('returns 409 without enrollment writes when a concurrent claim wins', async () => {
     h.updateMany.mockResolvedValue({ count: 0 });
     const res = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
@@ -309,7 +356,7 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
     expect(h.upsertEnrollment).not.toHaveBeenCalled();
   });
 
-  it('denies inside the actor org without touching enrollment', async () => {
+  it('allows denial without requiring consent or touching enrollment', async () => {
     h.findUnique.mockResolvedValue({ ...reviewedRequest, status: 'DENIED' });
     const res = await PATCH(
       patchRequest({ status: 'DENIED', adminNote: 'Stay on current track' }) as never,
@@ -327,17 +374,22 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
       }),
     );
     expect(h.userUpdate).not.toHaveBeenCalled();
+    expect(h.userFindUnique).not.toHaveBeenCalled();
     expect(h.enrollmentUpdateMany).not.toHaveBeenCalled();
     expect(h.upsertEnrollment).not.toHaveBeenCalled();
     expect(h.rewardReferral).not.toHaveBeenCalled();
   });
 
-  it('approves inside the actor org, canonicalizes the slug, and writes primary enrollment', async () => {
+  it.each([
+    { label: 'an adult', profile: { isMinor: false, parentalConsentGiven: false } },
+    { label: 'a legacy member without a profile', profile: null },
+  ])('approves $label inside the actor org and writes the canonical primary enrollment', async ({ profile }) => {
+    h.userFindUnique.mockResolvedValue({ profile });
     const res = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ request: reviewedRequest });
     expect(h.userUpdate).toHaveBeenCalledWith({
-      where: { id: MEMBER_ID },
+      where: { id: MEMBER_ID, organizationId: ORG_ID },
       data: expect.objectContaining({
         enrolledProgram: CANONICAL_SLUG,
         courseraEnrollmentApproved: true,

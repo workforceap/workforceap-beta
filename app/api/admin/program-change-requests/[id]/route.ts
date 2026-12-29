@@ -9,6 +9,10 @@ import { trackEvent } from '@/lib/events/track';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { auditRequestMeta, logAuditEvent } from '@/lib/audit/log';
 import {
+  courseraApprovalBlockedByConsent,
+  MINOR_CONSENT_REQUIRED_MESSAGE,
+} from '@/lib/admin/courseraConsentGate';
+import {
   CURRICULUM_MIGRATION_PENDING_CODE,
   CURRICULUM_MIGRATION_PENDING_MESSAGE,
   isCurriculumMigrationPending,
@@ -75,7 +79,20 @@ export const PATCH = withApiGuc(async (
     );
   }
 
-  const review = await prisma.$transaction(async (tx) => {
+  const reviewError = await prisma.$transaction(async (tx) => {
+    if (nextStatus === 'APPROVED') {
+      // Approval also authorizes a Coursera seat. Check the current member
+      // before claiming the request so staff can retry after consent arrives.
+      const member = await tx.user.findUnique({
+        where: { id: existing.userId, organizationId: orgId },
+        select: { profile: { select: { isMinor: true, parentalConsentGiven: true } } },
+      });
+      if (!member) return { error: 'Not found', status: 404 };
+      if (courseraApprovalBlockedByConsent(member.profile)) {
+        return { error: MINOR_CONSENT_REQUIRED_MESSAGE, status: 409 };
+      }
+    }
+
     const claim = await tx.programChangeRequest.updateMany({
       where: { id, status: 'PENDING' },
       data: {
@@ -85,19 +102,12 @@ export const PATCH = withApiGuc(async (
         reviewedAt: new Date(),
       },
     });
-    if (claim.count !== 1) return { claimed: false };
+    if (claim.count !== 1) return { error: 'Request is no longer pending', status: 409 };
 
     if (nextStatus === 'APPROVED') {
-      // Approving a counselor-initiated program-change request is a strong
-      // signal that funding is confirmed for this learner: the counselor
-      // submitted the request and an admin is now signing off. We auto-set
-      // `courseraEnrollmentApproved` here so the member's "Enroll in this
-      // course" button unlocks immediately on the new program. The flag is
-      // never auto-set by DB defaults — only by explicit code paths like
-      // this one and the admin "Approve enrollment" toggle. See
-      // `docs/COURSERA-ENROLLMENT-FLOW.md`.
+      // Keep the seat authorization and primary program change atomic.
       await tx.user.update({
-        where: { id: existing.userId },
+        where: { id: existing.userId, organizationId: orgId },
         data: {
           enrolledProgram: requestedProgramSlug,
           courseraEnrollmentApproved: true,
@@ -106,55 +116,44 @@ export const PATCH = withApiGuc(async (
         },
       });
 
-      // INVARIANT: CourseEnrollment must stay in sync with User.enrolledProgram.
-      // When a program change is approved, update CourseEnrollment to reflect the
-      // new program. Use upsert in case CourseEnrollment was never created (legacy data).
-      const memberForOrg = await tx.user.findUnique({
-        where: { id: existing.userId },
-        select: { organizationId: true },
-      });
-      if (memberForOrg) {
-        // Multi-program: a program-change request flips the user's primary
-        // enrollment to the requested program. Demote any other primary
-        // first (the partial unique index `course_enrollments_user_primary_uidx`
-        // allows only one). Then upsert the requested-slug row as primary.
-        await tx.courseEnrollment.updateMany({
-          where: {
-            userId: existing.userId,
-            isPrimary: true,
-            programSlug: { not: requestedProgramSlug },
-          },
-          data: { isPrimary: false },
-        });
-        await upsertEquivalentCourseEnrollment(tx, {
+      // Demote the previous primary before upserting the new one: the
+      // course_enrollments_user_primary_uidx index allows only one primary.
+      await tx.courseEnrollment.updateMany({
+        where: {
           userId: existing.userId,
-          programSlug: requestedProgramSlug,
-          preserveLegacyAssignment: Boolean(
-            existing.user.enrolledProgram
-            && programSlugsEquivalent(
-              existing.user.enrolledProgram,
-              requestedProgramSlug,
-            ),
+          isPrimary: true,
+          programSlug: { not: requestedProgramSlug },
+        },
+        data: { isPrimary: false },
+      });
+      await upsertEquivalentCourseEnrollment(tx, {
+        userId: existing.userId,
+        programSlug: requestedProgramSlug,
+        preserveLegacyAssignment: Boolean(
+          existing.user.enrolledProgram
+          && programSlugsEquivalent(
+            existing.user.enrolledProgram,
+            requestedProgramSlug,
           ),
-          create: {
-            organizationId: memberForOrg.organizationId,
-            curriculumVersion: activeCurriculumVersion(requestedProgramSlug),
-            isPrimary: true,
-            enrolledAt: new Date(),
-            enrolledByAdminId: user.id,
-          },
-          update: {
-            isPrimary: true,
-            enrolledByAdminId: user.id,
-          },
-        });
-      }
+        ),
+        create: {
+          organizationId: orgId,
+          curriculumVersion: activeCurriculumVersion(requestedProgramSlug),
+          isPrimary: true,
+          enrolledAt: new Date(),
+          enrolledByAdminId: user.id,
+        },
+        update: {
+          isPrimary: true,
+          enrolledByAdminId: user.id,
+        },
+      });
     }
 
-    return { claimed: true };
+    return null;
   });
-  if (!review.claimed) {
-    return NextResponse.json({ error: 'Request is no longer pending' }, { status: 409 });
+  if (reviewError) {
+    return NextResponse.json({ error: reviewError.error }, { status: reviewError.status });
   }
 
   // Lifecycle event for approved program changes
