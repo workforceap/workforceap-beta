@@ -121,6 +121,24 @@ describe('GET /api/cron/coursera-b4b-sync canonical seed', () => {
     expect(h.seed).toHaveBeenCalledWith({ contents: [{ contentId: 'course-1' }], actorUserId: null });
   });
 
+  it('answers 500 with ok:false when enrollment-report sync reports per-row errors', async () => {
+    h.sync.mockResolvedValue({ ...syncOk, errors: 1, nextStart: 400, capped: true });
+    const res = await run();
+    const body = await res.json();
+    expect(res.status).toBe(500);
+    expect(body).toMatchObject({
+      ok: false,
+      errors: 1,
+      nextStart: 400,
+      coverage: 'retry_required',
+    });
+    expect(h.logCronRun).toHaveBeenCalledWith(
+      'cron_coursera_b4b_sync',
+      expect.objectContaining({ ok: false, errors: 1 }),
+      'error',
+    );
+  });
+
   it('answers 500 when enrollment-report sync throws', async () => {
     const failure = new Error('enrollment report failed');
     h.sync.mockRejectedValue(failure);

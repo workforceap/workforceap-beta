@@ -2467,6 +2467,8 @@ export async function sendPartnerWeeklyDigestEmail(params: {
   weekLabel: string;
   stageLines: string[];
   successLines: string[];
+  includeCertifications?: boolean;
+  includePlacements?: boolean;
 }): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
   const resend = getResend();
   if (!resend) {
@@ -2480,6 +2482,8 @@ export async function sendPartnerWeeklyDigestEmail(params: {
       weekLabel: params.weekLabel,
       stageLines: params.stageLines,
       successLines: params.successLines,
+      includeCertifications: params.includeCertifications,
+      includePlacements: params.includePlacements,
     }),
     ctaText: 'Open partner portal',
     ctaUrl: `${SITE_URL}/partner`,

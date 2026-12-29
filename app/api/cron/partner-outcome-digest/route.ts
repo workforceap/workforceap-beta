@@ -13,6 +13,10 @@ import {
 } from '@/lib/cron/cronCaps';
 import { createBulkEmailCronPacer } from '@/lib/email/pacing';
 import { partnerDataAccess, partnerMayViewMember, partnerVisiblePlacement } from '@/lib/partner/dataAccess';
+import {
+  PARTNER_DIGEST_NOTIFY_OR,
+  isPartnerAllNotificationsDisabled,
+} from '@/lib/partner/partnerDigestFilter';
 import { partnerPlacementLabel } from '@/lib/partner/partnerVisibleEvents';
 
 export const maxDuration = 300;
@@ -30,13 +34,17 @@ async function handle(_request: Request) {
   const weekLabel = `${weekStart.toLocaleDateString()} – ${now.toLocaleDateString()}`;
 
   const partners = await prisma.partner.findMany({
-    where: { active: true, notifyOnEnrollment: true },
+    where: { active: true, OR: PARTNER_DIGEST_NOTIFY_OR },
     take: CRON_PARTNER_DIGEST_PARTNER_CAP,
     select: {
       id: true,
       name: true,
       contactEmail: true,
       partnerType: true,
+      notifyOnEnrollment: true,
+      notifyOnCourse: true,
+      notifyOnCertified: true,
+      notifyOnPlaced: true,
     },
   });
 
@@ -85,7 +93,10 @@ async function handle(_request: Request) {
           },
           // Minor visibility only (lib/partner/dataAccess.ts); never rendered.
           profile: { select: { isMinor: true, dob: true, ferpaConsentGiven: true } },
-          userCertifications: { select: { certName: true, earnedAt: true } },
+          userCertifications: {
+            where: { status: 'approved' },
+            select: { certName: true, earnedAt: true, reviewedAt: true, status: true },
+          },
           applications: { select: { status: true, submittedAt: true } },
           memberProgramProgress: {
             select: { programSlug: true, averagePercent: true, coursesCompleted: true },
@@ -109,6 +120,10 @@ async function handle(_request: Request) {
       results.push({ partnerId: p.id, name: p.name, emailSent: false, error: 'no_contact_email' });
       continue;
     }
+    if (isPartnerAllNotificationsDisabled(p)) {
+      results.push({ partnerId: p.id, name: p.name, emailSent: false, skipped: true, error: 'notifications_disabled' });
+      continue;
+    }
 
     // Same tier + minor rule as the partner portal (lib/partner/dataAccess.ts).
     const access = partnerDataAccess(p);
@@ -121,6 +136,8 @@ async function handle(_request: Request) {
 
     const stageCounts: Record<string, number> = {};
     const successLines: string[] = [];
+    const includeCertifications = p.notifyOnCertified !== false;
+    const includePlacements = p.notifyOnPlaced !== false;
 
     for (const r of referrals) {
       const m = r.member;
@@ -129,6 +146,7 @@ async function handle(_request: Request) {
       // is unverified: it neither moves the stage to "placed" (same rule as
       // lib/partner/referralBundle.ts) nor is announced as a win below.
       const verifiedPlacement = m.placementRecord?.startDateVerified === true ? m.placementRecord : null;
+      const approvedCertifications = m.userCertifications.filter((c) => c.status === 'approved');
       const assignment = resolveTrainingProgressAssignment(
         m.enrolledProgram,
         m.courseEnrollments,
@@ -143,23 +161,28 @@ async function handle(_request: Request) {
         assessmentCompleted: m.assessmentCompleted,
         deletedAt: m.deletedAt,
         placementRecord: verifiedPlacement,
-        userCertifications: m.userCertifications,
+        userCertifications: approvedCertifications,
         applications: m.applications,
         memberProgramProgress: m.memberProgramProgress,
       };
       const stage = getPipelineStage(student);
       stageCounts[stage] = (stageCounts[stage] ?? 0) + 1;
 
-      for (const c of m.userCertifications) {
-        if (c.earnedAt >= weekStart) {
-          successLines.push(`${m.fullName} earned certification: ${c.certName}`);
+      if (includeCertifications) {
+        for (const c of approvedCertifications) {
+          const certAt = c.reviewedAt ?? c.earnedAt;
+          if (certAt >= weekStart) {
+            successLines.push(`${m.fullName} earned certification: ${c.certName}`);
+          }
         }
       }
       // Tier projection first (a restricted partner never gets employer or
       // job title), then the portal's own wording for a verified placement.
-      const placed = partnerVisiblePlacement(access, verifiedPlacement);
-      if (placed?.placedAt && placed.placedAt >= weekStart) {
-        successLines.push(`${m.fullName}: ${partnerPlacementLabel(placed)}`);
+      if (includePlacements) {
+        const placed = partnerVisiblePlacement(access, verifiedPlacement);
+        if (placed?.placedAt && placed.placedAt >= weekStart) {
+          successLines.push(`${m.fullName}: ${partnerPlacementLabel(placed)}`);
+        }
       }
     }
 
@@ -182,6 +205,8 @@ async function handle(_request: Request) {
         weekLabel,
         stageLines,
         successLines,
+        includeCertifications,
+        includePlacements,
       }));
 
       results.push({

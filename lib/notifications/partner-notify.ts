@@ -65,10 +65,11 @@ export async function sendPartnerMilestoneEmail(
   details?: Record<string, string | undefined>
 ): Promise<void> {
   const referral = await prisma.partnerReferral.findFirst({
-    where: { memberId },
+    where: { memberId, partner: { active: true } },
     include: {
       partner: {
         select: {
+          active: true,
           contactEmail: true,
           name: true,
           notifyOnEnrollment: true,
@@ -88,6 +89,7 @@ export async function sendPartnerMilestoneEmail(
   });
 
   if (!referral) return;
+  if (referral.partner.active === false) return;
   // Same tier + minor rule as the portal (lib/partner/dataAccess.ts): a hidden
   // minor is never announced, and a restricted (referral-track) partner gets
   // program / course / certification names only — never employer or role.
@@ -165,11 +167,12 @@ export async function sendPartnerNewMemberAssignedEmail(
       }),
       prisma.partner.findUnique({
         where: { id: partnerId },
-        select: { contactEmail: true, name: true, partnerType: true },
+        select: { active: true, contactEmail: true, name: true, partnerType: true },
       }),
     ]);
 
     if (!member || !partner?.contactEmail?.trim()) return;
+    if (partner.active === false) return;
     if (!partnerMayViewMember(partnerDataAccess(partner), member.profile)) return;
 
     const resendKey = process.env.RESEND_API_KEY;

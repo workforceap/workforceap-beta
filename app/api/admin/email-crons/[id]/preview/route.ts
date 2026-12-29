@@ -3,6 +3,7 @@ import { getUser } from '@/lib/auth/server';
 import { requireAdmin, isSuperAdmin } from '@/lib/auth/roles';
 import { CRON_REGISTRY } from '@/lib/admin/cronRegistry';
 import { prisma } from '@/lib/db/prisma';
+import { PARTNER_DIGEST_NOTIFY_OR } from '@/lib/partner/partnerDigestFilter';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import type { CronPreviewRecipient, CronPreviewResponse } from '@/lib/admin/cronPreviewTypes';
 
@@ -154,7 +155,7 @@ async function getPreviewRecipients(id: string, orgId: string | null): Promise<C
 
     case 'partner-outcome-digest': {
       const partners = await prisma.$transaction((tx) => tx.partner.findMany({
-        where: { ...orgFilter, active: true, notifyOnEnrollment: true },
+        where: { ...orgFilter, active: true, OR: PARTNER_DIGEST_NOTIFY_OR },
         select: { name: true, contactEmail: true },
         take: PREVIEW_LIMIT + 1,
       }));
