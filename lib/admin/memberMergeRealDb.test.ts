@@ -379,6 +379,41 @@ test('a merge that would strand a placement is refused, not guessed', async (t) 
   assert.equal(await prisma.placedOutcome.count({ where: { userId: fixture.secondaryId } }), 1);
 });
 
+test('a merge preserves access to lab work and signed packets added after preview', async (t) => {
+  const fixture = await makeFixture();
+  t.after(() => cleanup(fixture));
+  const { primaryId, secondaryId, organizationId } = fixture;
+  const preview = () => prisma.$transaction((tx) => buildMergePreview(tx, primaryId, secondaryId));
+  const owner = { organizationId, userId: secondaryId, programSlug: 'it-support-google' };
+  const enrollment = await prisma.courseEnrollment.create({ data: owner });
+  assert.deepEqual((await preview()).conflicts, []);
+
+  const draft = await prisma.memberLabDraft.create({
+    data: {
+      ...owner, enrollmentId: enrollment.id, curriculumVersion: enrollment.curriculumVersion,
+      labId: 'lab-1', contentVersion: '1', revision: 1, answers: { step: 'saved' },
+    },
+  });
+  const packet = await prisma.trainingBillingPacket.create({
+    data: {
+      organizationId, memberId: secondaryId, programSlug: owner.programSlug,
+      packetNumber: randomUUID(), invoiceDate: new Date(), billToName: 'Test board',
+      lineItems: [], totalAmount: 100, coverLetterBody: 'Test packet',
+      signerName: 'Original signer', signerTitle: 'Director', signedAt: new Date(), signedById: primaryId,
+    },
+  });
+
+  await assert.rejects(merge(fixture), /Merge blocked by/);
+  const fields = (await preview()).conflicts.map(({ field }) => field);
+  assert.ok(fields.includes('memberLabDraft.userId'));
+  assert.ok(fields.includes('trainingBillingPacket.memberId'));
+  const member = await prisma.user.findUniqueOrThrow({ where: { id: secondaryId } });
+  assert.equal(member.deletedAt, null);
+  assert.equal((await prisma.courseEnrollment.findUniqueOrThrow({ where: { id: enrollment.id } })).userId, secondaryId);
+  assert.deepEqual(await prisma.memberLabDraft.findUnique({ where: { id: draft.id } }), draft);
+  assert.deepEqual(await prisma.trainingBillingPacket.findUnique({ where: { id: packet.id } }), packet);
+});
+
 test('the preview discloses what the merge does to the points total and level', async (t) => {
   const fixture = await makeFixture();
   t.after(() => cleanup(fixture));

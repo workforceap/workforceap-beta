@@ -113,6 +113,14 @@ function makeMockTx(options: {
     // let the two broken column names survive. `rows` lets a test give a
     // model real data to collide on. Specials below override these.
     ...generated,
+    memberLabDraft: {
+      findFirst: async ({ where }: { where: { organizationId: string; userId: string } }) =>
+        rows.memberLabDraft?.find((row) => row.organizationId === where.organizationId && row.userId === where.userId) ?? null,
+    },
+    trainingBillingPacket: {
+      findFirst: async ({ where }: { where: { organizationId: string; memberId: string } }) =>
+        rows.trainingBillingPacket?.find((row) => row.organizationId === where.organizationId && row.memberId === where.memberId) ?? null,
+    },
     pointsTransaction: {
       ...generated.pointsTransaction,
       aggregate: async ({ where }: { where: Record<string, unknown> }) => {
@@ -309,6 +317,40 @@ describe('enrollment agreement merge safeguards', () => {
     await expect(checkMergeConflicts(tx, 'primary', 'secondary')).rejects.toThrow('safeguards could not be checked');
     tx.$queryRaw = vi.fn().mockRejectedValue(new Error('database unavailable'));
     await expect(checkMergeConflicts(tx, 'primary', 'secondary')).rejects.toThrow('database unavailable');
+  });
+});
+
+describe('member-owned records that cannot follow a merge', () => {
+  it.each([
+    { model: 'memberLabDraft', owner: 'userId', reason: /lab work/i },
+    { model: 'trainingBillingPacket', owner: 'memberId', reason: /billing packet/i },
+  ])('rechecks $model after a clean preview and refuses to hide it', async ({ model, owner, reason }) => {
+    const enrollment = { id: 'enrollment', userId: 'secondary', programSlug: 'tech' };
+    const rows: MockRows = { courseEnrollment: [enrollment] };
+    const tx = makeMockTx({ rows });
+    const preview = () => buildMergePreview(tx, 'primary', 'secondary');
+    expect((await preview()).conflicts).toEqual([]);
+
+    // A record can arrive after preview but before a staff member confirms.
+    rows[model] = [{ id: 'record', organizationId: 'org-1', [owner]: 'secondary' }];
+    await expect(executeMemberMerge(tx, 'primary', 'secondary', 'admin-1')).rejects.toThrow(reason);
+    expect(enrollment.userId).toBe('secondary');
+    expect((tx as unknown as MockTxExtras).calls.some((call) => call.startsWith('user.update'))).toBe(false);
+    const { conflicts } = await preview();
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0].message).toMatch(reason);
+    expect(conflicts[0].message).toMatch(/support/i);
+  });
+
+  it('allows work owned by the survivor and leaves the original billing signer in place', async () => {
+    const packet = { id: 'packet', organizationId: 'org-1', memberId: 'primary', signedById: 'secondary' };
+    const tx = makeMockTx({ rows: {
+      memberLabDraft: [{ id: 'draft', organizationId: 'org-1', userId: 'primary' }],
+      trainingBillingPacket: [packet],
+    } });
+    expect((await buildMergePreview(tx, 'primary', 'secondary')).conflicts).toEqual([]);
+    await expect(executeMemberMerge(tx, 'primary', 'secondary', 'admin-1')).resolves.toMatchObject({ secondaryId: 'secondary' });
+    expect(packet.signedById).toBe('secondary');
   });
 });
 

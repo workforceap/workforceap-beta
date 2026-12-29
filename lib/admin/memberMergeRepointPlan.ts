@@ -257,6 +257,10 @@ export const USER_FK_NOT_REPOINTED: Record<string, string> = {
   'enrollmentAgreementSubmission.memberId': 'nullable live link only; immutable subject/actor IDs are not User FKs; enrollmentAgreementMergeConflict refuses either historical subject having revisions',
   'enrollmentAgreementOperationLock.memberId': 'upload/erasure fences cannot be transferred; enrollmentAgreementMergeConflict refuses either account having a fence',
 
+  // --- blocked on the duplicate only: the survivor retains its own records ---
+  'memberLabDraft.userId': 'checkMergeConflicts protects the original learner, enrollment and immutable submission history',
+  'trainingBillingPacket.memberId': 'checkMergeConflicts preserves access to legacy signed packets on their original member',
+
   // --- member-owned and NOT moved today: gaps, listed so they are visible ---
   'referralCode.userId':
     'UNIQUE on userId. The merged member keeps the primary account code and the duplicate code stays on a soft-deleted user, ' +
@@ -266,10 +270,8 @@ export const USER_FK_NOT_REPOINTED: Record<string, string> = {
   'referralConversion.refereeUserId': 'UNIQUE on refereeUserId; would collide and needs the same treatment as referralCode',
   'applyEligibilityScreening.userId': 'UNIQUE on userId; not moved today',
   'chapterMember.userId': 'chapter membership is not moved today',
-  'memberLabDraft.userId': 'lab drafts are not moved today',
   'trainingStudyPlan.userId': 'study plans are not moved today',
   'trainingCourseWork.userId': 'coursework is not moved today',
-  'trainingBillingPacket.memberId': 'billing packets are not moved today',
   'coachMemory.userId': 'AI coach memory is not moved today',
   'advisorSessionNote.memberId': 'advisor notes about the member are not moved today',
   'employerSubscription.userId': 'an employer-side subscription, not member data',

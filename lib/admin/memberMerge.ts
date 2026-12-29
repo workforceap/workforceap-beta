@@ -622,6 +622,36 @@ export async function checkMergeConflicts(
   const agreementConflict = await enrollmentAgreementMergeConflict(tx, primaryId, secondaryId);
   if (agreementConflict) conflicts.push(agreementConflict);
 
+  // A draft anchors the original learner's submissions and reviews. Moving
+  // just the enrollment strands that history. Legacy signed packets also
+  // require a live member, independently of who signed them.
+  const [labWork, billingPacket] = await Promise.all([
+    tx.memberLabDraft.findFirst({
+      where: { organizationId: secondary.organizationId, userId: secondaryId },
+      select: { id: true },
+    }),
+    tx.trainingBillingPacket.findFirst({
+      where: { organizationId: secondary.organizationId, memberId: secondaryId },
+      select: { id: true },
+    }),
+  ]);
+  if (labWork) {
+    conflicts.push({
+      field: 'memberLabDraft.userId',
+      primaryValue: null,
+      secondaryValue: true,
+      message: 'The duplicate account has saved lab work. Contact support to preserve its drafts, submissions and reviews before merging.',
+    });
+  }
+  if (billingPacket) {
+    conflicts.push({
+      field: 'trainingBillingPacket.memberId',
+      primaryValue: null,
+      secondaryValue: true,
+      message: 'The duplicate account has a signed billing packet. Contact support to preserve the signed records before merging.',
+    });
+  }
+
   // Critical scalar conflicts
   if (primary.enrolledProgram && secondary.enrolledProgram && primary.enrolledProgram !== secondary.enrolledProgram) {
     conflicts.push({
