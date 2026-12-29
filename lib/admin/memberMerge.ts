@@ -599,6 +599,16 @@ async function enrollmentAgreementMergeConflict(
   return null;
 }
 
+// A profile is transferred only when the survivor lacks one. Its legacy
+// role can grant access independently of UserRole and staff persona rows.
+const PROFILE_ROLE_CONFLICT = 'The duplicate has a non-member profile role. Ask an administrator to review the accounts before merging.';
+
+async function profileToTransfer(tx: TxClient, primaryId: string, secondaryId: string) {
+  const primary = await tx.profile.findUnique({ where: { userId: primaryId }, select: { id: true } });
+  if (primary) return null;
+  return tx.profile.findUnique({ where: { userId: secondaryId }, select: { id: true, role: true } });
+}
+
 /**
  * Check for unresolvable conflicts before merging.
  * Returns empty array if safe to proceed.
@@ -625,7 +635,7 @@ export async function checkMergeConflicts(
   // A draft anchors the original learner's submissions and reviews. Moving
   // just the enrollment strands that history. Legacy signed packets also
   // require a live member, independently of who signed them.
-  const [labWork, billingPacket] = await Promise.all([
+  const [labWork, billingPacket, profile] = await Promise.all([
     tx.memberLabDraft.findFirst({
       where: { organizationId: secondary.organizationId, userId: secondaryId },
       select: { id: true },
@@ -634,7 +644,11 @@ export async function checkMergeConflicts(
       where: { organizationId: secondary.organizationId, memberId: secondaryId },
       select: { id: true },
     }),
+    profileToTransfer(tx, primaryId, secondaryId),
   ]);
+  if (profile && profile.role !== 'member') {
+    conflicts.push({ field: 'profile.role', primaryValue: null, secondaryValue: true, message: PROFILE_ROLE_CONFLICT });
+  }
   if (labWork) {
     conflicts.push({
       field: 'memberLabDraft.userId',
@@ -1033,8 +1047,18 @@ export async function executeMemberMerge(
   if (mergedRollups > 0) repointed.push(`memberProgramProgress(${mergedRollups})`);
 
   // 4. Unique-constrained relations — move only if primary lacks one
+  const profile = await profileToTransfer(tx, primaryId, secondaryId);
+  if (profile) {
+    // A concurrent role change must roll the whole merge back, not move
+    // a different role than the one just checked.
+    const moved = await tx.profile.updateMany({
+      where: { id: profile.id, userId: secondaryId, role: 'member' },
+      data: { userId: primaryId },
+    });
+    if (moved.count !== 1) throw new Error('The profile changed during the merge. Review both accounts again.');
+    repointed.push('profile(1)');
+  }
   const uniqueMoves: Array<{ model: string; field: string; name: string }> = [
-    { model: 'profile', field: 'userId', name: 'profile' },
     { model: 'memberPoints', field: 'userId', name: 'memberPoints' },
     { model: 'counselor', field: 'userId', name: 'counselor' },
     { model: 'mentor', field: 'userId', name: 'mentor' },

@@ -289,7 +289,7 @@ export const USER_FK_NOT_REPOINTED: Record<string, string> = {
  * generic repoint loop, so absent from the plan on purpose.
  */
 export const USER_FK_HANDLED_ELSEWHERE: Record<string, string> = {
-  'profile.userId': 'uniqueMoves — moved only when the primary has none',
+  'profile.userId': 'Only a member profile may move to a primary without one; recheck the role at transfer.',
   'memberPoints.userId': 'uniqueMoves, then the total is recomputed from the ledger',
   'counselor.userId': 'uniqueMoves',
   'mentor.userId': 'uniqueMoves',

@@ -381,6 +381,33 @@ test('a merge that would strand a placement is refused, not guessed', async (t) 
   assert.equal(await prisma.placedOutcome.count({ where: { userId: fixture.secondaryId } }), 1);
 });
 
+test('a merge cannot pass a staff role through the duplicate profile', async (t) => {
+  const fixture = await makeFixture();
+  t.after(() => cleanup(fixture));
+  const { primaryId, secondaryId } = fixture;
+  const preview = () => prisma.$transaction((tx) => buildMergePreview(tx, primaryId, secondaryId));
+  const profile = await prisma.profile.create({ data: { userId: secondaryId } });
+  assert.deepEqual((await preview()).conflicts, []);
+
+  const original = await prisma.profile.update({ where: { id: profile.id }, data: { role: 'super_admin' } });
+  assert.ok((await preview()).conflicts.some(({ field }) => field === 'profile.role'));
+  await assert.rejects(merge(fixture), /profile role/i);
+  assert.deepEqual(await prisma.profile.findUnique({ where: { id: profile.id } }), original);
+  assert.equal(await prisma.profile.findUnique({ where: { userId: primaryId } }), null);
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: secondaryId } })).deletedAt, null);
+});
+
+test('a regular learner profile still follows the surviving account', async (t) => {
+  const fixture = await makeFixture();
+  t.after(() => cleanup(fixture));
+  const { primaryId, secondaryId } = fixture;
+  const profile = await prisma.profile.create({ data: { userId: secondaryId } });
+  await merge(fixture);
+  const moved = await prisma.profile.findUniqueOrThrow({ where: { id: profile.id } });
+  assert.equal(moved.userId, primaryId);
+  assert.equal(moved.role, 'member');
+});
+
 test('a merge preserves access to lab work and signed packets added after preview', async (t) => {
   const fixture = await makeFixture();
   const { primaryId, secondaryId, organizationId } = fixture;
