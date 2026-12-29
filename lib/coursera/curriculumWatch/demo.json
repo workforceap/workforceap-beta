@@ -1,0 +1,46 @@
+[
+  {
+    "scope": { "organizationId": "demo-wap", "courseraOrgId": "demo-provider" },
+    "snapshotId": "demo-baseline", "mode": "full", "modifiedSinceTimestamp": null,
+    "throughTimestamp": 1000, "start": 0, "next": 1, "total": 2,
+    "records": [
+      { "id": "Course~demo-sheet", "name": "Synthetic spreadsheet checks", "revision": "r1",
+        "available": true, "modules": [{ "id": "demo-totals", "revision": "v1" }] }
+    ],
+    "pins": [{
+      "courseraCourseId": "demo-sheet",
+      "canonicalProgramSlug": "data-analytics-professional-certificate-google",
+      "canonicalCourseSlug": "data-visualization-dashboards-excel-cognos",
+      "curriculumVersion": "demo-v1",
+      "moduleId": "demo-totals",
+      "competencyIds": ["spreadsheet-validation", "ai-output-verification"],
+      "lessonIds": ["spreadsheet-detective"]
+    }]
+  },
+  {
+    "scope": { "organizationId": "demo-wap", "courseraOrgId": "demo-provider" },
+    "snapshotId": "demo-baseline", "mode": "full", "modifiedSinceTimestamp": null,
+    "throughTimestamp": 1000, "start": 1, "next": null, "total": 2,
+    "records": [
+      { "id": "demo-chart", "name": "Synthetic chart checks", "revision": "r1", "available": true, "modules": [] }
+    ]
+  },
+  {
+    "scope": { "organizationId": "demo-wap", "courseraOrgId": "demo-provider" },
+    "snapshotId": "demo-change", "mode": "incremental", "modifiedSinceTimestamp": 1000,
+    "throughTimestamp": 2000, "start": 0, "next": null, "total": 1,
+    "records": [
+      { "id": "demo-sheet", "name": "Synthetic spreadsheet checks", "revision": "r1",
+        "available": false, "modules": [{ "id": "demo-totals", "revision": "v2" }] }
+    ]
+  },
+  {
+    "scope": { "organizationId": "demo-wap", "courseraOrgId": "demo-provider" },
+    "snapshotId": "demo-reconcile", "mode": "full", "modifiedSinceTimestamp": null,
+    "throughTimestamp": 3000, "start": 0, "next": null, "total": 1,
+    "records": [
+      { "id": "demo-sheet", "name": "Synthetic spreadsheet checks", "revision": "r1",
+        "available": false, "modules": [{ "id": "demo-totals", "revision": "v2" }] }
+    ]
+  }
+]

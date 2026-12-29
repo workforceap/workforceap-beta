@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en" data-portal-role="member">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spreadsheet Detective · WorkforceAP</title>
+<style>/* styles */</style>
+</head>
+<body data-surface="warm">
+<header><div class="wrap bar"><b>WorkforceAP <span>/</span> SkillLab</b>
+  <button class="link" type="button" id="reset">Start over</button></div></header>
+<nav aria-label="Exercise progress"><ol class="wrap steps">
+  <li aria-current="step">1 &nbsp; Practice</li><li>2 &nbsp; Independent check</li><li>3 &nbsp; Handoff</li>
+</ol></nav>
+<main class="wrap">
+  <h1 tabindex="-1">Spreadsheet Detective</h1>
+  <p id="intro"></p>
+  <form id="exercise" autocomplete="off" class="grid">
+    <section aria-labelledby="case">
+      <div class="bar">
+        <h2 id="case"></h2>
+        <button class="link" id="csv" type="button">Download CSV ↓</button>
+      </div>
+      <table aria-labelledby="case" aria-describedby="pick">
+        <thead><tr><th scope="col">Order</th><th scope="col">Qty</th><th scope="col">Unit price</th><th scope="col">Total</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p class="small" id="pick">Select the order with the incorrect total.</p>
+      <label class="small" id="scenarioLabel">Practice dataset
+        <select id="scenario" aria-label="Practice dataset"></select>
+      </label>
+    </section>
+    <section class="panel" aria-labelledby="correction">
+      <h2 id="correction">Your correction</h2>
+      <p id="choice">Choose an order in the report.</p>
+      <label for="amount">Correct total (USD)</label>
+      <div class="money"><span aria-hidden="true">$</span>
+        <input id="amount" name="amount" type="text" inputmode="decimal" maxlength="9" required aria-describedby="feedback">
+      </div>
+      <button id="check" class="primary" type="submit">Check my answer</button>
+      <div role="status" aria-atomic="true"><p id="feedback"></p><p id="coach"></p></div>
+      <button id="hint" type="button" class="link" hidden>Request a hint</button>
+      <button id="next" class="primary" type="button" hidden></button>
+    </section>
+  </form>
+  <section id="handoff" hidden>
+    <div class="grid">
+      <section aria-labelledby="message">
+        <h2 id="message">What would you tell your colleague?</h2>
+        <p id="prompt"></p>
+        <label for="note">Your message</label>
+        <textarea id="note" rows="5" maxlength="420" spellcheck="false" autocomplete="off" aria-describedby="noteGuide"></textarea>
+        <p id="noteGuide" class="small">Use fictional details only. Up to 420 characters.</p>
+        <label class="outside"><input type="checkbox" id="outside" autocomplete="off">I used outside help on the independent check.</label>
+      </section>
+      <section class="panel" aria-labelledby="sheetTitle">
+        <h2 id="sheetTitle">Counselor review</h2>
+        <p id="practiceSummary"></p><p id="checkSummary"></p>
+        <p>Your sheet includes both reports, answers, help used, your message and space for feedback.</p>
+        <button type="button" class="primary" id="download">Download review sheet</button>
+        <p class="small" role="status" id="receipt">Open the downloaded file to type feedback and print or save as PDF.</p>
+      </section>
+    </div>
+  </section>
+  <footer>
+    <p><b id="occupation"></b> · <span id="course"></span></p>
+    <p>Local practice · About 5 minutes · Synthetic data only. No course credit, attendance or credential.</p>
+    <p>Nothing is sent or saved automatically. Restarting or reloading clears your work, except downloaded files.</p>
+  </footer>
+</main>
+<dialog id="confirmReset" aria-labelledby="restartTitle">
+  <h2 id="restartTitle">Clear this practice?</h2>
+  <p>Current answers and hints will be cleared. Downloaded files stay on your device.</p>
+  <div class="bar"><button class="link" id="cancel" type="button" autofocus>Keep working</button>
+    <button class="primary" id="clear" type="button">Clear and restart</button></div>
+</dialog>
+<script>/* pilot */</script>
+</body>
+</html>
