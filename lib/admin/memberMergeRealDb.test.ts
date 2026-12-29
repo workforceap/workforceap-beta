@@ -381,8 +381,13 @@ test('a merge that would strand a placement is refused, not guessed', async (t) 
 
 test('a merge preserves access to lab work and signed packets added after preview', async (t) => {
   const fixture = await makeFixture();
-  t.after(() => cleanup(fixture));
   const { primaryId, secondaryId, organizationId } = fixture;
+  const packetNumber = randomUUID();
+  t.after(async () => {
+    // The packet restricts deletion of its original signer.
+    await prisma.trainingBillingPacket.deleteMany({ where: { organizationId, packetNumber } });
+    await cleanup(fixture);
+  });
   const preview = () => prisma.$transaction((tx) => buildMergePreview(tx, primaryId, secondaryId));
   const owner = { organizationId, userId: secondaryId, programSlug: 'it-support-google' };
   const enrollment = await prisma.courseEnrollment.create({ data: owner });
@@ -397,7 +402,7 @@ test('a merge preserves access to lab work and signed packets added after previe
   const packet = await prisma.trainingBillingPacket.create({
     data: {
       organizationId, memberId: secondaryId, programSlug: owner.programSlug,
-      packetNumber: randomUUID(), invoiceDate: new Date(), billToName: 'Test board',
+      packetNumber, invoiceDate: new Date(), billToName: 'Test board',
       lineItems: [], totalAmount: 100, coverLetterBody: 'Test packet',
       signerName: 'Original signer', signerTitle: 'Director', signedAt: new Date(), signedById: primaryId,
     },
