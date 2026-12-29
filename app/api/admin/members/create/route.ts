@@ -384,6 +384,7 @@ const ETHNICITY_OPTIONS = [
     return NextResponse.json({
       ok: true,
       userId: authUser.id,
+      enrollmentId: createdEnrollmentId,
       email,
       welcomeEmailSent,
       message: welcomeEmailSent

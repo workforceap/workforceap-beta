@@ -123,8 +123,10 @@ export default function AddMemberWizard({ programs, partners, subgroups }: Props
   };
 
   const selectProgram = (programSlug: string) => {
-    if (programSlug !== form.programSlug) invalidateEnhancedResume();
-    update('programSlug', programSlug);
+    if (programSlug === form.programSlug) return;
+    invalidateEnhancedResume();
+    setForm((f) => ({ ...f, programSlug, fundingSource: '', fundingNotes: '' }));
+    setError('');
   };
 
   const downloadResumeOriginal = () => {
@@ -318,19 +320,28 @@ export default function AddMemberWizard({ programs, partners, subgroups }: Props
       }
 
       let fundingSetupError = '';
-      if (userId && (form.fundingSource || form.workspaceEmail)) {
+      const enrollmentId = typeof data.enrollmentId === 'string' ? data.enrollmentId.trim() : '';
+      const needsSetup = form.fundingSource || form.workspaceEmail;
+      if (needsSetup && !enrollmentId) {
+        fundingSetupError = 'Funding and workspace setup were skipped because the enrollment could not be confirmed.';
+      } else if (needsSetup) {
         try {
           const fundingRes = await fetch(`/api/admin/members/${userId}/enrollment-funding`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
+              expectedEnrollmentId: enrollmentId,
               fundingSource: form.fundingSource || null,
               fundingNotes: form.fundingNotes.trim() || null,
               workspaceEmail: form.workspaceEmail.trim() || null,
               workspaceEmailProvisioned: false,
             }),
           });
-          if (!fundingRes.ok) fundingSetupError = 'Funding or workspace setup did not finish.';
+          if (!fundingRes.ok) {
+            fundingSetupError = fundingRes.status === 409
+              ? 'The primary enrollment changed. Funding and workspace details were not saved.'
+              : 'Funding or workspace setup did not finish.';
+          }
         } catch {
           fundingSetupError = 'Funding or workspace setup did not finish because the server could not be reached.';
         }

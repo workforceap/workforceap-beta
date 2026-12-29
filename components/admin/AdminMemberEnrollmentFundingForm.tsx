@@ -20,15 +20,19 @@ const FUNDING_SOURCE_LABELS: Record<FundingSource, string> = {
   OTHER: 'Other',
 };
 
-export default function AdminMemberEnrollmentFundingForm({
-  memberId,
-  initial,
-  hasPrimaryEnrollment,
-}: {
+type Props = {
   memberId: string;
   initial: EnrollmentFundingInitial;
-  hasPrimaryEnrollment: boolean;
-}) {
+  enrollmentId: string | null;
+};
+
+export default function AdminMemberEnrollmentFundingForm(props: Props) {
+  // A server refresh can change the primary without unmounting this client component.
+  // Keep edits and save feedback attached to the assignment that supplied them.
+  return <FundingForm key={`${props.memberId}:${props.enrollmentId ?? ''}`} {...props} />;
+}
+
+function FundingForm({ memberId, initial, enrollmentId }: Props) {
   const router = useRouter();
   const [fundingSource, setFundingSource] = useState<FundingSource | ''>(
     initial?.fundingSource ?? ''
@@ -50,6 +54,7 @@ export default function AdminMemberEnrollmentFundingForm({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          expectedEnrollmentId: enrollmentId,
           fundingSource: fundingSource || null,
           fundingNotes: fundingNotes.trim() || null,
           workspaceEmail: workspaceEmail.trim() || null,
@@ -97,7 +102,7 @@ export default function AdminMemberEnrollmentFundingForm({
         <select id="adminmemberenrollmentfundingform-funding-source-field"
           value={fundingSource}
           onChange={(e) => setFundingSource(e.target.value as FundingSource | '')}
-          disabled={!hasPrimaryEnrollment || saving}
+          disabled={!enrollmentId || saving}
           style={{
             width: '100%',
             padding: '0.4rem 0.6rem',
@@ -122,7 +127,7 @@ export default function AdminMemberEnrollmentFundingForm({
         <textarea id="adminmemberenrollmentfundingform-funding-notes-field"
           value={fundingNotes}
           onChange={(e) => setFundingNotes(e.target.value)}
-          disabled={!hasPrimaryEnrollment || saving}
+          disabled={!enrollmentId || saving}
           rows={3}
           placeholder="e.g. grant name, employer purchase order, partner org name…"
           style={{

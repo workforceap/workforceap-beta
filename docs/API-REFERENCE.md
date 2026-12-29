@@ -342,7 +342,7 @@
 | `/api/admin/members/[id]/coursera-enrollment-approval` | PATCH | admin | PATCH /api/admin/members/[id]/coursera-enrollment-approval Body: `{ approved: boolean }` Admin-only toggle for the Coursera enrollment eligi |
 | `/api/admin/members/[id]/delete` | POST | admin | Soft-delete the Prisma row AND release the email from the unique |
 | `/api/admin/members/[id]/edit-profile` | PATCH | admin | PATCH /api/admin/members/[id]/edit-profile Admin can update basic member profile fields. |
-| `/api/admin/members/[id]/enrollment-funding` | POST | admin | Multi-program: funding/workspace metadata lives on the primary |
+| `/api/admin/members/[id]/enrollment-funding` | POST | admin | Requires `expectedEnrollmentId` from the primary shown to staff, or explicit `null` for workspace only when no primary exists. Missing target: 400. Changed primary: 409; reload before saving. |
 | `/api/admin/members/[id]/interview` | PATCH | admin |  |
 | `/api/admin/members/[id]/messages` | GET, POST, PATCH | admin |  |
 | `/api/admin/members/[id]/notes` | GET, POST | admin | Track A — Tenant Isolation Hardening (Sprint A.2 batch 3). See `docs/PROGRAM-ENTERPRISE-GRADE.md` and `docs/TENANT-ISOLATION.md`. The pre-wr |
@@ -360,7 +360,7 @@
 | `/api/admin/members/[id]/wioa-review` | PATCH | admin | Track A — Tenant Isolation Hardening (Sprint A.2 batch 3). See `docs/PROGRAM-ENTERPRISE-GRADE.md` and `docs/TENANT-ISOLATION.md`. Both the l |
 | `/api/admin/members/[id]/workspace-email` | POST, DELETE | admin | tolerate empty/invalid body — requestedLocalPart is optional |
 | `/api/admin/members/at-risk` | GET, PATCH | admin | GET /api/admin/members/at-risk?threshold=50&limit=20 Returns at-risk members sorted by score descending. Requires admin or counselor role. |
-| `/api/admin/members/create` | POST | admin | Try invite first (sends set-password email). Fall back to createUser if invite not supported. |
+| `/api/admin/members/create` | POST | admin | Try invite first (sends set-password email). Fall back to createUser if invite not supported. Use the returned `enrollmentId` for funding setup; if absent, review the created member instead of submitting funding. |
 | `/api/admin/members/duplicates` | GET | admin | GET /api/admin/members/duplicates Returns groups of active (non-deleted) members who share the same lower-case email. Each group sorted by c |
 | `/api/admin/members/enhance-resume` | POST | admin |  |
 | `/api/admin/members/merge` | POST | admin | POST /api/admin/members/merge Body: { primaryId: string, secondaryId: string } Merges secondary member into primary: 1. Repoints foreign-key |

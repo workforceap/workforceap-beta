@@ -350,6 +350,7 @@ export default async function AdminMemberDetailPage({
       where: { userId: id, isPrimary: true },
       orderBy: { enrolledAt: 'desc' },
       select: {
+        id: true,
         programSlug: true,
         curriculumVersion: true,
         enrolledAt: true,
@@ -1253,14 +1254,14 @@ export default async function AdminMemberDetailPage({
 
             <section className="wa-kit-card" aria-labelledby="admin-member-funding-title">
               <h2 id="admin-member-funding-title" className={styles.sectionTitle}>Enrollment funding &amp; workspace</h2>
-              {!courseEnrollment && (
-                <p className={styles.lede}>
-                  No primary enrollment is on file. A primary enrollment is required to edit funding and workspace.
-                </p>
-              )}
+              <p className={styles.lede}>
+                {courseEnrollment
+                  ? `Primary program: ${programDisplayTitle(courseEnrollment.programSlug)}`
+                  : 'No primary enrollment is on file. You can edit workspace details, but funding requires a primary enrollment.'}
+              </p>
               <AdminMemberEnrollmentFundingForm
                 memberId={member.id}
-                hasPrimaryEnrollment={Boolean(courseEnrollment)}
+                enrollmentId={courseEnrollment?.id ?? null}
                 initial={
                   courseEnrollment
                     ? {
