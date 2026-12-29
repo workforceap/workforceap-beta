@@ -101,6 +101,7 @@ describe('ProgramChangeRequestsKit reviewable', () => {
     fireEvent.click(firstButton('Approve Devon Hill'));
     fireEvent.click(screen.getByRole('button', { name: 'Approve & update enrollment' }));
     await waitFor(() => expect(screen.getAllByRole('alert')[0]).toHaveTextContent(MINOR_CONSENT_REQUIRED_MESSAGE));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(refresh).not.toHaveBeenCalled();
     expect(note).toHaveValue('Verify school packet');
     expect(firstButton('Approve Devon Hill')).toBeEnabled();

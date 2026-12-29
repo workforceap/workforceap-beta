@@ -37,11 +37,12 @@ export function ProgramChangeReviewActions({
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? 'Update failed');
-      setConfirmApprove(false);
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Update failed');
     } finally {
+      // The inline error and retry controls must not remain behind the dialog.
+      setConfirmApprove(false);
       setBusy(false);
     }
   }
