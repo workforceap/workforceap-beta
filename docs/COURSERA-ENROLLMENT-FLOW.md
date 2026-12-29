@@ -24,6 +24,10 @@ defaults):
    For a minor without consent, the API returns 409 before recording the decision.
    The request stays pending and the current enrollment is unchanged. Record
    consent and retry, or deny the request without activating a seat.
+   A decision applies only to the active member whose request was reviewed.
+   Approval requires an interactive transaction to lock the member before
+   checking consent. In flattened environments (including Vercel Preview),
+   approval returns 503 without a decision; denial remains available.
    When an admin approves a program change, the flag flips to true
    and an `audit_logs` row is written with `action =
    coursera_enrollment_approved` and `metadata.source =

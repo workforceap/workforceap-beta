@@ -5,6 +5,8 @@ import { isAdmin, isSuperAdmin } from '@/lib/auth/roles';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { auditLog } from '@/lib/audit';
 import { prisma } from '@/lib/db/prisma';
+import { interactiveTransactionsGuaranteed } from '@/lib/db/transactionPolicy';
+import { lockMemberForReview } from '@/lib/counselor/lockMemberForReview';
 import { trackEvent } from '@/lib/events/track';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { auditRequestMeta, logAuditEvent } from '@/lib/audit/log';
@@ -46,16 +48,17 @@ export const PATCH = withApiGuc(async (
   // only act on requests whose member belongs to their organization.
   // findFirst (not findUnique) so the relation filter applies. Cross-tenant
   // ids surface as 404 to avoid leaking existence.
+  const actorRole = (await isSuperAdmin(user.id)) ? 'super_admin' : 'admin';
   let tenantFilter: object = {};
-  if (!(await isSuperAdmin(user.id))) {
+  if (actorRole !== 'super_admin') {
     try {
-      tenantFilter = { user: { organizationId: await getActorOrganizationId(user.id) } };
+      tenantFilter = { organizationId: await getActorOrganizationId(user.id) };
     } catch {
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
   }
   const existing = await prisma.$transaction((tx) => tx.programChangeRequest.findFirst({
-    where: { id, ...tenantFilter },
+    where: { id, user: { ...tenantFilter, deletedAt: null } },
     include: { user: { select: { id: true, enrolledProgram: true, organizationId: true } } },
   }));
   if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
@@ -79,12 +82,24 @@ export const PATCH = withApiGuc(async (
     );
   }
 
+  if (nextStatus === 'APPROVED' && !interactiveTransactionsGuaranteed()) {
+    return NextResponse.json({ error: 'Program change approval is temporarily unavailable' }, { status: 503 });
+  }
+
+  const activeMember = { organizationId: orgId, deletedAt: null };
+  const reviewedRequest = { id, userId: existing.userId, user: activeMember };
   const reviewError = await prisma.$transaction(async (tx) => {
     if (nextStatus === 'APPROVED') {
+      // Member merge locks users before repointing requests. Take the same
+      // lock first so consent and the seat stay with the reviewed account.
+      if (!(await lockMemberForReview(tx, {
+        memberId: existing.userId, organizationId: orgId, actorUserId: user.id, actorRole,
+      }))) return { error: 'Not found', status: 404 };
+
       // Approval also authorizes a Coursera seat. Check the current member
       // before claiming the request so staff can retry after consent arrives.
       const member = await tx.user.findUnique({
-        where: { id: existing.userId, organizationId: orgId },
+        where: { id: existing.userId, ...activeMember },
         select: { profile: { select: { isMinor: true, parentalConsentGiven: true } } },
       });
       if (!member) return { error: 'Not found', status: 404 };
@@ -94,7 +109,7 @@ export const PATCH = withApiGuc(async (
     }
 
     const claim = await tx.programChangeRequest.updateMany({
-      where: { id, status: 'PENDING' },
+      where: { ...reviewedRequest, status: 'PENDING' },
       data: {
         status: nextStatus,
         adminNote: parsed.data.adminNote ?? null,
@@ -107,7 +122,7 @@ export const PATCH = withApiGuc(async (
     if (nextStatus === 'APPROVED') {
       // Keep the seat authorization and primary program change atomic.
       await tx.user.update({
-        where: { id: existing.userId, organizationId: orgId },
+        where: { id: existing.userId, ...activeMember },
         data: {
           enrolledProgram: requestedProgramSlug,
           courseraEnrollmentApproved: true,
@@ -192,7 +207,6 @@ export const PATCH = withApiGuc(async (
     }).catch(() => {});
   }
 
-  const actorRole = (await isSuperAdmin(user.id)) ? 'super_admin' : 'admin';
   await logAuditEvent({
     user: { id: user.id, role: actorRole },
     verb: nextStatus === 'APPROVED' ? 'approved' : 'voided',
@@ -211,7 +225,7 @@ export const PATCH = withApiGuc(async (
   }).catch((err) => console.error('[audit] program change review:', err));
 
   const updated = await prisma.$transaction((tx) => tx.programChangeRequest.findUnique({
-    where: { id },
+    where: reviewedRequest,
     include: {
       user: { select: { id: true, email: true, fullName: true, enrolledProgram: true } },
       reviewedBy: { select: { id: true, email: true, fullName: true } },
