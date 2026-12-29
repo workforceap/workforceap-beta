@@ -23,7 +23,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
+import { LEGACY_CURRICULUM_VERSION } from '../content/programCurriculumManifest';
 import { prisma } from '../db/prisma';
+import { upsertEquivalentCourseEnrollment } from '../member/courseEnrollmentAssignment';
 
 import { buildMergePreview, executeMemberMerge } from './memberMerge';
 
@@ -390,7 +392,12 @@ test('a merge preserves access to lab work and signed packets added after previe
   });
   const preview = () => prisma.$transaction((tx) => buildMergePreview(tx, primaryId, secondaryId));
   const owner = { organizationId, userId: secondaryId, programSlug: 'it-support-google' };
-  const enrollment = await prisma.courseEnrollment.create({ data: owner });
+  const enrollment = await upsertEquivalentCourseEnrollment(prisma, {
+    userId: secondaryId,
+    programSlug: owner.programSlug,
+    create: { organizationId, curriculumVersion: LEGACY_CURRICULUM_VERSION },
+    update: {},
+  });
   assert.deepEqual((await preview()).conflicts, []);
 
   const draft = await prisma.memberLabDraft.create({
