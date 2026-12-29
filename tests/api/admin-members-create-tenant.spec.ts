@@ -247,6 +247,7 @@ describe('POST /api/admin/members/create', () => {
     expect(await res.json()).toMatchObject({
       ok: true,
       userId: AUTH_ID,
+      enrollmentId: 'enroll-1',
       email: 'pat@example.test',
       welcomeEmailSent: true,
     });

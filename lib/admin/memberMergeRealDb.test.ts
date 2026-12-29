@@ -23,7 +23,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
+import { LEGACY_CURRICULUM_VERSION } from '../content/programCurriculumManifest';
 import { prisma } from '../db/prisma';
+import { upsertEquivalentCourseEnrollment } from '../member/courseEnrollmentAssignment';
 
 import { buildMergePreview, executeMemberMerge } from './memberMerge';
 
@@ -377,6 +379,78 @@ test('a merge that would strand a placement is refused, not guessed', async (t) 
   // Nothing moved, including the points that would have credited a placement
   // whose record is on the other account.
   assert.equal(await prisma.placedOutcome.count({ where: { userId: fixture.secondaryId } }), 1);
+});
+
+test('a merge cannot pass a staff role through the duplicate profile', async (t) => {
+  const fixture = await makeFixture();
+  t.after(() => cleanup(fixture));
+  const { primaryId, secondaryId } = fixture;
+  const preview = () => prisma.$transaction((tx) => buildMergePreview(tx, primaryId, secondaryId));
+  const profile = await prisma.profile.create({ data: { userId: secondaryId } });
+  assert.deepEqual((await preview()).conflicts, []);
+
+  const original = await prisma.profile.update({ where: { id: profile.id }, data: { role: 'super_admin' } });
+  assert.ok((await preview()).conflicts.some(({ field }) => field === 'profile.role'));
+  await assert.rejects(merge(fixture), /profile role/i);
+  assert.deepEqual(await prisma.profile.findUnique({ where: { id: profile.id } }), original);
+  assert.equal(await prisma.profile.findUnique({ where: { userId: primaryId } }), null);
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: secondaryId } })).deletedAt, null);
+});
+
+test('a regular learner profile still follows the surviving account', async (t) => {
+  const fixture = await makeFixture();
+  t.after(() => cleanup(fixture));
+  const { primaryId, secondaryId } = fixture;
+  const profile = await prisma.profile.create({ data: { userId: secondaryId } });
+  await merge(fixture);
+  const moved = await prisma.profile.findUniqueOrThrow({ where: { id: profile.id } });
+  assert.equal(moved.userId, primaryId);
+  assert.equal(moved.role, 'member');
+});
+
+test('a merge preserves access to lab work and signed packets added after preview', async (t) => {
+  const fixture = await makeFixture();
+  const { primaryId, secondaryId, organizationId } = fixture;
+  const packetNumber = randomUUID();
+  t.after(async () => {
+    // The packet restricts deletion of its original signer.
+    await prisma.trainingBillingPacket.deleteMany({ where: { organizationId, packetNumber } });
+    await cleanup(fixture);
+  });
+  const preview = () => prisma.$transaction((tx) => buildMergePreview(tx, primaryId, secondaryId));
+  const owner = { organizationId, userId: secondaryId, programSlug: 'it-support-google' };
+  const enrollment = await upsertEquivalentCourseEnrollment(prisma, {
+    userId: secondaryId,
+    programSlug: owner.programSlug,
+    create: { organizationId, curriculumVersion: LEGACY_CURRICULUM_VERSION },
+    update: {},
+  });
+  assert.deepEqual((await preview()).conflicts, []);
+
+  const draft = await prisma.memberLabDraft.create({
+    data: {
+      ...owner, enrollmentId: enrollment.id, curriculumVersion: enrollment.curriculumVersion,
+      labId: 'lab-1', contentVersion: '1', revision: 1, answers: { step: 'saved' },
+    },
+  });
+  const packet = await prisma.trainingBillingPacket.create({
+    data: {
+      organizationId, memberId: secondaryId, programSlug: owner.programSlug,
+      packetNumber, invoiceDate: new Date(), billToName: 'Test board',
+      lineItems: [], totalAmount: 100, coverLetterBody: 'Test packet',
+      signerName: 'Original signer', signerTitle: 'Director', signedAt: new Date(), signedById: primaryId,
+    },
+  });
+
+  await assert.rejects(merge(fixture), /Merge blocked by/);
+  const fields = (await preview()).conflicts.map(({ field }) => field);
+  assert.ok(fields.includes('memberLabDraft.userId'));
+  assert.ok(fields.includes('trainingBillingPacket.memberId'));
+  const member = await prisma.user.findUniqueOrThrow({ where: { id: secondaryId } });
+  assert.equal(member.deletedAt, null);
+  assert.equal((await prisma.courseEnrollment.findUniqueOrThrow({ where: { id: enrollment.id } })).userId, secondaryId);
+  assert.deepEqual(await prisma.memberLabDraft.findUnique({ where: { id: draft.id } }), draft);
+  assert.deepEqual(await prisma.trainingBillingPacket.findUnique({ where: { id: packet.id } }), packet);
 });
 
 test('the preview discloses what the merge does to the points total and level', async (t) => {

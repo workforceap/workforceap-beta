@@ -5,9 +5,15 @@ import { isAdmin, isSuperAdmin } from '@/lib/auth/roles';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { auditLog } from '@/lib/audit';
 import { prisma } from '@/lib/db/prisma';
+import { interactiveTransactionsGuaranteed } from '@/lib/db/transactionPolicy';
+import { lockMemberForReview } from '@/lib/counselor/lockMemberForReview';
 import { trackEvent } from '@/lib/events/track';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { auditRequestMeta, logAuditEvent } from '@/lib/audit/log';
+import {
+  courseraApprovalBlockedByConsent,
+  MINOR_CONSENT_REQUIRED_MESSAGE,
+} from '@/lib/admin/courseraConsentGate';
 import {
   CURRICULUM_MIGRATION_PENDING_CODE,
   CURRICULUM_MIGRATION_PENDING_MESSAGE,
@@ -42,16 +48,17 @@ export const PATCH = withApiGuc(async (
   // only act on requests whose member belongs to their organization.
   // findFirst (not findUnique) so the relation filter applies. Cross-tenant
   // ids surface as 404 to avoid leaking existence.
+  const actorRole = (await isSuperAdmin(user.id)) ? 'super_admin' : 'admin';
   let tenantFilter: object = {};
-  if (!(await isSuperAdmin(user.id))) {
+  if (actorRole !== 'super_admin') {
     try {
-      tenantFilter = { user: { organizationId: await getActorOrganizationId(user.id) } };
+      tenantFilter = { organizationId: await getActorOrganizationId(user.id) };
     } catch {
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
   }
   const existing = await prisma.$transaction((tx) => tx.programChangeRequest.findFirst({
-    where: { id, ...tenantFilter },
+    where: { id, user: { ...tenantFilter, deletedAt: null } },
     include: { user: { select: { id: true, enrolledProgram: true, organizationId: true } } },
   }));
   if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
@@ -75,9 +82,34 @@ export const PATCH = withApiGuc(async (
     );
   }
 
-  const review = await prisma.$transaction(async (tx) => {
+  if (nextStatus === 'APPROVED' && !interactiveTransactionsGuaranteed()) {
+    return NextResponse.json({ error: 'Program change approval is temporarily unavailable' }, { status: 503 });
+  }
+
+  const activeMember = { organizationId: orgId, deletedAt: null };
+  const reviewedRequest = { id, userId: existing.userId, user: activeMember };
+  const reviewError = await prisma.$transaction(async (tx) => {
+    if (nextStatus === 'APPROVED') {
+      // Member merge locks users before repointing requests. Take the same
+      // lock first so consent and the seat stay with the reviewed account.
+      if (!(await lockMemberForReview(tx, {
+        memberId: existing.userId, organizationId: orgId, actorUserId: user.id, actorRole,
+      }))) return { error: 'Not found', status: 404 };
+
+      // Approval also authorizes a Coursera seat. Check the current member
+      // before claiming the request so staff can retry after consent arrives.
+      const member = await tx.user.findUnique({
+        where: { id: existing.userId, ...activeMember },
+        select: { profile: { select: { isMinor: true, parentalConsentGiven: true } } },
+      });
+      if (!member) return { error: 'Not found', status: 404 };
+      if (courseraApprovalBlockedByConsent(member.profile)) {
+        return { error: MINOR_CONSENT_REQUIRED_MESSAGE, status: 409 };
+      }
+    }
+
     const claim = await tx.programChangeRequest.updateMany({
-      where: { id, status: 'PENDING' },
+      where: { ...reviewedRequest, status: 'PENDING' },
       data: {
         status: nextStatus,
         adminNote: parsed.data.adminNote ?? null,
@@ -85,19 +117,12 @@ export const PATCH = withApiGuc(async (
         reviewedAt: new Date(),
       },
     });
-    if (claim.count !== 1) return { claimed: false };
+    if (claim.count !== 1) return { error: 'Request is no longer pending', status: 409 };
 
     if (nextStatus === 'APPROVED') {
-      // Approving a counselor-initiated program-change request is a strong
-      // signal that funding is confirmed for this learner: the counselor
-      // submitted the request and an admin is now signing off. We auto-set
-      // `courseraEnrollmentApproved` here so the member's "Enroll in this
-      // course" button unlocks immediately on the new program. The flag is
-      // never auto-set by DB defaults — only by explicit code paths like
-      // this one and the admin "Approve enrollment" toggle. See
-      // `docs/COURSERA-ENROLLMENT-FLOW.md`.
+      // Keep the seat authorization and primary program change atomic.
       await tx.user.update({
-        where: { id: existing.userId },
+        where: { id: existing.userId, ...activeMember },
         data: {
           enrolledProgram: requestedProgramSlug,
           courseraEnrollmentApproved: true,
@@ -106,55 +131,44 @@ export const PATCH = withApiGuc(async (
         },
       });
 
-      // INVARIANT: CourseEnrollment must stay in sync with User.enrolledProgram.
-      // When a program change is approved, update CourseEnrollment to reflect the
-      // new program. Use upsert in case CourseEnrollment was never created (legacy data).
-      const memberForOrg = await tx.user.findUnique({
-        where: { id: existing.userId },
-        select: { organizationId: true },
-      });
-      if (memberForOrg) {
-        // Multi-program: a program-change request flips the user's primary
-        // enrollment to the requested program. Demote any other primary
-        // first (the partial unique index `course_enrollments_user_primary_uidx`
-        // allows only one). Then upsert the requested-slug row as primary.
-        await tx.courseEnrollment.updateMany({
-          where: {
-            userId: existing.userId,
-            isPrimary: true,
-            programSlug: { not: requestedProgramSlug },
-          },
-          data: { isPrimary: false },
-        });
-        await upsertEquivalentCourseEnrollment(tx, {
+      // Demote the previous primary before upserting the new one: the
+      // course_enrollments_user_primary_uidx index allows only one primary.
+      await tx.courseEnrollment.updateMany({
+        where: {
           userId: existing.userId,
-          programSlug: requestedProgramSlug,
-          preserveLegacyAssignment: Boolean(
-            existing.user.enrolledProgram
-            && programSlugsEquivalent(
-              existing.user.enrolledProgram,
-              requestedProgramSlug,
-            ),
+          isPrimary: true,
+          programSlug: { not: requestedProgramSlug },
+        },
+        data: { isPrimary: false },
+      });
+      await upsertEquivalentCourseEnrollment(tx, {
+        userId: existing.userId,
+        programSlug: requestedProgramSlug,
+        preserveLegacyAssignment: Boolean(
+          existing.user.enrolledProgram
+          && programSlugsEquivalent(
+            existing.user.enrolledProgram,
+            requestedProgramSlug,
           ),
-          create: {
-            organizationId: memberForOrg.organizationId,
-            curriculumVersion: activeCurriculumVersion(requestedProgramSlug),
-            isPrimary: true,
-            enrolledAt: new Date(),
-            enrolledByAdminId: user.id,
-          },
-          update: {
-            isPrimary: true,
-            enrolledByAdminId: user.id,
-          },
-        });
-      }
+        ),
+        create: {
+          organizationId: orgId,
+          curriculumVersion: activeCurriculumVersion(requestedProgramSlug),
+          isPrimary: true,
+          enrolledAt: new Date(),
+          enrolledByAdminId: user.id,
+        },
+        update: {
+          isPrimary: true,
+          enrolledByAdminId: user.id,
+        },
+      });
     }
 
-    return { claimed: true };
+    return null;
   });
-  if (!review.claimed) {
-    return NextResponse.json({ error: 'Request is no longer pending' }, { status: 409 });
+  if (reviewError) {
+    return NextResponse.json({ error: reviewError.error }, { status: reviewError.status });
   }
 
   // Lifecycle event for approved program changes
@@ -193,7 +207,6 @@ export const PATCH = withApiGuc(async (
     }).catch(() => {});
   }
 
-  const actorRole = (await isSuperAdmin(user.id)) ? 'super_admin' : 'admin';
   await logAuditEvent({
     user: { id: user.id, role: actorRole },
     verb: nextStatus === 'APPROVED' ? 'approved' : 'voided',
@@ -212,7 +225,7 @@ export const PATCH = withApiGuc(async (
   }).catch((err) => console.error('[audit] program change review:', err));
 
   const updated = await prisma.$transaction((tx) => tx.programChangeRequest.findUnique({
-    where: { id },
+    where: reviewedRequest,
     include: {
       user: { select: { id: true, email: true, fullName: true, enrolledProgram: true } },
       reviewedBy: { select: { id: true, email: true, fullName: true } },

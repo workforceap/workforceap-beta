@@ -3,6 +3,7 @@ import { Prisma, type CourseProgressStatus, type User } from '@prisma/client';
 import { getLevelForPoints } from '@/lib/member/pointsConfig';
 import { interactiveTransactionsGuaranteed } from '@/lib/db/transactionPolicy';
 import { MAX_ASSESSMENT_ATTEMPTS } from '@/lib/assessment/attempts';
+import { normalizeRoleName, ROLE_PRECEDENCE } from '@/lib/auth/roleAccess';
 import {
   MEMBER_MERGE_PREVIEW_ONLY,
   MEMBER_MERGE_REPOINT_PLAN,
@@ -599,6 +600,16 @@ async function enrollmentAgreementMergeConflict(
   return null;
 }
 
+// A profile is transferred only when the survivor lacks one. Its legacy
+// role can grant access independently of UserRole and staff persona rows.
+const PROFILE_ROLE_CONFLICT = 'The duplicate has a non-member profile role. Ask an administrator to review the accounts before merging.';
+
+async function profileToTransfer(tx: TxClient, primaryId: string, secondaryId: string) {
+  const primary = await tx.profile.findUnique({ where: { userId: primaryId }, select: { id: true } });
+  if (primary) return null;
+  return tx.profile.findUnique({ where: { userId: secondaryId }, select: { id: true, role: true } });
+}
+
 /**
  * Check for unresolvable conflicts before merging.
  * Returns empty array if safe to proceed.
@@ -621,6 +632,40 @@ export async function checkMergeConflicts(
   // Missing both rollout tables is the only backwards-compatible no-op.
   const agreementConflict = await enrollmentAgreementMergeConflict(tx, primaryId, secondaryId);
   if (agreementConflict) conflicts.push(agreementConflict);
+
+  // A draft anchors the original learner's submissions and reviews. Moving
+  // just the enrollment strands that history. Legacy signed packets also
+  // require a live member, independently of who signed them.
+  const [labWork, billingPacket, profile] = await Promise.all([
+    tx.memberLabDraft.findFirst({
+      where: { organizationId: secondary.organizationId, userId: secondaryId },
+      select: { id: true },
+    }),
+    tx.trainingBillingPacket.findFirst({
+      where: { organizationId: secondary.organizationId, memberId: secondaryId },
+      select: { id: true },
+    }),
+    profileToTransfer(tx, primaryId, secondaryId),
+  ]);
+  if (profile && profile.role !== 'member') {
+    conflicts.push({ field: 'profile.role', primaryValue: null, secondaryValue: true, message: PROFILE_ROLE_CONFLICT });
+  }
+  if (labWork) {
+    conflicts.push({
+      field: 'memberLabDraft.userId',
+      primaryValue: null,
+      secondaryValue: true,
+      message: 'The duplicate account has saved lab work. Contact support to preserve its drafts, submissions and reviews before merging.',
+    });
+  }
+  if (billingPacket) {
+    conflicts.push({
+      field: 'trainingBillingPacket.memberId',
+      primaryValue: null,
+      secondaryValue: true,
+      message: 'The duplicate account has a signed billing packet. Contact support to preserve the signed records before merging.',
+    });
+  }
 
   // Critical scalar conflicts
   if (primary.enrolledProgram && secondary.enrolledProgram && primary.enrolledProgram !== secondary.enrolledProgram) {
@@ -676,18 +721,39 @@ export async function checkMergeConflicts(
     });
   }
 
-  // Unique-constrained persona conflicts (both have one — can't merge)
-  const [primaryCounselor, secondaryCounselor, primaryMentor, secondaryMentor, primaryPartnerUser, secondaryPartnerUser, primaryEmployer, secondaryEmployer] =
-    await Promise.all([
-      tx.counselor.findUnique({ where: { userId: primaryId } }),
-      tx.counselor.findUnique({ where: { userId: secondaryId } }),
-      tx.mentor.findUnique({ where: { userId: primaryId } }),
-      tx.mentor.findUnique({ where: { userId: secondaryId } }),
-      tx.partnerUser.findUnique({ where: { userId: primaryId } }),
-      tx.partnerUser.findUnique({ where: { userId: secondaryId } }),
-      tx.employer.findUnique({ where: { userId: primaryId } }),
-      tx.employer.findUnique({ where: { userId: secondaryId } }),
-    ]);
+  // Unique-constrained persona conflicts. `uniqueMoves` silently copies a
+  // counselor / partner / employer / mentor row onto the survivor when only
+  // the duplicate holds it, and `userRole` repoints any roleId the primary
+  // lacks. `isCounselor` / `isPartner` / `isAdmin` then grant that portal.
+  const [
+    primaryCounselor, secondaryCounselor,
+    primaryMentor, secondaryMentor,
+    primaryPartnerUser, secondaryPartnerUser,
+    primaryEmployer, secondaryEmployer,
+    primaryRoles, secondaryRoles,
+  ] = await Promise.all([
+    tx.counselor.findUnique({ where: { userId: primaryId } }),
+    tx.counselor.findUnique({ where: { userId: secondaryId } }),
+    tx.mentor.findUnique({ where: { userId: primaryId } }),
+    tx.mentor.findUnique({ where: { userId: secondaryId } }),
+    tx.partnerUser.findUnique({ where: { userId: primaryId } }),
+    tx.partnerUser.findUnique({ where: { userId: secondaryId } }),
+    tx.employer.findUnique({ where: { userId: primaryId } }),
+    tx.employer.findUnique({ where: { userId: secondaryId } }),
+    tx.userRole.findMany({
+      where: { userId: primaryId },
+      select: { roleId: true, role: { select: { name: true } } },
+    }),
+    tx.userRole.findMany({
+      where: { userId: secondaryId },
+      select: { roleId: true, role: { select: { name: true } } },
+    }),
+  ]);
+
+  refuseOneSidedPersona(conflicts, 'counselorProfile', primaryCounselor, secondaryCounselor, 'a counselor profile');
+  refuseOneSidedPersona(conflicts, 'mentorProfile', primaryMentor, secondaryMentor, 'a mentor profile');
+  refuseOneSidedPersona(conflicts, 'partnerUser', primaryPartnerUser, secondaryPartnerUser, 'a partner user profile');
+  refuseOneSidedPersona(conflicts, 'employer', primaryEmployer, secondaryEmployer, 'an employer profile');
 
   if (primaryCounselor && secondaryCounselor) {
     conflicts.push({ field: 'counselorProfile', primaryValue: true, secondaryValue: true, message: 'Both members have counselor profiles' });
@@ -702,7 +768,57 @@ export async function checkMergeConflicts(
     conflicts.push({ field: 'employer', primaryValue: true, secondaryValue: true, message: 'Both members have employer profiles' });
   }
 
+  const primaryPrivileged = privilegedRoleNames(primaryRoles);
+  const extraPrivileged = [...privilegedRoleNames(secondaryRoles)].filter(
+    (name) => !primaryPrivileged.has(name),
+  );
+  if (extraPrivileged.length > 0) {
+    conflicts.push({
+      field: 'userRole',
+      primaryValue: [...primaryPrivileged],
+      secondaryValue: extraPrivileged,
+      message:
+        'The duplicate holds a role this member does not. Merging would grant that access to the surviving account. ' +
+        'Keep the privileged account as primary, or remove the extra role before merging.',
+    });
+  }
+
   return conflicts;
+}
+
+const PRIVILEGED_ROLE_NAMES = new Set<string>(
+  ROLE_PRECEDENCE.filter((name) => name !== 'member'),
+);
+
+function privilegedRoleNames(
+  rows: Array<{ role?: { name?: string } | null }>,
+): Set<string> {
+  const names = new Set<string>();
+  for (const row of rows) {
+    const name = normalizeRoleName(row.role?.name);
+    if (PRIVILEGED_ROLE_NAMES.has(name)) names.add(name);
+  }
+  return names;
+}
+
+function refuseOneSidedPersona(
+  conflicts: MergeConflict[],
+  field: string,
+  primaryHas: unknown,
+  secondaryHas: unknown,
+  noun: string,
+) {
+  if (secondaryHas && !primaryHas) {
+    conflicts.push({
+      field,
+      primaryValue: false,
+      secondaryValue: true,
+      message:
+        `The duplicate has ${noun} this member does not. ` +
+        'Merging would grant that access to the surviving account. ' +
+        'Keep the staff account as primary, or remove the extra profile before merging.',
+    });
+  }
 }
 
 /**
@@ -1003,8 +1119,18 @@ export async function executeMemberMerge(
   if (mergedRollups > 0) repointed.push(`memberProgramProgress(${mergedRollups})`);
 
   // 4. Unique-constrained relations — move only if primary lacks one
+  const profile = await profileToTransfer(tx, primaryId, secondaryId);
+  if (profile) {
+    // A concurrent role change must roll the whole merge back, not move
+    // a different role than the one just checked.
+    const moved = await tx.profile.updateMany({
+      where: { id: profile.id, userId: secondaryId, role: 'member' },
+      data: { userId: primaryId },
+    });
+    if (moved.count !== 1) throw new Error('The profile changed during the merge. Review both accounts again.');
+    repointed.push('profile(1)');
+  }
   const uniqueMoves: Array<{ model: string; field: string; name: string }> = [
-    { model: 'profile', field: 'userId', name: 'profile' },
     { model: 'memberPoints', field: 'userId', name: 'memberPoints' },
     { model: 'counselor', field: 'userId', name: 'counselor' },
     { model: 'mentor', field: 'userId', name: 'mentor' },

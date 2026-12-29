@@ -46,7 +46,13 @@ type Group = {
 export default function MemberDuplicatesClient() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [mergeError, setMergeError] = useState<{
+    canonicalEmail: string;
+    primary: string;
+    secondary: string;
+    message: string;
+  } | null>(null);
   const [merging, setMerging] = useState(false);
   const [mergeResult, setMergeResult] = useState<{ primaryId: string; secondaryId: string; repointed: string[]; mergedFields: string[] } | null>(null);
 
@@ -73,7 +79,7 @@ export default function MemberDuplicatesClient() {
         setLoading(false);
       })
       .catch(e => {
-        setError(e instanceof Error ? e.message : 'Failed to load');
+        setLoadError(e instanceof Error ? e.message : 'Failed to load');
         setLoading(false);
       });
   }, []);
@@ -88,6 +94,8 @@ export default function MemberDuplicatesClient() {
     const sel = selections[group.canonicalEmail];
     if (!sel || sel.primary === sel.secondary) return;
 
+    setMergeError(null);
+    setMergeResult(null);
     setMerging(true);
     try {
       const res = await fetch('/api/admin/members/merge', {
@@ -102,7 +110,11 @@ export default function MemberDuplicatesClient() {
       // Remove the merged group from the list
       setGroups(prev => prev.filter(g => g.canonicalEmail !== group.canonicalEmail));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Merge failed');
+      setMergeError({
+        canonicalEmail: group.canonicalEmail,
+        ...sel,
+        message: e instanceof Error ? e.message : 'Merge failed',
+      });
     } finally {
       setMerging(false);
     }
@@ -117,10 +129,10 @@ export default function MemberDuplicatesClient() {
     );
   }
 
-  if (error && groups.length === 0) {
+  if (loadError) {
     return (
       <div style={{ padding: '1.5rem', background: 'rgba(173,44,77,0.08)', border: '1px solid rgba(173,44,77,0.2)', borderRadius: '0.75rem', color: 'var(--wa-accent-text)' }}>
-        {error}
+        {loadError}
       </div>
     );
   }
@@ -145,8 +157,11 @@ export default function MemberDuplicatesClient() {
 
       {groups.map(group => {
         const sel = selections[group.canonicalEmail] ?? { primary: group.members[0]?.id, secondary: group.members[1]?.id };
+        const failure = mergeError?.canonicalEmail === group.canonicalEmail &&
+          mergeError.primary === sel.primary && mergeError.secondary === sel.secondary
+          ? mergeError.message : null;
         return (
-          <div key={group.canonicalEmail} style={{ border: '1px solid var(--outline-variant)', borderRadius: '0.875rem', background: 'var(--surface-container)', overflow: 'hidden' }}>
+          <div key={group.canonicalEmail} role="group" aria-label={group.canonicalEmail} style={{ border: '1px solid var(--outline-variant)', borderRadius: '0.875rem', background: 'var(--surface-container)', overflow: 'hidden' }}>
             <div style={{ padding: '0.875rem 1.125rem', background: 'var(--surface-container-low)', borderBottom: '1px solid var(--outline-variant)', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
               <span className="material-symbols-outlined" style={{ color: 'var(--wa-accent-text)', fontVariationSettings: "'FILL' 1" }}>warning</span>
               <span style={{ fontWeight: 700, fontSize: '0.9375rem', color: 'var(--color-on-surface)' }}>{group.canonicalEmail}</span>
@@ -209,7 +224,12 @@ export default function MemberDuplicatesClient() {
               })}
             </div>
 
-            <div style={{ padding: '0.875rem 1.125rem', background: 'var(--surface-container-low)', borderTop: '1px solid var(--outline-variant)', display: 'flex', justifyContent: 'flex-end' }}>
+            <div style={{ padding: '0.875rem 1.125rem', background: 'var(--surface-container-low)', borderTop: '1px solid var(--outline-variant)', display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {failure && (
+                <div role="alert" style={{ flex: '1 1 18rem', fontSize: '0.875rem', color: 'var(--wa-accent-text)', overflowWrap: 'anywhere' }}>
+                  {failure}
+                </div>
+              )}
               <button
                 type="button"
                 disabled={merging || sel.primary === sel.secondary}

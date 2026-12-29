@@ -169,6 +169,13 @@ export const MEMBER_MERGE_REPOINT_PLAN: RepointSpec[] = [
   { model: 'messageThread', field: 'counselorUserId' },
   { model: 'messageThread', field: 'staffUserId' },
   { model: 'application', field: 'userId' },
+  // userId is a plain column, not a User FK, so GDPR erase can drop the member
+  // while the federal audit row survives. Enrollment still reads it
+  // (`loadLastWioaStaffDecision`). Leaving the rows on the merged-away account
+  // forgot a staff `not_eligible` after merge, and a new screening reopened
+  // enrollment (WAP-165). Only the subject pointer moves; the decision, notes,
+  // actor and eligibility snapshot do not.
+  { model: 'wioaReviewSnapshot', field: 'userId' },
   { model: 'learningProgress', field: 'userId', uniqueWith: ['pathwayId'], stranded: { noun: 'progress on a learning pathway', plural: 'learning pathways with progress', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'completed', kind: 'boolean' }, { column: 'progress', kind: 'number' }], copy: ['completed', 'progress'] } },
   { model: 'userCertification', field: 'userId', uniqueWith: ['certName'], stranded: { noun: 'a certification', plural: 'certifications', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'status', kind: 'rank', order: ['rejected', 'pending', 'approved'] }, { column: 'earnedAt', kind: 'date' }], copy: ['status', 'earnedAt', 'proofUrl', 'submittedAt', 'reviewedAt', 'reviewedById'] } },
   { model: 'readinessChecklist', field: 'userId', uniqueWith: ['itemKey'], stranded: { noun: 'a completed readiness item', plural: 'completed readiness items', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'completed', kind: 'boolean' }, { column: 'completedAt', kind: 'date' }], copy: ['completed', 'completedAt', 'completedBy', 'notes', 'valueText'] } },
@@ -257,6 +264,10 @@ export const USER_FK_NOT_REPOINTED: Record<string, string> = {
   'enrollmentAgreementSubmission.memberId': 'nullable live link only; immutable subject/actor IDs are not User FKs; enrollmentAgreementMergeConflict refuses either historical subject having revisions',
   'enrollmentAgreementOperationLock.memberId': 'upload/erasure fences cannot be transferred; enrollmentAgreementMergeConflict refuses either account having a fence',
 
+  // --- blocked on the duplicate only: the survivor retains its own records ---
+  'memberLabDraft.userId': 'checkMergeConflicts protects the original learner, enrollment and immutable submission history',
+  'trainingBillingPacket.memberId': 'checkMergeConflicts preserves access to legacy signed packets on their original member',
+
   // --- member-owned and NOT moved today: gaps, listed so they are visible ---
   'referralCode.userId':
     'UNIQUE on userId. The merged member keeps the primary account code and the duplicate code stays on a soft-deleted user, ' +
@@ -266,10 +277,8 @@ export const USER_FK_NOT_REPOINTED: Record<string, string> = {
   'referralConversion.refereeUserId': 'UNIQUE on refereeUserId; would collide and needs the same treatment as referralCode',
   'applyEligibilityScreening.userId': 'UNIQUE on userId; not moved today',
   'chapterMember.userId': 'chapter membership is not moved today',
-  'memberLabDraft.userId': 'lab drafts are not moved today',
   'trainingStudyPlan.userId': 'study plans are not moved today',
   'trainingCourseWork.userId': 'coursework is not moved today',
-  'trainingBillingPacket.memberId': 'billing packets are not moved today',
   'coachMemory.userId': 'AI coach memory is not moved today',
   'advisorSessionNote.memberId': 'advisor notes about the member are not moved today',
   'employerSubscription.userId': 'an employer-side subscription, not member data',
@@ -287,7 +296,7 @@ export const USER_FK_NOT_REPOINTED: Record<string, string> = {
  * generic repoint loop, so absent from the plan on purpose.
  */
 export const USER_FK_HANDLED_ELSEWHERE: Record<string, string> = {
-  'profile.userId': 'uniqueMoves — moved only when the primary has none',
+  'profile.userId': 'Only a member profile may move to a primary without one; recheck the role at transfer.',
   'memberPoints.userId': 'uniqueMoves, then the total is recomputed from the ledger',
   'counselor.userId': 'uniqueMoves',
   'mentor.userId': 'uniqueMoves',

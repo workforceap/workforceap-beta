@@ -146,6 +146,17 @@ test('the two columns that never existed are named correctly now', () => {
   );
 });
 
+test('WIOA review history follows the surviving member (WAP-165)', () => {
+  // userId is not a User FK, so the schema-coverage test would not notice it
+  // missing. Enrollment reads it as lastStaffDecision; stranding it on the
+  // archived account reopens enrollment after a staff not_eligible.
+  const spec = MEMBER_MERGE_REPOINT_PLAN.find(
+    (entry) => entry.model === 'wioaReviewSnapshot' && entry.field === 'userId',
+  );
+  assert.ok(spec, 'wioaReviewSnapshot.userId must be in the merge plan');
+  assert.equal(spec.uniqueWith, undefined);
+});
+
 test('the preview-only list stays disjoint from what the executor moves', () => {
   assert.ok(MEMBER_MERGE_PREVIEW_ONLY.length > 0, 'nothing to check means nothing is proven');
   const planned = new Set(MEMBER_MERGE_REPOINT_PLAN.map((spec) => `${spec.model}.${spec.field}`));

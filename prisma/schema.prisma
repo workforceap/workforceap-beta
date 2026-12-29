@@ -1740,8 +1740,11 @@ model AuditEvent {
 /// AUDIT-2026-05-16 / roadmap Phase 0: wioaReviewStatus on `users` and
 /// Application.status are both mutable columns that get overwritten; there
 /// was no way to answer "what data justified this decision, and who made
-/// it, at the time it was made." Rows here are create-only — never update
-/// or delete a row; a correction is a new row.
+/// it, at the time it was made." Decision content is create-only — never
+/// rewrite or delete a decision; a correction is a new row. Member merge
+/// may rewrite `userId` so the surviving account still has the history
+/// enrollment gates read; the decision, notes, actor and eligibility
+/// snapshot do not change.
 ///
 /// `userId`/`applicationId` are plain columns, NOT foreign keys, on purpose:
 /// GDPR right-to-erasure (`/api/admin/members/[id]/erase`) hard-deletes the
