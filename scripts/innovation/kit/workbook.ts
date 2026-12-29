@@ -115,9 +115,10 @@ function worksheet(batch: Batch, tab: string, { reasons, policy }: Cases) {
   // Cache only the initial, unanswered state. No reference decisions enter this file.
   const summary: Cell[][] = [
     [
-      cell(billed, 'total', 'IF(COUNT(H10:H16)=ROWS(H10:H16),SUM(H10:H16),"Check bills")'),
-      cell('Incomplete', 'total', 'IF(AND(I23=0,ISNUMBER(H20)),SUMIF(I10:I16,B32,H10:H16),"Incomplete")'),
-      cell('Incomplete', 'total', 'IF(ISNUMBER(I20),H20-I20,"Incomplete")'),
+      // SUM and SUMIF can differ below a cent even when all bills are released.
+      cell(billed, 'total', 'IF(COUNT(H10:H16)=ROWS(H10:H16),ROUND(SUM(H10:H16),2),"Check bills")'),
+      cell('Incomplete', 'total', 'IF(AND(I23=0,ISNUMBER(H20)),ROUND(SUMIF(I10:I16,B32,H10:H16),2),"Incomplete")'),
+      cell('Incomplete', 'total', 'IF(ISNUMBER(I20),ROUND(H20-I20,2),"Incomplete")'),
     ],
     [],
     headers('Decisions', 'Left to decide', 'Next step'),

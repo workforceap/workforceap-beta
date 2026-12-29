@@ -109,8 +109,9 @@ test('the decision list and incomplete totals use the learner’s entries, not a
     assert.equal(read('H23', 'f'), 'SUM(J28:J32)');
     assert.equal(read('I23', 'f'), 'ROWS(I10:I16)-H23');
     assert.equal(read('I23', 'v'), '7');
-    assert.match(read('I20', 'f') ?? '', /I23=0.*SUMIF\(I10:I16,B32,H10:H16\)/);
-    assert.match(read('J20', 'f') ?? '', /ISNUMBER\(I20\),H20-I20/);
+    assert.match(read('H20', 'f') ?? '', /ROUND\(SUM\(H10:H16\),2\)/);
+    assert.match(read('I20', 'f') ?? '', /I23=0.*ROUND\(SUMIF\(I10:I16,B32,H10:H16\),2\)/);
+    assert.match(read('J20', 'f') ?? '', /ISNUMBER\(I20\),ROUND\(H20-I20,2\)/);
     assert.equal(read('I20', 'v'), 'Incomplete');
     assert.equal(read('J20', 'v'), 'Incomplete');
     assert.equal(read('J23', 'v'), 'Finish the decisions');
