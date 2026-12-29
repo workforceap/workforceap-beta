@@ -1,9 +1,14 @@
-/* global Evidence, FieldCases */
+/* global Evidence, FieldCases, Repair */
 // The public document deliberately has a smaller set of fields than the review exchange.
-function portfolioHTML(packet) {
+function portfolioHTML(packet, correction) {
   const checked = Evidence.check(packet);
   if (!checked.review || !checked.revision) throw new Error('Complete the review and revise the memo before exporting.');
   const { caseId, first, revision } = checked;
+  if (revision.replace(/\s+/g, ' ') === checked.memo.replace(/\s+/g, ' ')) {
+    throw new Error('Revise the original memo before exporting.');
+  }
+  const repair = Repair.check(checked, correction);
+  if (!repair.ready) throw new Error('Correct all invoice decisions and the release amount before exporting.');
   const score = Evidence.score(checked);
   const batch = FieldCases.list.find(item => item.id === caseId);
   const findings = new Map(FieldCases.audit(batch).rows.map(row => [row.id, row]));
@@ -15,11 +20,11 @@ function portfolioHTML(packet) {
   const rows = batch.invoices.map(bill => {
     const { reason, explanation } = findings.get(bill.id);
     const choice = first.choices[bill.id];
-    const correction = choice === reason ? '' : '<span class="miss">First: ' + text(decision(choice)) + '</span>';
+    const earlier = choice === reason ? '' : '<span class="miss">First: ' + text(decision(choice)) + '</span>';
     return `<li>
       <div><b>${text(bill.id)} · ${text(bill.vendor)}</b> <span>${text(bill.invoice)} / ${text(bill.po)}</span></div>
       <div class="amount">${money(bill.total)}</div>
-      <div><b>${text(decision(reason))}</b> ${correction}</div>
+      <div><b>${text(decision(reason))}</b> ${earlier}</div>
       <div class="basis">${text(explanation)}</div>
     </li>`;
   }).join('');
@@ -72,7 +77,7 @@ function portfolioHTML(packet) {
     dl{margin-top:.65em}
     dd{font-size:1.4em}
     .columns,li{gap:.7em}
-    li{padding:.5em 0}
+    li{padding:.4em 0}
     footer{font-size:9pt}
   }
 </style></head>
@@ -88,11 +93,13 @@ function portfolioHTML(packet) {
 </dl>
 <p>First pass: ${money(first.payable)} to release (${comparison} the reconciled amount).
   ${score.matched} of ${score.total} decisions matched the register checks.</p>
+<p><b>Revised:</b> ${repair.changed.length} ${repair.changed.length === 1 ? 'decision' : 'decisions'} changed.
+  All ${repair.matched} decisions and the release amount were checked after feedback, not independently.</p>
 <h2>Revised memo to the manager</h2>
 <p class="memo" dir="auto">${text(revision)}</p>
 <h2 id="register">Invoice register</h2>
-<p>Check for duplicate invoices, match purchase orders (POs), then verify the math. Earlier decisions appear where they differed.</p>
-<div class="columns" aria-hidden="true"><span>Vendor and records</span><span class="amount">Billed</span><span>Reconciled decision</span><span>Basis</span></div>
+<p>Earlier decisions appear where they differed from the checked revision.</p>
+<div class="columns" aria-hidden="true"><span>Vendor and records</span><span class="amount">Billed</span><span>Checked revision</span><span>Basis</span></div>
 <ul role="list" aria-labelledby="register">${rows}</ul>
 </main>
 <footer>

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Curriculum desk · WorkforceAP</title>
+<style>
+/* guide */
+@media print {
+  #why,details:not([open]){display:none}
+  section#course{break-before:page}
+  #assessment,form{break-inside:avoid}
+  #assessment h2{margin:.3rem 0}
+  .wide{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+  #examForm .wide{display:block}
+  #examForm,#assessment{padding:.5rem}
+  #assessment p{margin:.4rem 0}
+  #inventory p{margin:.2rem 0}
+  #inventory dl>div{break-inside:auto}
+}
+</style></head>
+<body><header><div class="wrap"><b>WorkforceAP <span>/</span> Curriculum desk</b><a href="Staff%20start.html">Staff home</a></div></header>
+<nav><div class="wrap"><a href="#check">Exam date</a><a href="#exposure">Program review</a><a href="#course">Course changes</a></div></nav>
+<main class="wrap"><p class="kicker">Staff review · <span id="asOf"></span></p><h1 id="check">Check an exam date</h1>
+<p class="lead">Use the exam language and local appointment date. This snapshot screens for a cutoff. Confirm availability and voucher terms directly with the vendor.</p>
+<div class="wide"><form id="examForm" class="paper" autocomplete="off">
+<label for="code">Exam or reference</label><select id="code"></select>
+<div class="wide">
+  <div><label for="lang">Exam language</label><select id="lang"></select></div>
+  <div><label for="day">Local exam date</label><input type="date" id="day" min="2000-01-01" max="2099-12-31" required></div>
+</div>
+<p class="note">Language choices span the registry. An unverified combination requires review. Subtitles do not establish exam language.</p>
+<button type="button" id="print" class="go">Print staff review</button>
+</form><aside id="assessment" role="status" aria-live="polite"></aside></div>
+<section id="exposure"><p class="kicker">WorkforceAP · Content audit</p><h2>What needs a decision?</h2>
+<p id="scope"></p>
+<dl>
+  <div><dt>IBM IT Support</dt><dd><strong>Check before recommending a voucher.</strong>
+    <span id="conflict"></span>
+    <a id="listing">Program listing</a> · <a id="transition">Vendor transition</a></dd></div>
+  <div><dt>Security+</dt><dd id="security"></dd></div>
+  <div><dt>AWS AI Practitioner</dt><dd id="aws"></dd></div>
+</dl>
+<details><summary>See the reference inventory</summary><div id="inventory"></div></details></section>
+<section id="course"><p class="kicker">Synthetic example · No provider connection</p><h2>A course changed. What needs a second look?</h2>
+<p id="catalogSummary"></p><div class="paper" id="impact"></div>
+<p>Compare both exercises and the rubric with a permitted course outline. Keep the previous mapping until a curriculum owner records a decision. An unavailable course never revokes a learner’s access here.</p>
+<details><summary>Record a proposed review on paper</summary>
+<p>Use this for a staff discussion. Print before closing. The page stores no decision.</p>
+<label class="plain"><input type="checkbox">Confirm the source version, module coverage and permitted reuse.</label>
+<label class="plain"><input type="checkbox">Compare affected cases, hints, answer keys and the rubric.</label>
+<label class="plain"><input type="checkbox">Check the effect on existing mappings and in-progress learners.</label>
+<label for="decision">Proposed next step</label><select id="decision">
+  <option>Pending owner review</option><option>Request evidence</option>
+  <option>Propose a new mapping version</option><option>Retain current mapping with rationale</option>
+</select>
+<label for="why">Rationale and source reference · no personal information</label>
+<textarea id="why" rows="4" maxlength="500" spellcheck="false" autocomplete="off"></textarea>
+<p id="notePrint" style="white-space:pre-wrap"></p></details></section>
+<p class="note">Reference links open official sites only when selected. No automatic updates, recommendations, bookings or publications.</p></main>
+<footer class="wrap"><b>Management Analysts · <span id="occupation"></span></b><span>Local staff tool · No member records</span></footer>
+<script>/* desk */</script></body></html>

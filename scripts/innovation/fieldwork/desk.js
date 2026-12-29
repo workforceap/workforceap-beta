@@ -1,4 +1,4 @@
-/* global FieldCases, Evidence, portfolioHTML, pathway */
+/* global FieldCases, Evidence, Repair, portfolioHTML, pathway */
 const el = id => document.getElementById(id);
 const money = value => (value / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 const { list, reasons, policy } = FieldCases;
@@ -6,6 +6,7 @@ const panels = ['desk', 'briefing', 'results', 'sample'];
 const views = ['exchange', 'rating', 'return', 'rework'];
 let batch;
 let packet;
+let correction;
 let decisions;
 let active;
 let hints;
@@ -89,6 +90,10 @@ for (const [key, label] of Object.entries(reasons)) {
 function clearSession() {
   loadId++;
   packet = null;
+  correction = null;
+  el('repairs').replaceChildren();
+  el('repairStatus').textContent = '';
+  el('recheckIntro').textContent = '';
   decisions = {};
   hints = 0;
   dirty = false;
@@ -206,7 +211,7 @@ el('hint').onclick = () => {
 };
 
 function clearValidity(event) { event.target.setCustomValidity(''); }
-for (const field of document.querySelectorAll('textarea, #amount')) field.oninput = clearValidity;
+for (const field of document.querySelectorAll('textarea, #amount, #revisedAmount')) field.oninput = clearValidity;
 
 function written(id) {
   const field = el(id);
@@ -216,15 +221,19 @@ function written(id) {
   }
   return field.value.trim();
 }
+function readAmount(field) {
+  const match = /^\$?([0-9]{1,6}|[0-9]{1,3},[0-9]{3})(?:\.([0-9]{1,2}))?$/.exec(field.value.trim());
+  if (!match) {
+    field.setCustomValidity('Enter a dollar amount, such as 123.45.');
+    field.reportValidity();
+    return null;
+  }
+  return Number(match[1].replace(',', '')) * 100 + Number((match[2] || '').padEnd(2, '0'));
+}
 el('total').onsubmit = event => {
   event.preventDefault();
-  const match = /^\$?([0-9]{1,6}|[0-9]{1,3},[0-9]{3})(?:\.([0-9]{1,2}))?$/.exec(el('amount').value.trim());
-  if (!match) {
-    el('amount').setCustomValidity('Enter a dollar amount, such as 123.45.');
-    el('amount').reportValidity();
-    return;
-  }
-  const payable = Number(match[1].replace(',', '')) * 100 + Number((match[2] || '').padEnd(2, '0'));
+  const payable = readAmount(el('amount'));
+  if (payable === null) return;
   const first = { choices: { ...decisions }, payable, hints, help: el('help').checked };
   packet = { v: 1, caseId: batch.id, first, memo: '', reply: '', review: null, revision: null };
   showStage(1, 'Brief the manager', 'Use the rows you checked to explain your decision. This simulated exchange stays on your device. Use fictional details only.');
@@ -262,7 +271,7 @@ function results(view) {
     exchange: ['Check your work', 'Compare your decisions with the payment rules. Choose how to get human feedback.'],
     rating: ['Review the work', 'Read the original conversation and ledger before giving feedback. Ratings describe this attempt only.'],
     return: ['Return the review', 'The original decisions are preserved alongside the feedback.'],
-    rework: ['Respond to feedback', 'Use the review to write a better decision. Check the numbers before preparing your sample.'],
+    rework: ['Respond to feedback', 'Check your decisions, recalculate the release amount and revise the memo. Your first attempt stays on the record.'],
   };
   showStage(2, ...titles[view]);
   for (const id of views) el(id).hidden = id !== view;
@@ -295,6 +304,7 @@ function results(view) {
   el('audit').open = view === 'exchange';
   el('comments').replaceChildren();
   el('reviewed').hidden = !review;
+  if (view === 'rework') renderCorrections();
   if (review) {
     const summary = el('comments');
     Evidence.rubric.forEach((item, i) => {
@@ -347,18 +357,71 @@ el('rating').onsubmit = event => {
   packet = Evidence.check({ ...packet, review: { ratings, feedback } });
   results('return');
 };
+// Only reopen missed rows. Seed them from the submission, never from the answer key.
+function renderCorrections() {
+  const rows = FieldCases.audit(batch).rows;
+  const missed = rows.filter(row => packet.first.choices[row.id] !== row.reason);
+  const form = el('repairs');
+  form.replaceChildren();
+  el('recheckIntro').textContent = missed.length
+    ? 'Revisit ' + missed.map(row => row.id).join(', ') + '. Compare the original choices below with the invoice evidence.'
+    : 'All seven decisions matched. Confirm the release total before revising the memo.';
+  for (const { id } of missed) {
+    const bill = batch.invoices.find(item => item.id === id);
+    const label = element('label', id + ' · ' + bill.vendor + ' · ' + money(bill.total));
+    const value = packet.first.choices[id];
+    const select = el('choice').cloneNode(true);
+    select.id = 'fix-' + id;
+    select.name = id;
+    select.value = correction ? correction.choices[id] : value;
+    label.htmlFor = select.id;
+    label.append(element('small', bill.invoice + ' / ' + bill.po + ' · First: ' + reasons[value]));
+    form.append(label, select);
+  }
+  el('revisedAmount').value = correction ? (correction.payable / 100).toFixed(2) : '';
+  el('repairStatus').textContent = '';
+}
+el('rework').oninput = event => {
+  if (event.target.id !== 'revision') el('repairStatus').textContent = '';
+};
+function checkCorrections() {
+  const choices = { ...packet.first.choices };
+  for (const select of el('repairs').querySelectorAll('select')) {
+    if (!select.reportValidity()) return false;
+    choices[select.name] = select.value;
+  }
+  const payable = readAmount(el('revisedAmount'));
+  if (payable === null) return false;
+  const result = Repair.check(packet, { choices, payable });
+  const status = el('repairStatus');
+  status.classList.toggle('miss', !result.ready);
+  if (!result.ready) {
+    const messages = [];
+    if (result.remaining.length) messages.push('Recheck ' + result.remaining.join(', ') + '.');
+    messages.push(result.amountCorrect ? 'The amount matches, but the invoice decisions still differ.'
+      : 'Recalculate the release amount using only approved invoices.');
+    status.textContent = messages.join(' ');
+    status.focus();
+    return false;
+  }
+  correction = { choices, payable };
+  status.textContent = 'All seven decisions and ' + money(payable) + ' match after review.';
+  return true;
+}
+el('checkRepairs').onclick = checkCorrections;
 function preview() {
   showStage(3, 'Your work sample', 'Only the revised memo, invoice evidence, first decisions and help used appear here. Check the preview for personal details before sharing.');
-  el('preview').srcdoc = portfolioHTML(packet);
+  el('preview').srcdoc = portfolioHTML(packet, correction);
   const next = list[(list.indexOf(batch) + 1) % list.length];
   el('nextCase').textContent = 'Next case: ' + next.title;
   el('nextCase').onclick = () => change(() => begin(next), 'Download your work sample before continuing. The next case clears this session.');
 }
 el('rework').onsubmit = event => {
   event.preventDefault();
+  if (!checkCorrections()) return;
   const revision = written('revision');
   if (!revision) return;
-  if (revision === packet.memo) {
+  if (revision.replace(/\s+/g, ' ') === packet.memo.replace(/\s+/g, ' ')) {
     el('revision').setCustomValidity('Apply feedback to change the original memo before continuing.');
     el('revision').reportValidity();
     return;
@@ -366,9 +429,12 @@ el('rework').onsubmit = event => {
   packet = Evidence.check({ ...packet, revision });
   preview();
 };
-el('edit').onclick = () => results('rework');
+el('edit').onclick = () => {
+  el('preview').removeAttribute('srcdoc');
+  results('rework');
+};
 el('export').onclick = () => {
-  download(batch.id + '-work-sample.html', 'text/html;charset=utf-8', portfolioHTML(packet));
+  download(batch.id + '-work-sample.html', 'text/html;charset=utf-8', portfolioHTML(packet, correction));
   el('exportStatus').textContent = 'Open the downloaded HTML to print or save as PDF. Review files are separate.';
 };
 

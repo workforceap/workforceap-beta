@@ -1,0 +1,89 @@
+[
+  {
+    "v": 1,
+    "caseId": "guided",
+    "first": {
+      "choices": {
+        "G01": "pay",
+        "G02": "mismatch",
+        "G03": "pay",
+        "G04": "missing",
+        "G05": "pay",
+        "G06": "math",
+        "G07": "pay"
+      },
+      "payable": 87700,
+      "hints": 3,
+      "help": true
+    },
+    "memo": "Release $877.00. I counted G05 because another invoice used the number. I held the rate increase.",
+    "reply": "I will keep G02 on hold. The phone call does not replace a revised purchase order. I will ask purchasing before noon.",
+    "review": {
+      "ratings": [
+        1,
+        2,
+        1
+      ],
+      "feedback": "Good call on the missing amendment. Compare G05 to G01 using the vendor as well as the number. Quantify both sides of the decision and say when you will report back."
+    },
+    "revision": null
+  },
+  {
+    "v": 1,
+    "caseId": "independent",
+    "first": {
+      "choices": {
+        "I01": "math",
+        "I02": "pay",
+        "I03": "missing",
+        "I04": "pay",
+        "I05": "duplicate",
+        "I06": "mismatch",
+        "I07": "pay"
+      },
+      "payable": 90700,
+      "hints": 0,
+      "help": false
+    },
+    "memo": "Release $907.00. I used the last copy of IV-7188 for Greenbox Safety because it came in later.",
+    "reply": "The extra unit is not on the order. I would ask purchasing to check.",
+    "review": {
+      "ratings": [
+        1,
+        2,
+        1
+      ],
+      "feedback": "The total looks right. Explain which copy was submitted first. Include the amount on hold and a deadline for the purchasing check."
+    },
+    "revision": null
+  },
+  {
+    "v": 1,
+    "caseId": "follow-up",
+    "first": {
+      "choices": {
+        "F01": "missing",
+        "F02": "pay",
+        "F03": "mismatch",
+        "F04": "duplicate",
+        "F05": "pay",
+        "F06": "pay",
+        "F07": "math"
+      },
+      "payable": 80310,
+      "hints": 0,
+      "help": false
+    },
+    "memo": "Release $803.10. Hold $1,036.00. F04 repeats the $348.25 Fern Rentals bill F02.",
+    "reply": "Hold F03 for the unit price mismatch. Request a revised order from purchasing before 4 p.m.",
+    "review": {
+      "ratings": [
+        2,
+        2,
+        2
+      ],
+      "feedback": "Your decision applies the rule consistently. State the two prices and the reporting time, then identify who has the amendment."
+    },
+    "revision": null
+  }
+]

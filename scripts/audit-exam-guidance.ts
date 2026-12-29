@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { PROGRAMS as listings } from '../marketing/src/data/programs';
 import { buildDefaultLineItems } from '../lib/billing/packetDefaults';
@@ -8,14 +9,7 @@ import { PROGRAMS as portal } from '../lib/content/programs';
 import { getSkillMissionDefinitionsForProgram } from '../lib/content/skillMissionCatalog';
 import { checkExam, examReferences } from '../lib/credentials/examGuidance';
 
-function audit() {
-  const { values: { date, language, code, json } } = parseArgs({ options: {
-    date: { type: 'string' }, language: { type: 'string' }, code: { type: 'string' }, json: { type: 'boolean' },
-  } });
-  if (!date || !language || (code !== undefined && !code.trim())) {
-    throw new Error('Usage: node --import tsx scripts/audit-exam-guidance.ts --date YYYY-MM-DD --language en [--code CS0-003] [--json]');
-  }
-
+export function examInventory(date: string, language: string, code?: string) {
   const links = new Map<string, string[]>();
   function inspect(program: string, surface: string, label: string, material: unknown) {
     for (const key of examReferences(JSON.stringify(material))) {
@@ -52,9 +46,20 @@ function audit() {
     const check = checkExam(key, language, date);
     return { ...check, materials: links.get(check.code) ?? [] };
   });
-  const scope = { date, language, listings: listings.length, portal: portal.length };
+  return { date, language, listings: listings.length, portal: portal.length, results };
+}
+
+function audit() {
+  const { values: { date, language, code, json } } = parseArgs({ options: {
+    date: { type: 'string' }, language: { type: 'string' }, code: { type: 'string' }, json: { type: 'boolean' },
+  } });
+  if (!date || !language || (code !== undefined && !code.trim())) {
+    throw new Error('Usage: node --import tsx scripts/audit-exam-guidance.ts --date YYYY-MM-DD --language en [--code CS0-003] [--json]');
+  }
+  const scope = examInventory(date, language, code);
+  const { results } = scope;
   if (json) {
-    console.log(JSON.stringify({ ...scope, results }, null, 2));
+    console.log(JSON.stringify(scope, null, 2));
   } else {
     console.log(date, language, '|', scope.listings, 'listings,', scope.portal, 'portal programs. Review only; no changes made.');
     for (const { code, status, reason, stopOn, exam, materials, reviewSource } of results) {
@@ -72,9 +77,11 @@ function audit() {
   else if (code && results[0].status === 'review') process.exitCode = 3;
 }
 
-try {
-  audit();
-} catch (error) {
-  console.error(error instanceof Error ? error.message : 'Audit failed.');
-  process.exitCode = 1;
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    audit();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Audit failed.');
+    process.exitCode = 1;
+  }
 }

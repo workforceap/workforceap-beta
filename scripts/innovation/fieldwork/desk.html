@@ -128,8 +128,15 @@
           <div id="comments"></div>
         </section>
         <form id="rework" autocomplete="off" hidden>
-          <h2>Revise your recommendation</h2>
           <button type="button" id="recoverFeedback">Download feedback file</button>
+          <h2>Reconcile after feedback</h2>
+          <p class="caption" id="recheckIntro"></p>
+          <div id="repairs"></div>
+          <label for="revisedAmount">Revised release amount (USD)</label>
+          <input type="text" id="revisedAmount" required maxlength="12" inputmode="decimal">
+          <button type="button" id="checkRepairs">Check corrections</button>
+          <p id="repairStatus" role="status" tabindex="-1"></p>
+          <h2>Revise your recommendation</h2>
           <label for="revision">Final memo for your work sample</label>
           <textarea id="revision" maxlength="900" required rows="7" spellcheck="false"></textarea>
           <p class="caption">Use fictional details only. Exclude private feedback and names. Up to 900 characters.</p>
@@ -142,7 +149,7 @@
   </section>
   <section id="sample" hidden aria-label="Preview and save">
     <div class="bar">
-      <div class="tools"><button class="primary" id="export">Download work sample</button><button id="edit">Edit memo</button></div>
+      <div class="tools"><button class="primary" id="export">Download work sample</button><button id="edit">Edit corrections or memo</button></div>
       <button class="subtle" id="nextCase">Try another case</button>
     </div>
     <p role="status" id="exportStatus"></p>

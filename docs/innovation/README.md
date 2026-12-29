@@ -4,7 +4,23 @@ A Management Analyst is asked to release a purchase report that already passed a
 
 **Decision:** pilot this exercise locally. Keep the learning hub, the assigned IT Support lab workflow, course credit and attendance separate. There are no new routes, jobs, database changes, AI calls, external study connections or paid software requirements. The exercise uses synthetic data; Excel, Copilot and Coursera accounts are unnecessary.
 
-## Run it
+## Build and try both editions
+
+From the repository root with Node 22 and the locked development dependencies installed, run:
+
+```sh
+node --import tsx scripts/innovation/build-kit.ts ../analyst-pilot
+```
+
+Use a **new directory outside the checkout**. Extract the ZIP files to different folders. Nothing needs to be served or uploaded.
+
+- **Learner:** open `Start here.html`. The [kit builder](../../scripts/innovation/build-kit.ts) includes only the learner guide, Spreadsheet Detective, Payment desk and an optional three-tab XLSX workbook. Transfer spreadsheet decisions to Payment desk by hand. The workbook totals the choices, not the answer key.
+- **Staff:** open `Staff start.html`. Use the printable 40-minute facilitator guide, answer keys, fictional review files, comparison, curriculum desk and anonymous group worksheet. The two ZIPs use explicit file lists. They never pick up files from previous sessions.
+- **Two-minute demonstration:** open Payment desk in the staff folder, choose **Open review file**, select `independent-feedback.json` and continue. Enter $907.00 and check corrections. The amount is right, but I05 and I07 are reversed. Release I05 and hold I07 as a duplicate. Check again, name the owner and deadline in a new memo, and preview the file. The sample must retain 5/7 on the first pass and identify both corrections. The comments and original messages stay private.
+
+For the independent check and follow-up, comparison uses the first decisions only. Even a fully corrected sample is post-feedback practice; it does not establish mastery. The file format is unchanged: the original review file can be opened in this build. A new draft correction is not saved back into a private review file. Download the separate work sample before leaving.
+
+## Build just one activity
 
 With the repository dependencies installed and Node 22, run from the root. Use a new filename outside the checkout; the builder refuses existing files and destinations inside the repo.
 
@@ -14,6 +30,7 @@ node --import tsx scripts/innovation/build-lab.ts ../payment-desk.html --fieldwo
 node --import tsx scripts/innovation/build-lab.ts ../compare-attempts.html --compare
 npm run test:unit -- --only scripts/innovation/reports.test.cjs --only scripts/innovation/review-sheet.test.cjs
 npm run test:unit -- --only scripts/innovation/fieldwork/cases.test.cjs --only scripts/innovation/fieldwork/evidence.test.cjs --only scripts/innovation/fieldwork/portfolio.test.cjs --only scripts/innovation/fieldwork/comparison.test.cjs
+npm run test:unit -- --only scripts/innovation/build-kit.test.ts --only scripts/innovation/kit/workbook.test.ts --only scripts/innovation/fieldwork/repair.test.cjs
 ```
 
 Open the resulting HTML file in a browser. It includes the [portal colors and dimensions](../../css/portal-tokens.css) and runs offline. The source template in [scripts/innovation](../../scripts/innovation) is not the built file.
@@ -29,7 +46,7 @@ Open the resulting HTML file in a browser. It includes the [portal colors and di
 1. In Payment desk, compare seven invoices with five purchase orders. Use the supplied register and policy, or download the two CSV files. Preserve intake order. Practice unlocks three optional hints after the first saved decision. The independent check and follow-up use new data and have no hints.
 2. Save one decision per invoice, enter the proposed release amount, and report outside help. Lock the decisions. Brief finance and respond to the manager’s new information before seeing any answers. The case script is fixed, not a live chat. First decisions and amount are scored separately; even a correct amount can hide a duplicate payment.
 3. Download a private review JSON. In a fresh copy of Payment desk choose **Open review file** and confirm. Read the evidence, rate the calculation, uncertainty and next action using the three descriptions for each, and give specific feedback. Finish the review and download the feedback JSON or print the private review. A shared device also works. The file contains original text and decisions; it is neither encrypted nor authenticated. Use fictional details only.
-4. The learner opens the feedback file in Payment desk and revises the memo. Preview, edit and save a separate HTML work sample. It shows reconciled figures, first-pass errors, the revised text and assistance, not the private conversation, feedback or ratings. Check the revised text itself before sharing. Print from the downloaded sample. Reload or start over to clear the session; remove files and printouts separately.
+4. The learner opens the feedback file in Payment desk, repairs any missed decisions, enters the release total again and revises the memo. The learner can check the corrections before writing. Preview and export validate the revised entries against the source case. The separate printable HTML sample shows reconciled figures, first-pass errors, revised text and assistance. Private messages, feedback and ratings are excluded. Check the revised text itself before sharing. Reload or start over to clear the session; remove files and printouts separately.
 5. For a later conversation, ask permission and open **Compare attempts**. Choose either the review or feedback JSON for each case in one selection. Confirm they are the same learner’s files. A fresh selection clears the prior report. A missing or assisted check withholds the difference. Practice never contributes. This is a comparison of first decisions, not a normalized test or evidence of retention. Files cannot establish the participant, date, authorship or time between cases.
 
 The [cases](../../scripts/innovation/fieldwork/cases.js), [review format and rubric](../../scripts/innovation/fieldwork/evidence.js) and policy are a single v1 set. Treat them as frozen for any distributed copy. Bump the file version and keep the old build for earlier work before changing the meaning of a case, rule or rating. Import rejects unsupported versions and fields, unknown rows and invalid choices. Reconciliation is recomputed from the bundled register. No file is proof of a human’s identity or authorization. The answer key is inspectable in an offline build; reserve this for practice.

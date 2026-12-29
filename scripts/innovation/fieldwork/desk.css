@@ -75,6 +75,11 @@ summary { min-height:44px; padding:.7rem 0; color:var(--wa-accent); }
 #register, #audit, #transcript { margin-top:1rem; border-top:1px solid var(--wa-border); }
 blockquote, #advice:not(:empty), #comments blockquote { border-left:3px solid var(--wa-accent); margin:1rem 0; padding:.65rem .9rem; background:var(--wa-surface-2); overflow-wrap:anywhere; }
 #thread p, #comments blockquote { white-space:pre-wrap; }
+#rework label, #recoverFeedback { display:block; }
+#rework h2 { border-top:1px solid var(--wa-border); padding-top:1rem; margin-top:1rem; }
+#rework #revisedAmount { margin-bottom:0; }
+#repairs small { display:block; font-weight:400; color:var(--wa-muted-strong); }
+#repairStatus:not(:empty) { margin:.3rem 0; padding:.65rem; background:var(--wa-surface-2); }
 #follow { margin-top:.8rem; }
 .result { font-size:1.33rem; font-weight:700; letter-spacing:-.02em; }
 .findings { padding:0; margin:.35rem 0; list-style:none; }
