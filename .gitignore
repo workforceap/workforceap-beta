@@ -37,6 +37,9 @@ coverage/
 # Stray local-tool logs (Codex CLI, debugger dumps, npm-debug, etc.).
 *.log
 
+# TLC model-checker scratch (specs live in docs/formal/)
+docs/formal/**/states/
+
 # OS clutter
 .DS_Store
 Thumbs.db

@@ -88,6 +88,39 @@ stateDiagram-v2
 - TLA+ model: `docs/formal/coursera-learning-hours/LearningHours.tla`. TLC 2.19 checked 21 distinct states and found no invariant violation. Run `node scripts/run-learning-hours-tlc.mjs` when `tla2tools.jar` is available. TLC is not a required CI check. The required check is the property test.
 - Later options, not added now: Bombadil for UI clicking, Lean 4 for a machine-checked proof.
 
+## Layer 7. Math, round 2
+
+A local pressure test found concurrency bugs that the round-1 snapshot pilot did not cover. Round 2 models those invariants. Application logic is unchanged on this branch. The lock, unique-index, claim-then-send, and skip-bad-row versions live in draft PR #3086 (`cursor/pressure-test-fixes-2dac`).
+
+Required CI check: `lib/formal/layer7Round2.property.test.ts`. TLC is local: `node scripts/run-layer7-round2-tlc.mjs`.
+
+| Invariant | Current code | TLC current | #3086 model | TLC fixed |
+| --- | --- | --- | --- | --- |
+| Sponsored seat cap: concurrent signups never stamp more seats than `sponsorshipSeatCap` | Counterexample. Two signups both count `used = 0` with cap 1, then both stamp, `used = 2`. | 12 distinct states, `NeverOverCap` violated | Holds with `SELECT … FOR UPDATE` on the partner row | 32 distinct states, no violation |
+| At-risk alerts: at most one open/acknowledged alert per member | Counterexample. Two cron runs both `findFirst` miss, both `create`. No unique index today. | 12 distinct states, `AtMostOneOpen` violated | Holds with the partial unique index and P2002 retry | 8 distinct states, no violation |
+| Weekly recap: at most one recap send per member per week | Counterexample. Two runs both see `emailedAt` null, both send. A retry after send-before-mark also sends twice. The row itself is already unique on `(userId, weekStartDate)`. | 13 distinct states, `AtMostOneSend` violated | Holds when `emailedAt` is claimed before send | 20 distinct states, no violation |
+| Nightly hours snapshot: one bad row never blocks valid rows | Counterexample. One `numeric(8,2)` overflow fails the whole INSERT, so valid rows in that batch are not written. | 2 distinct states, `ValidRowsWritten` violated | Holds when out-of-range hours are skipped before the INSERT | 2 distinct states, no violation |
+
+Seat-cap counterexample trace (current check-then-act, cap 1, two signups):
+
+1. Signup A counts `used = 0`.
+2. Signup B counts `used = 0`.
+3. Signup A stamps, `used = 1`.
+4. Signup B stamps, `used = 2`. Cap exceeded.
+
+### Lean 4 later
+
+Worth a Lean 4 proof:
+
+- **Sponsored seat cap, lock version.** The invariant is `stamped <= cap` for any number of concurrent claims. TLC only checked three signups and cap 1. A machine-checked mutex proof would cover unbounded N.
+- **At-risk one open alert, unique-index version.** Same shape: unbounded concurrent creates, one winner. Worth proving after #3086 lands, not against the current find-then-create code.
+
+Not worth Lean 4 now:
+
+- **Weekly recap send.** The interesting bugs are crash windows, provider retries, and the `emailedAt` claim. Those belong in a model checker and cron tests. A Lean proof of at-most-once delivery would still assume the mailer and the claim SQL.
+- **Nightly hours skip-bad-row.** This is a batch filter, not a deep concurrency invariant. The property test already covers generated rows. Lean would restate "filter then write."
+- **Round-1 learning-hours max-on-a-day.** Already covered by fast-check and a 21-state TLC model. Lean is optional polish, not the next gap.
+
 ## The 20 repos
 
 | Repo | Status | Where it landed |

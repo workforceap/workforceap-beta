@@ -14,6 +14,15 @@ const required = [
   'scripts/control-app-flows.json',
   'docs/SOFTWARE_FACTORY.md',
   'docs/formal/coursera-learning-hours/LearningHours.tla',
+  'docs/formal/sponsored-seat-cap/SeatCapCheckThenAct.tla',
+  'docs/formal/sponsored-seat-cap/SeatCapLocked.tla',
+  'docs/formal/at-risk-alerts/AtRiskCheckThenAct.tla',
+  'docs/formal/at-risk-alerts/AtRiskUniqueIndex.tla',
+  'docs/formal/weekly-recap/WeeklyRecapSendThenMark.tla',
+  'docs/formal/weekly-recap/WeeklyRecapClaimThenSend.tla',
+  'docs/formal/nightly-hours-snapshot/HoursBatchAllOrNothing.tla',
+  'docs/formal/nightly-hours-snapshot/HoursSkipBadRow.tla',
+  'lib/formal/layer7Round2.property.test.ts',
   'brain/index.md',
 ];
 
