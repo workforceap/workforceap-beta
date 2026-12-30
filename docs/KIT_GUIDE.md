@@ -149,8 +149,8 @@ Home no longer renders the four stat tiles, the application pipeline, the recent
 ledger, the streak or an AI Career Tools introduction. Points, the streak and the ledger
 are on `/dashboard/points` and, with course %, active applications, certificates and
 points this week, on Progress (`/dashboard/readiness`, below). The pipeline is on Jobs.
-`MemberAiToolsCard` and `MemberStartHereCard` are no longer mounted on Home (AI Career
-Tools is a shortcut plus the stage-specific tool row). Home adds no query for Skill
+`MemberStartHereCard` is no longer mounted on Home (AI Career
+Tools is a shortcut plus the stage-specific tool row). The unused `MemberAiToolsCard` was removed. Home adds no query for Skill
 missions: its "Skill missions" shortcut is a plain link to `/dashboard/missions`.
 
 Resume uses scoped workspace chrome and descriptive view tabs; phone tabs keep

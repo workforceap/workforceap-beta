@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
   packetFindUnique: vi.fn(),
   packetUpdate: vi.fn(),
   assignmentFindFirst: vi.fn(),
-  sendBillingPacketEmails: vi.fn(),
 }));
 
 vi.mock('@/lib/auth/server', () => ({ getUser: mocks.getUser }));
@@ -53,8 +52,6 @@ vi.mock('@/lib/db/prisma', () => {
   };
   return { prisma };
 });
-vi.mock('@/lib/billing/sendPacket', () => ({ sendBillingPacketEmails: mocks.sendBillingPacketEmails }));
-
 import { POST as createPacket, GET as listPackets } from '@/app/api/admin/members/[id]/billing-packets/route';
 import { POST as sendPacket } from '@/app/api/billing-packets/[packetId]/send/route';
 import { GET as packetPdf } from '@/app/api/billing-packets/[packetId]/pdf/route';
@@ -183,7 +180,6 @@ describe('POST /api/billing-packets/[packetId]/send', () => {
     const res = await sendPacket(req({}), packetParams(PACKET));
     expect(res.status).toBe(410);
     expect((await res.json()).code).toBe('LEGACY_BILLING_FLOW_RETIRED');
-    expect(mocks.sendBillingPacketEmails).not.toHaveBeenCalled();
     expect(mocks.packetUpdate).not.toHaveBeenCalled();
   });
 
