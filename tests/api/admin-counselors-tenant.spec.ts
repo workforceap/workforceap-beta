@@ -216,7 +216,11 @@ describe('POST /api/admin/counselors tenant writes', () => {
     h.isAdmin.mockResolvedValue(true);
     h.getActorOrganizationId.mockResolvedValue(ORG_ID);
     h.findCounselor.mockResolvedValue(null);
-    h.findUser.mockResolvedValue({ id: USER_ID });
+    h.findUser.mockResolvedValue({
+      id: USER_ID,
+      profile: { role: 'member' },
+      userRoles: [{ role: { name: 'member' } }],
+    });
     h.findPartner.mockResolvedValue({ id: PARTNER_ID });
     h.assertSameTenant.mockResolvedValue(undefined);
     h.createCounselor.mockResolvedValue({ id: 'counselor-1' });
@@ -265,9 +269,56 @@ describe('POST /api/admin/counselors tenant writes', () => {
     expect(h.scopedOrg).toHaveBeenCalledWith(ORG_ID);
     expect(h.findUser).toHaveBeenCalledWith({
       where: { id: FOREIGN_ID },
-      select: { id: true },
+      select: {
+        id: true,
+        profile: { select: { role: true } },
+        userRoles: { select: { role: { select: { name: true } } } },
+      },
     });
     expect(h.createCounselor).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: 'super_admin profile only',
+      profile: { role: 'super_admin' },
+      userRoles: [] as { role: { name: string } }[],
+    },
+    {
+      name: 'admin profile only',
+      profile: { role: 'admin' },
+      userRoles: [],
+    },
+    {
+      name: 'super_admin UserRole with member profile',
+      profile: { role: 'member' },
+      userRoles: [{ role: { name: 'super_admin' } }],
+    },
+    {
+      name: 'admin UserRole with member profile',
+      profile: { role: 'member' },
+      userRoles: [{ role: { name: 'admin' } }],
+    },
+    {
+      name: 'partner profile',
+      profile: { role: 'partner' },
+      userRoles: [],
+    },
+    {
+      name: 'case_manager profile',
+      profile: { role: 'case_manager' },
+      userRoles: [],
+    },
+  ])('returns 403 without creating when the target is $name', async ({ profile, userRoles }) => {
+    h.findUser.mockResolvedValue({ id: USER_ID, profile, userRoles });
+    const res = await POST(postRequest({ userId: USER_ID }) as never);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: 'This account already has a staff role. Change it from user management instead.',
+      code: 'ALREADY_PRIVILEGED',
+    });
+    expect(h.createCounselor).not.toHaveBeenCalled();
+    expect(h.upsertProfile).not.toHaveBeenCalled();
   });
 
   it('returns 400 without looking up a partner when WAP staff is linked to one', async () => {
