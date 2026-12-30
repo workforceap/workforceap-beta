@@ -3902,8 +3902,12 @@ model WapJob {
 
 // Single-use tokenized links an admin/partner generates to send a person
 // (member OR no-account prospect) to a scoped destination: the WIOA interview
-// prep tool, or a pre-filled eligibility questionnaire. Validated + consumed
-// server-side; expiry + single-use enforced.
+// prep tool, a pre-filled eligibility questionnaire, or guardian consent.
+// Validated + consumed server-side; expiry + single-use enforced.
+// `subjectUserId` / `createdById` are plain columns, not User FKs. Member merge
+// rewrites `subjectUserId` onto the surviving account so a pending consent or
+// questionnaire still writes the live member; `createdById` (who minted the
+// link) does not move.
 enum TokenLinkType {
   interview_prep
   eligibility_questionnaire

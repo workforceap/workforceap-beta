@@ -96,9 +96,11 @@ function makeMockTx(options: {
   memberPointsRow?: { totalPoints: number } | null;
   agreementSchema?: { submissions: boolean; locks: boolean; isolation?: string };
   agreementOwners?: string[];
+  profiles?: Record<string, Record<string, unknown>>;
 } = {}) {
   const rows: MockRows = options.rows ?? {};
   const memberPointsRow = options.memberPointsRow ?? null;
+  const profiles: Record<string, Record<string, unknown>> = { ...(options.profiles ?? {}) };
   const calls: string[] = [];
 
   function logCall(name: string, args: unknown) {
@@ -181,11 +183,15 @@ function makeMockTx(options: {
     profile: {
       findUnique: async ({ where }: { where: Record<string, unknown> }) => {
         logCall('profile.findUnique', where);
-        return null;
+        const userId = where.userId as string | undefined;
+        return userId && profiles[userId] ? { userId, ...profiles[userId] } : null;
       },
-      update: async (args: unknown) => {
+      update: async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
         logCall('profile.update', args);
-        return {};
+        const userId = (args.where.userId ?? args.data.userId) as string | undefined;
+        if (userId && profiles[userId]) Object.assign(profiles[userId], args.data);
+        else if (userId) profiles[userId] = { ...args.data };
+        return { userId, ...(userId ? profiles[userId] : args.data) };
       },
     },
     memberPoints: {
@@ -695,6 +701,109 @@ describe('collision planning (the duplicate key never reaches PostgreSQL)', () =
     const primaryRow = rows.learningProgress.find((row) => row.id === 'lp-primary')!;
     expect(primaryRow.progress).toBe(100);
     expect(primaryRow.completed).toBe(true);
+  });
+
+  it('moves pending guardian-consent and questionnaire tokens onto the surviving account', async () => {
+    const rows = {
+      tokenizedLink: [
+        {
+          id: 'consent-open',
+          subjectUserId: 'secondary',
+          type: 'guardian_consent',
+          createdById: 'staff-1',
+          consumedAt: null,
+        },
+        {
+          id: 'consent-done',
+          subjectUserId: 'secondary',
+          type: 'guardian_consent',
+          createdById: 'staff-1',
+          consumedAt: new Date('2026-12-01T00:00:00Z'),
+        },
+        {
+          id: 'questionnaire',
+          subjectUserId: 'secondary',
+          type: 'eligibility_questionnaire',
+          createdById: 'staff-1',
+          consumedAt: null,
+        },
+        {
+          id: 'primary-own',
+          subjectUserId: 'primary',
+          type: 'guardian_consent',
+          createdById: 'staff-1',
+          consumedAt: null,
+        },
+      ],
+    };
+    const tx = makeMockTx({ rows });
+    const preview = await buildMergePreview(tx, 'primary', 'secondary');
+    expect(preview.relationsToRepoint).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          model: 'tokenizedLink',
+          field: 'subjectUserId',
+          count: 3,
+          moving: 3,
+          keptOnSecondary: 0,
+        }),
+      ]),
+    );
+
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+    const owner = (id: string) => rows.tokenizedLink.find((row) => row.id === id)?.subjectUserId;
+    expect(owner('consent-open')).toBe('primary');
+    expect(owner('consent-done')).toBe('primary');
+    expect(owner('questionnaire')).toBe('primary');
+    expect(owner('primary-own')).toBe('primary');
+    expect(rows.tokenizedLink.find((row) => row.id === 'consent-open')?.createdById).toBe('staff-1');
+    expect(result.repointed).toContain('tokenizedLink.subjectUserId(3)');
+  });
+
+  it('lifts guardian consent onto the surviving profile when both accounts already have one', async () => {
+    const consentedAt = new Date('2026-12-15T12:00:00Z');
+    const profiles = {
+      primary: { isMinor: true, parentalConsentGiven: false, parentGuardianName: null },
+      secondary: {
+        isMinor: true,
+        parentalConsentGiven: true,
+        parentalConsentDate: consentedAt,
+        parentGuardianName: 'Pat Guardian',
+        parentGuardianEmail: 'pat@example.test',
+        parentGuardianPhone: '555-0100',
+      },
+    };
+    const tx = makeMockTx({ profiles });
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+    expect(profiles.primary).toMatchObject({
+      isMinor: true,
+      parentalConsentGiven: true,
+      parentalConsentDate: consentedAt,
+      parentGuardianName: 'Pat Guardian',
+      parentGuardianEmail: 'pat@example.test',
+      parentGuardianPhone: '555-0100',
+    });
+    expect(profiles.secondary.parentalConsentGiven).toBe(true);
+    expect(result.repointed).toContain('profile.guardianConsent(lifted)');
+  });
+
+  it('does not overwrite guardian consent the surviving profile already holds', async () => {
+    const profiles = {
+      primary: {
+        isMinor: true,
+        parentalConsentGiven: true,
+        parentGuardianName: 'Keep This',
+      },
+      secondary: {
+        isMinor: true,
+        parentalConsentGiven: true,
+        parentGuardianName: 'Other Guardian',
+      },
+    };
+    const tx = makeMockTx({ profiles });
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+    expect(profiles.primary.parentGuardianName).toBe('Keep This');
+    expect(result.repointed).not.toContain('profile.guardianConsent(lifted)');
   });
 
   it('moves study history to the survivor and keeps the survivor\'s reading on the same course and day', async () => {

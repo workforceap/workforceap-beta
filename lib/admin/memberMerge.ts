@@ -854,6 +854,35 @@ export async function buildMergePreview(
   };
 }
 
+type ProfileConsentRow = {
+  isMinor?: boolean | null;
+  parentalConsentGiven?: boolean | null;
+  parentalConsentDate?: Date | null;
+  parentGuardianName?: string | null;
+  parentGuardianEmail?: string | null;
+  parentGuardianPhone?: string | null;
+};
+
+/**
+ * Copy a completed guardian-consent record onto the surviving profile when
+ * uniqueMoves cannot move the whole row. Does not overwrite consent the
+ * primary already holds.
+ */
+function guardianConsentLift(
+  primary: ProfileConsentRow,
+  secondary: ProfileConsentRow,
+): Prisma.ProfileUpdateInput | null {
+  if (!secondary.parentalConsentGiven || primary.parentalConsentGiven) return null;
+  return {
+    parentalConsentGiven: true,
+    parentalConsentDate: secondary.parentalConsentDate ?? null,
+    parentGuardianName: secondary.parentGuardianName ?? primary.parentGuardianName ?? null,
+    parentGuardianEmail: secondary.parentGuardianEmail ?? primary.parentGuardianEmail ?? null,
+    parentGuardianPhone: secondary.parentGuardianPhone ?? primary.parentGuardianPhone ?? null,
+    isMinor: Boolean(primary.isMinor || secondary.isMinor),
+  };
+}
+
 /**
  * Execute the member merge. Must be run inside a transaction.
  */
@@ -1025,6 +1054,21 @@ export async function executeMemberMerge(
         data: { [field]: primaryId },
       });
       repointed.push(`${name}(1)`);
+      continue;
+    }
+    // Both accounts typically already have a profile, so uniqueMoves leaves
+    // the duplicate's row behind. Guardian consent is the Coursera seat gate
+    // for minors; stranding it on the archived account keeps the survivor
+    // blocked even after a parent already consented.
+    if (model === 'profile' && primaryRow && secondaryRow) {
+      const lift = guardianConsentLift(primaryRow, secondaryRow);
+      if (lift) {
+        await tx.profile.update({
+          where: { userId: primaryId },
+          data: lift,
+        });
+        repointed.push('profile.guardianConsent(lifted)');
+      }
     }
   }
 

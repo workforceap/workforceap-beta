@@ -133,6 +133,23 @@ test('uniqueWith is declared exactly when the column can collide, and matches th
   assert.ok(collidable > 10, `expected many collidable relations, found ${collidable}`);
 });
 
+test('guardian-consent and questionnaire tokens follow the surviving member', () => {
+  // subjectUserId is not a User FK, so the schema-coverage test would not
+  // notice it missing. persistGuardianConsent writes the live member that
+  // pointer names; stranding it on the archived account records consent on
+  // a deleted identity and leaves the survivor blocked from a Coursera seat.
+  const spec = MEMBER_MERGE_REPOINT_PLAN.find(
+    (entry) => entry.model === 'tokenizedLink' && entry.field === 'subjectUserId',
+  );
+  assert.ok(spec, 'tokenizedLink.subjectUserId must be in the merge plan');
+  assert.equal(spec.uniqueWith, undefined);
+  assert.equal(
+    MEMBER_MERGE_REPOINT_PLAN.some((entry) => entry.model === 'tokenizedLink' && entry.field === 'createdById'),
+    false,
+    'createdById is who minted the link and must not be rewritten',
+  );
+});
+
 test('the two columns that never existed are named correctly now', () => {
   const invitation = MEMBER_MERGE_REPOINT_PLAN.filter((spec) => spec.model === 'invitation');
   const subgroup = MEMBER_MERGE_REPOINT_PLAN.filter((spec) => spec.model === 'memberSubgroup');

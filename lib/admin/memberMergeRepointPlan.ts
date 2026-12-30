@@ -169,6 +169,13 @@ export const MEMBER_MERGE_REPOINT_PLAN: RepointSpec[] = [
   { model: 'messageThread', field: 'counselorUserId' },
   { model: 'messageThread', field: 'staffUserId' },
   { model: 'application', field: 'userId' },
+  // subjectUserId is a plain column, not a User FK, so the schema-coverage
+  // test would not notice it missing. persistGuardianConsent and the public
+  // questionnaire write the live member that pointer names. Leaving it on the
+  // merged-away account records consent and eligibility on a soft-deleted
+  // identity, and the survivor stays blocked from a Coursera seat. createdById
+  // is who minted the link (staff) and must not move.
+  { model: 'tokenizedLink', field: 'subjectUserId' },
   { model: 'learningProgress', field: 'userId', uniqueWith: ['pathwayId'], stranded: { noun: 'progress on a learning pathway', plural: 'learning pathways with progress', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'completed', kind: 'boolean' }, { column: 'progress', kind: 'number' }], copy: ['completed', 'progress'] } },
   { model: 'userCertification', field: 'userId', uniqueWith: ['certName'], stranded: { noun: 'a certification', plural: 'certifications', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'status', kind: 'rank', order: ['rejected', 'pending', 'approved'] }, { column: 'earnedAt', kind: 'date' }], copy: ['status', 'earnedAt', 'proofUrl', 'submittedAt', 'reviewedAt', 'reviewedById'] } },
   { model: 'readinessChecklist', field: 'userId', uniqueWith: ['itemKey'], stranded: { noun: 'a completed readiness item', plural: 'completed readiness items', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'completed', kind: 'boolean' }, { column: 'completedAt', kind: 'date' }], copy: ['completed', 'completedAt', 'completedBy', 'notes', 'valueText'] } },
@@ -287,7 +294,8 @@ export const USER_FK_NOT_REPOINTED: Record<string, string> = {
  * generic repoint loop, so absent from the plan on purpose.
  */
 export const USER_FK_HANDLED_ELSEWHERE: Record<string, string> = {
-  'profile.userId': 'uniqueMoves — moved only when the primary has none',
+  'profile.userId':
+    'uniqueMoves — moved when the primary has none; guardian consent fields lift onto an existing primary profile when only the duplicate has them',
   'memberPoints.userId': 'uniqueMoves, then the total is recomputed from the ledger',
   'counselor.userId': 'uniqueMoves',
   'mentor.userId': 'uniqueMoves',
