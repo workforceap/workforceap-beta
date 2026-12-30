@@ -1,7 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
-import { getSupabaseCookieOptions } from '@/lib/supabaseCookieOptions';
+import { getSupabaseCookieOptions, mergeSupabaseAuthCookieWrite } from '@/lib/supabaseCookieOptions';
 import { prisma } from '@/lib/db/prisma';
 import { normalizePostLoginRedirect, resolveRoleAwarePostLoginRedirect } from '@/lib/auth/postLoginRedirect';
 import { getSupabaseEnv } from '@/lib/supabase/env';
@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
           },
           setAll(cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) {
             cookiesToSet.forEach(({ name, value, options }) => {
-              cookieStore.set(name, value, (options ?? {}) as Record<string, unknown>);
+              cookieStore.set(name, value, mergeSupabaseAuthCookieWrite(value, options) as Record<string, unknown>);
             });
           },
         },

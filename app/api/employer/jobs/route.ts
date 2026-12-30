@@ -6,6 +6,7 @@ import { prisma } from '@/lib/db/prisma';
 import { sendJobSubmittedEmail } from '@/lib/email';
 import { buildEmployerJobCreateData, getRouteErrorDetails } from '@/lib/employer/jobCreate';
 import { z } from 'zod';
+import { optionalHttpUrl } from '@/lib/validation/httpUrl';
 import { captureApiError } from '@/lib/observability/captureApiError';
 import { trackEvent } from '@/lib/events/track';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
@@ -24,7 +25,7 @@ const jobCreateSchema = z.object({
   salaryMin: z.number().int().min(0).optional().nullable(),
   salaryMax: z.number().int().min(0).optional().nullable(),
   description: z.string().min(1).max(10000),
-  sourceUrl: z.string().url().optional().nullable(),
+  sourceUrl: optionalHttpUrl(2000),
   importProvider: z.string().max(100).optional().nullable(),
   importMethod: z.string().max(100).optional().nullable(),
   requirements: z.array(z.string().max(500)).max(50).default([]),

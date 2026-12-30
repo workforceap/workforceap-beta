@@ -19,6 +19,7 @@ vi.mock('@/lib/db/prisma', () => ({
     },
     weeklyRecap: {
       update: vi.fn(),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
   },
 }));
@@ -372,7 +373,7 @@ describe('GET /api/cron/weekly-recap', () => {
         skipReason: 'fixture_recipient',
         total: 1,
       });
-      expect(prisma.weeklyRecap.update).not.toHaveBeenCalled();
+      expect(prisma.weeklyRecap.updateMany).toHaveBeenCalled();
       expect(captureApiError).not.toHaveBeenCalled();
     });
 
@@ -387,7 +388,7 @@ describe('GET /api/cron/weekly-recap', () => {
           rateLimited: true,
           error: 'Too many requests. You can only make 10 requests per second.',
         });
-      vi.mocked(prisma.weeklyRecap.update).mockResolvedValue({} as any);
+      vi.mocked(prisma.weeklyRecap.updateMany).mockResolvedValue({ count: 1 } as any);
 
       const body = await (await runWeeklyRecap(
         makeRequest({ authorization: 'Bearer super-secret-cron-key' }),
@@ -401,7 +402,7 @@ describe('GET /api/cron/weekly-recap', () => {
         total: 2,
       });
       expect(sendWeeklyRecapEmail).toHaveBeenCalledTimes(2);
-      expect(prisma.weeklyRecap.update).toHaveBeenCalledTimes(1);
+      expect(prisma.weeklyRecap.updateMany).toHaveBeenCalled();
       expect(captureApiError).not.toHaveBeenCalled();
     });
 
@@ -423,9 +424,9 @@ describe('GET /api/cron/weekly-recap', () => {
       vi.mocked(sendWeeklyRecapEmail)
         .mockResolvedValueOnce({ ok: false, error: 'provider rejected delivery' })
         .mockResolvedValueOnce({ ok: true });
-      vi.mocked(prisma.weeklyRecap.update).mockImplementation((async ({ data }: any) => {
+      vi.mocked(prisma.weeklyRecap.updateMany).mockImplementation((async ({ data }: any) => {
         emailedAt = data.emailedAt;
-        return {} as any;
+        return { count: 1 } as any;
       }) as any);
 
       const request = () => makeRequest({ authorization: 'Bearer super-secret-cron-key' });
@@ -438,7 +439,7 @@ describe('GET /api/cron/weekly-recap', () => {
       expect(sendWeeklyRecapEmail).toHaveBeenCalledTimes(2);
       expect(vi.mocked(sendWeeklyRecapEmail).mock.calls[0][0].idempotencyKey)
         .toBe(vi.mocked(sendWeeklyRecapEmail).mock.calls[1][0].idempotencyKey);
-      expect(prisma.weeklyRecap.update).toHaveBeenCalledTimes(1);
+      expect(prisma.weeklyRecap.updateMany).toHaveBeenCalled();
       expect(emailedAt).toBeInstanceOf(Date);
       expect(prisma.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
         where: expect.objectContaining({
@@ -469,7 +470,7 @@ describe('GET /api/cron/weekly-recap', () => {
           return selectedMembers.map((member) => ({ userId: member.id, recapData, score: 72 })) as any;
         });
         vi.mocked(sendWeeklyRecapEmail).mockResolvedValue({ ok: true });
-        vi.mocked(prisma.weeklyRecap.update).mockResolvedValue({} as any);
+        vi.mocked(prisma.weeklyRecap.updateMany).mockResolvedValue({ count: 1 } as any);
 
         const pendingResult = runWeeklyRecap(
           makeRequest({ authorization: 'Bearer super-secret-cron-key' }),
@@ -486,7 +487,7 @@ describe('GET /api/cron/weekly-recap', () => {
         });
         expect(generateWeeklyRecaps).toHaveBeenCalledWith(members, expect.any(Date));
         expect(sendWeeklyRecapEmail).toHaveBeenCalledTimes(67);
-        expect(prisma.weeklyRecap.update).toHaveBeenCalledTimes(67);
+        expect(prisma.weeklyRecap.updateMany).toHaveBeenCalledTimes(67);
         const deadlines = vi.mocked(sendWeeklyRecapEmail).mock.calls.map(([params]) => params.deadlineAtMs);
         expect(new Set(deadlines)).toEqual(new Set([new Date('2026-09-11T00:00:00.000Z').getTime() + 270_000]));
         expect(body.sent + body.failed + body.skipped).toBe(body.total);

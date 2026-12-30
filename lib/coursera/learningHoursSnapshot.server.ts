@@ -134,7 +134,25 @@ export async function recordLearningHoursSnapshots(
     const prev = byKey.get(key);
     if (!prev || row.learningHours > prev.learningHours) byKey.set(key, row);
   }
-  const rows = [...byKey.values()];
+  const rows = [...byKey.values()].filter((row) => {
+    if (!Number.isFinite(row.learningHours) || row.learningHours < 0) {
+      console.warn('[coursera-hours] skipping invalid learning hours', {
+        userId: row.userId,
+        courseraCourseId: row.courseraCourseId,
+        hours: row.learningHours,
+      });
+      return false;
+    }
+    if (row.learningHours > 999_999.99) {
+      console.warn('[coursera-hours] skipping out-of-range learning hours', {
+        userId: row.userId,
+        courseraCourseId: row.courseraCourseId,
+        hours: row.learningHours,
+      });
+      return false;
+    }
+    return true;
+  });
   if (rows.length === 0) return 0;
   const snapshotDate = centralDateKey(capturedAt);
   let written = 0;

@@ -3,6 +3,7 @@ import { getUser } from '@/lib/auth/server';
 import { getEmployerForUser } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
 import { z } from 'zod';
+import { httpUrl, optionalHttpUrl } from '@/lib/validation/httpUrl';
 import {
   buildFallbackParsedJobFromScrape,
   normalizeImportedParsedJob,
@@ -27,8 +28,8 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
 
 const bulkSchema = z
   .object({
-    jobUrls: z.array(z.string().url()).max(15).optional(),
-    careersPageUrl: z.string().url().optional(),
+    jobUrls: z.array(httpUrl(2000)).max(15).optional(),
+    careersPageUrl: optionalHttpUrl(2000),
     careersPageRawText: z.string().min(80).max(200_000).optional(),
   })
   .refine((d) => (d.jobUrls?.length ?? 0) > 0 || d.careersPageUrl || d.careersPageRawText, {
@@ -280,7 +281,7 @@ async function parseSingleJobUrl(url: string): Promise<{ extracted: ParsedJob; p
     }
 
     if (listingsText.length >= 80 && !careersPageProcessed) {
-      const collected = await collectDraftInputsFromPageText(listingsText, { baseUrl: careersPageUrl });
+      const collected = await collectDraftInputsFromPageText(listingsText, { baseUrl: careersPageUrl ?? undefined });
       if (collected.handled) {
         const batch = collected.drafts.map((d) => jobDataFromImportedDraft(organizationId, ctx.employerId, d));
         created.push(...(await insertEmployerJobsBatch(organizationId, batch)));

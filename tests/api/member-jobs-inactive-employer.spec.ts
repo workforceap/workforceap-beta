@@ -150,6 +150,7 @@ function findAll(rows: Row[], args?: { where?: unknown; take?: number }): Row[] 
 
 // ─── Mocks ───
 
+vi.mock('@/lib/auth/requireMemberAiAccess', () => ({ denyUnlessMemberAiSelfServe: async () => null }));
 vi.mock('next/server', () => ({
   after: (fn: () => unknown) => {
     void fn;

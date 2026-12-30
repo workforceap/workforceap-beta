@@ -19,6 +19,7 @@ vi.mock('@/lib/db/prisma', () => ({
     },
     weeklyRecap: {
       update: vi.fn(),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
   },
 }));
@@ -107,8 +108,8 @@ describe('GET /api/cron/weekly-recap', () => {
     expect(await res.json()).toMatchObject({ sent: 1, failed: 0, total: 1 });
     expect(generateWeeklyRecaps).toHaveBeenCalledWith([fixtures[1]], expect.any(Date));
     expect(sendWeeklyRecapEmail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ to: 'active@example.test' }));
-    expect(prisma.weeklyRecap.update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      where: expect.objectContaining({ userId_weekStartDate: expect.objectContaining({ userId: 'opted-in' }) }),
+    expect(prisma.weeklyRecap.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: 'opted-in', emailedAt: null }),
     }));
   });
 

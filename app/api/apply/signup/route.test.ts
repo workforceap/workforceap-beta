@@ -103,8 +103,11 @@ vi.mock('@/lib/turnstile/verifyTurnstile', () => ({
 vi.mock('@/lib/db/prisma', () => {
   const tx = {
     $queryRaw: vi.fn(async (query: { values: unknown[] }) => {
-      state.screeningLocks.push(query);
-      return [{ id: query.values[0] }];
+      // Partner seat lock binds one id; screening evidence locks bind more.
+      if (!query?.values || query.values.length !== 1) {
+        state.screeningLocks.push(query);
+      }
+      return [{ id: query?.values?.[0] }];
     }),
     user: {
       updateMany: vi.fn(async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
@@ -285,6 +288,7 @@ vi.mock('next/headers', () => ({
 }));
 
 vi.mock('@/lib/supabaseCookieOptions', () => ({
+  mergeSupabaseAuthCookieWrite: (_value: string, options?: Record<string, unknown>) => options ?? {},
   getSupabaseCookieOptions: vi.fn(() => ({})),
 }));
 

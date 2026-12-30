@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
+import { denyUnlessMemberAiSelfServe } from '@/lib/auth/requireMemberAiAccess';
 import { ensureUserInDb } from '@/lib/auth/ensureUser';
 import { chatCompletion } from '@/lib/ai/groq';
 import { ifAiUnconfigured } from '@/lib/ai/aiUnavailableResponse';
@@ -80,6 +81,8 @@ Output format (JSON only):
   try {
     const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const denied = await denyUnlessMemberAiSelfServe(user.id);
+    if (denied) return denied;
     const unconfigured = ifAiUnconfigured();
     if (unconfigured) return unconfigured;
   

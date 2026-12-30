@@ -3,6 +3,7 @@ import { getUser } from '@/lib/auth/server';
 import { prisma } from '@/lib/db/prisma';
 import { sendNewJobApplicationEmail } from '@/lib/email';
 import { z } from 'zod';
+import { optionalHttpUrl } from '@/lib/validation/httpUrl';
 import { trackEvent } from '@/lib/events/track';
 import { syncCuratedJobToTracker } from '@/lib/jobs/syncCuratedJobToTracker';
 import { ACTIVE_EMPLOYER_JOB_WHERE } from '@/lib/jobs/memberVisibleJob';
@@ -23,7 +24,7 @@ const RESUME_BUCKET = 'member-resumes';
 
 const applySchema = z.object({
   coverLetter: z.string().max(5000).optional(),
-  resumeUrl: z.string().url().optional(),
+  resumeUrl: optionalHttpUrl(2000),
   shareProfile: z.boolean(),
   shareResume: z.boolean().optional(),
 });

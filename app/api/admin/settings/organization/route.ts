@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { optionalHttpUrl } from '@/lib/validation/httpUrl';
 import { getUser } from '@/lib/auth/server';
 import { isAdmin } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
@@ -16,7 +17,7 @@ const hexColor = z
   .nullable();
 
 const patchSchema = z.object({
-  overviewVideoUrl: z.string().url().max(2000).optional().nullable(),
+  overviewVideoUrl: optionalHttpUrl(2000),
   name: z.string().min(1).max(200).optional(),
   primaryColor: hexColor,
 });async function _GET() {

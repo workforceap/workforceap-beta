@@ -6,6 +6,7 @@ import { prisma } from '@/lib/db/prisma';
 import { withTenantScope, crossTenantOK } from '@/lib/tenant/withTenantScope';
 import { resolveOrgFromRequest } from '@/lib/tenant/resolveOrgFromRequest';
 import { z } from 'zod';
+import { optionalHttpUrl } from '@/lib/validation/httpUrl';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { auditLog } from '@/lib/audit';
@@ -39,7 +40,7 @@ import { auditLog } from '@/lib/audit';
 const employerSchema = z.object({
   userId: z.string().uuid(),
   companyName: z.string().min(1).max(200),
-  companyWebsite: z.string().url().optional().nullable(),
+  companyWebsite: optionalHttpUrl(2000),
   companyDescription: z.string().min(1).optional().nullable(),
   contactName: z.string().min(1).max(200),
   contactEmail: z.string().email(),

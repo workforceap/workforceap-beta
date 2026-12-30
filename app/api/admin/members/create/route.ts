@@ -23,6 +23,7 @@ import { ensureSelfServeCounselorAssigned } from '@/lib/counselor/autoAssign';
 import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
+import { EXACT_EMAIL_CANDIDATE_LIMIT, pickExactEmailMatch } from '@/lib/db/exactEmailMatch';
 import { crossTenantOK } from '@/lib/tenant/withTenantScope';
 import { classifyFailedAdminMemberProvision } from '@/lib/admin/memberCreateAuthCleanup';
 
@@ -135,9 +136,14 @@ const ETHNICITY_OPTIONS = [
     // Email is globally unique across tenants, so this read is cross-tenant.
     // Inviting an email that already has a member row would hand back that
     // account's Auth id and make a later rollback delete someone else's login.
-    const existingByEmail = await crossTenantOK(() =>
-      prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } }),
+    const existingCandidates = await crossTenantOK(() =>
+      prisma.user.findMany({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        select: { id: true, email: true },
+        take: EXACT_EMAIL_CANDIDATE_LIMIT,
+      }),
     );
+    const existingByEmail = pickExactEmailMatch(existingCandidates, email);
     if (existingByEmail) {
       return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR }, { status: 400 });
     }

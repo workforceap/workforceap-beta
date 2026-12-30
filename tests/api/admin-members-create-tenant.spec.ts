@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   subgroupFindFirst: vi.fn(),
   userCreate: vi.fn(),
   userFindFirst: vi.fn(),
+  userFindMany: vi.fn(),
   userFindUnique: vi.fn(),
   profileCreate: vi.fn(),
   profileFindUnique: vi.fn(),
@@ -66,7 +67,7 @@ vi.mock('@/lib/db/prisma', () => {
   const tx = {
     partner: { findFirst: mocks.partnerFindFirst },
     subgroup: { findFirst: mocks.subgroupFindFirst },
-    user: { create: mocks.userCreate, findFirst: mocks.userFindFirst, findUnique: mocks.userFindUnique },
+    user: { create: mocks.userCreate, findFirst: mocks.userFindFirst, findMany: mocks.userFindMany, findUnique: mocks.userFindUnique },
     profile: { create: mocks.profileCreate, findUnique: mocks.profileFindUnique },
     courseEnrollment: { findFirst: mocks.enrollmentFindFirst },
     partnerReferral: { create: mocks.partnerReferralCreate },
@@ -145,6 +146,7 @@ beforeEach(() => {
   mocks.subgroupFindFirst.mockResolvedValue({ id: SUBGROUP });
   mocks.userCreate.mockResolvedValue({ id: AUTH_ID });
   mocks.userFindFirst.mockResolvedValue(null);
+  mocks.userFindMany.mockResolvedValue([]);
   mocks.userFindUnique.mockResolvedValue(null);
   mocks.profileFindUnique.mockResolvedValue(null);
   mocks.enrollmentFindFirst.mockResolvedValue(null);
@@ -321,13 +323,14 @@ describe('POST /api/admin/members/create', () => {
   });
 
   it('returns 400 before inviting when a member row already holds the email (any case)', async () => {
-    mocks.userFindFirst.mockResolvedValue({ id: 'existing-user' });
+    mocks.userFindMany.mockResolvedValue([{ id: 'existing-user', email: 'pat@example.test' }]);
     const res = await POST(req());
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: 'An account with this email already exists.' });
-    expect(mocks.userFindFirst).toHaveBeenCalledWith({
+    expect(mocks.userFindMany).toHaveBeenCalledWith({
       where: { email: { equals: 'pat@example.test', mode: 'insensitive' } },
-      select: { id: true },
+      select: { id: true, email: true },
+      take: 25,
     });
     expect(mocks.inviteUserByEmail).not.toHaveBeenCalled();
     expect(mocks.createUser).not.toHaveBeenCalled();

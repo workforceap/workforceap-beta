@@ -6,6 +6,7 @@ import { prisma } from '@/lib/db/prisma';
 import { withTenantScope, crossTenantOK } from '@/lib/tenant/withTenantScope';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { z } from 'zod';
+import { optionalHttpUrl } from '@/lib/validation/httpUrl';
 import { syncPartnerProgramCatalog } from '@/lib/partner/syncProgramCatalog';
 import {
   sponsorshipStampFields,
@@ -57,7 +58,7 @@ const patchSchema = z.object({
   contactPhone: z.string().max(50).optional().nullable(),
   active: z.boolean().optional(),
   notes: z.string().max(5000).optional().nullable(),
-  logoUrl: z.string().url().max(2048).optional().nullable(),
+  logoUrl: optionalHttpUrl(2048),
   brandColor: z
     .string()
     .regex(/^#[0-9A-Fa-f]{6}$/, 'Brand color must be a 6-digit hex (e.g. #1E3A8A)')

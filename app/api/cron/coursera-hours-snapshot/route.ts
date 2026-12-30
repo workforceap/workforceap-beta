@@ -35,7 +35,7 @@ async function handle(_request: Request) {
     // run, not a quiet one. Some but not all written is reported and stays 200.
     const wroteNothing = result.readingsToWrite > 0 && result.snapshotsWritten === 0;
     const wroteSome = result.snapshotsWritten > 0 && result.snapshotsWritten < result.readingsToWrite;
-    const failed = wroteNothing || (result.programs > 0 && result.programErrors === result.programs);
+    const failed = wroteNothing || result.programErrors > 0;
     if (wroteNothing || wroteSome) {
       captureApiError(
         new Error(

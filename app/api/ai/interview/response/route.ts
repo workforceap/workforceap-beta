@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
+import { denyUnlessMemberAiSelfServe } from '@/lib/auth/requireMemberAiAccess';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
 import { chatCompletion } from '@/lib/ai/groq';
 import { ifAiUnconfigured } from '@/lib/ai/aiUnavailableResponse';
@@ -19,6 +20,8 @@ async function _POST(request: Request) {
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    const denied = await denyUnlessMemberAiSelfServe(user.id);
+    if (denied) return denied;
 
     const unconfigured = ifAiUnconfigured();
     if (unconfigured) return unconfigured;

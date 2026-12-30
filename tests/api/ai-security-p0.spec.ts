@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   groqCreate: vi.fn(),
 }));
 
+vi.mock('@/lib/auth/requireMemberAiAccess', () => ({ denyUnlessMemberAiSelfServe: async () => null }));
 vi.mock('next/server', () => ({
   NextResponse: {
     json: (body: unknown, init?: ResponseInit) =>

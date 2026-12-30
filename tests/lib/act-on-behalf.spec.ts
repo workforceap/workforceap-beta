@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   superAdmin: vi.fn(),
   admin: vi.fn(),
   adminInOrg: vi.fn(),
+  profileRole: vi.fn(),
   assurance: vi.fn(),
   trust: vi.fn(),
   cookieGet: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock('@/lib/auth/roles', () => ({
   isSuperAdmin: mocks.superAdmin,
   isAdmin: mocks.admin,
   isAdminInOrg: mocks.adminInOrg,
+  getProfileRole: mocks.profileRole,
 }));
 
 vi.mock('@/lib/auth/server', () => ({
@@ -58,6 +60,7 @@ beforeEach(() => {
   mocks.findAssignment.mockResolvedValue(null);
   mocks.superAdmin.mockResolvedValue(false);
   mocks.admin.mockResolvedValue(false);
+  mocks.profileRole.mockResolvedValue('member');
   mocks.adminInOrg.mockResolvedValue(false);
   mocks.assurance.mockResolvedValue({ data: { currentLevel: 'aal1', nextLevel: 'aal2' }, error: null });
   mocks.trust.mockResolvedValue(false);
@@ -77,6 +80,12 @@ describe('resolveActOnBehalf', () => {
     });
     expect(mocks.superAdmin).not.toHaveBeenCalled();
     expect(mocks.findAssignment).not.toHaveBeenCalled();
+  });
+
+  it('forbids a non-member from running a member AI tool on themselves', async () => {
+    mocks.profileRole.mockResolvedValue('counselor');
+    const result = await resolveActOnBehalf(ACTOR, undefined);
+    expect(result).toEqual({ ok: false, status: 403, error: 'Member access required' });
   });
 
   it('returns 404 for a missing or deleted subject before checking authority', async () => {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { optionalHttpUrl } from '@/lib/validation/httpUrl';
 import { getUser } from '@/lib/auth/server';
 import { isAdmin } from '@/lib/auth/roles';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
@@ -31,7 +32,7 @@ const catalogRowSchema = z.object({
   description: z.string().max(20_000).optional().nullable(),
   category: z.string().min(1).max(100),
   deliveryType: z.enum(['external_lms', 'youtube', 'in_person', 'virtual', 'internal']),
-  deliveryUrl: z.string().url().max(2000).optional().nullable(),
+  deliveryUrl: optionalHttpUrl(2000),
   deliveryDetails: z.string().max(20_000).optional().nullable(),
   certifications: z.array(z.string().max(200)).optional().default([]),
   duration: z.string().max(100).optional().nullable(),

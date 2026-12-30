@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { optionalHttpUrl } from '@/lib/validation/httpUrl';
 import { getUser } from '@/lib/auth/server';
 import { getEmployerForUser } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
@@ -17,7 +18,7 @@ const createSchema = z.object({
     .max(32)
     .optional()
     .nullable(),
-  mouUrl: z.string().url().max(2000).optional().nullable().or(z.literal('')),
+  mouUrl: optionalHttpUrl(2000),
   notes: z.string().max(4000).optional().nullable(),
 });async function _GET() {
   try {

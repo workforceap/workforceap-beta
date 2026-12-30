@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
+import { denyUnlessMemberAiSelfServe } from '@/lib/auth/requireMemberAiAccess';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
 import {
   prepareResumeUpload,
@@ -10,6 +11,8 @@ export async function POST(request: Request) {
   try {
     const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const denied = await denyUnlessMemberAiSelfServe(user.id);
+    if (denied) return denied;
   
     const { success } = await checkAIToolRateLimit(user.id);
     if (!success) return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });

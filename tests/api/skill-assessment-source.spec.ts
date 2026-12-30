@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   create: vi.fn(), mappings: vi.fn(), trackEvent: vi.fn(), getUser: vi.fn(),
   ensureUserInDb: vi.fn(), saveAIToolResult: vi.fn(),
 }));
+vi.mock('@/lib/auth/requireMemberAiAccess', () => ({ denyUnlessMemberAiSelfServe: async () => null }));
 vi.mock('@/lib/db/withRequestGuc', () => ({ withApiGuc: (handler: unknown) => handler }));
 vi.mock('@/lib/auth/server', () => ({ getUser: h.getUser }));
 vi.mock('@/lib/auth/ensureUser', () => ({ ensureUserInDb: h.ensureUserInDb }));
