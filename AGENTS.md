@@ -5,6 +5,10 @@
 - Cut taglines, helper text and secondary labels. If a screen needs them to make sense, fix the layout.
 - Make the best decision that will elevate all three: the user experience (UX), developer experience (DX), and agent experience (AX) always, without breaking anything.
 
+## Software factory
+
+Read [docs/SOFTWARE_FACTORY.md](docs/SOFTWARE_FACTORY.md) and [brain/index.md](brain/index.md) before a non-trivial change. The wrong way should fail `npm run lint`. Before a PR is done, follow [.cursor/skills/verify/SKILL.md](.cursor/skills/verify/SKILL.md): show the check failing, show it passing, and record the user flow with `node scripts/control-app.mjs`. Explain an unfamiliar area with the `how` skill before editing it.
+
 ## Coordinated feature delivery
 
 Read [the agent delivery contract](docs/AGENT-DELIVERY.md) before assigning,

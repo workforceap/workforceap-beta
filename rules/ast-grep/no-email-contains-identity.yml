@@ -1,0 +1,27 @@
+id: no-email-contains-identity
+language: TypeScript
+severity: error
+message: Do not match an identity with email contains. Prisma compiles it to ILIKE (#2267, #2320, #2729). Use equals with mode insensitive, or resolveUserIdByCourseraEmail.
+rule:
+  pattern: "email: { contains: $VALUE, $$$REST }"
+files:
+  - app/**/*.ts
+  - app/**/*.tsx
+  - lib/**/*.ts
+ignores:
+  - lib/admin/directorySearch.ts
+  - lib/admin/memberOnlyWhere.ts
+  - lib/coursera/progressQueries.ts
+  - lib/cron/operationalQueue.ts
+  - lib/retention/cleanup.ts
+  - app/admin/audit-logs/page.tsx
+  - app/admin/users/deleted/page.tsx
+  - app/api/employer/applications/route.ts
+  - app/api/admin/members/route.ts
+  - app/api/admin/messages/threads/route.ts
+  - app/api/admin/partners/export/route.ts
+  - app/api/admin/employers/export/route.ts
+  - app/api/admin/search/route.ts
+  - app/api/admin/users/free-deleted-emails/route.ts
+  - "**/*.test.ts"
+  - "**/*.spec.ts"

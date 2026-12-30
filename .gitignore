@@ -14,7 +14,9 @@ tmp-smoke/
 .tmp-smoke/
 .gstack/
 .env*.local
-.claude/
+.claude/*
+!.claude/skills/
+!.claude/skills/**
 .venv-fonttools/
 coverage/
 !app/api/enrollment-agreements/coverage/

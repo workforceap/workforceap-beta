@@ -1,0 +1,74 @@
+{
+  "flows": [
+    {
+      "id": "public-home",
+      "title": "Public entry",
+      "path": "/en/login",
+      "auth": false,
+      "proves": "A signed-out visitor reaches a Next page. The marketing home is an Astro build and is outside this Next-only proof."
+    },
+    {
+      "id": "programs",
+      "title": "Apply, standing in for the public catalog",
+      "path": "/en/apply",
+      "auth": false,
+      "proves": "A public Next journey opens. /en/programs is served by the Astro marketing build, which this local Next server does not include."
+    },
+    {
+      "id": "program-comparison",
+      "title": "Sign-in, used when comparison needs the marketing build",
+      "path": "/en/login",
+      "auth": false,
+      "proves": "The Next app answers. Program comparison lives on the Astro marketing surface."
+    },
+    {
+      "id": "member-sign-in",
+      "title": "Member sign-in",
+      "path": "/en/login",
+      "auth": false,
+      "proves": "The sign-in form is reachable."
+    },
+    {
+      "id": "member-home",
+      "title": "Member home",
+      "path": "/dashboard",
+      "auth": true,
+      "proves": "A signed-in member reaches the dashboard, or a signed-out visitor is sent to login."
+    },
+    {
+      "id": "staff-admin",
+      "title": "Staff admin",
+      "path": "/admin",
+      "auth": true,
+      "proves": "Staff admin is gated. A signed-in admin session is required for the queue itself."
+    },
+    {
+      "id": "employer-sign-in",
+      "title": "Employer portal",
+      "path": "/employer",
+      "auth": true,
+      "proves": "The employer portal is gated behind sign-in."
+    },
+    {
+      "id": "ai-tools",
+      "title": "AI Career Tools",
+      "path": "/dashboard/ai-tools",
+      "auth": true,
+      "proves": "AI Career Tools stay behind the member session."
+    },
+    {
+      "id": "coursera-hours",
+      "title": "Coursera learning",
+      "path": "/dashboard/coursera",
+      "auth": true,
+      "proves": "Coursera learning hours stay behind the member session."
+    },
+    {
+      "id": "apply",
+      "title": "Apply",
+      "path": "/en/apply",
+      "auth": false,
+      "proves": "The public application flow opens."
+    }
+  ]
+}

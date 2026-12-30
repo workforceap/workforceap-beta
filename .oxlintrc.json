@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript"],
+  "rules": {
+    "no-debugger": "error",
+    "no-eval": "error",
+    "no-new-func": "error"
+  },
+  "ignorePatterns": [
+    ".next/**",
+    "marketing/**",
+    "public/**",
+    "node_modules/**",
+    "assets/game-lab/vendor/**",
+    "coverage/**",
+    ".cursor/**",
+    ".claude/**"
+  ]
+}
