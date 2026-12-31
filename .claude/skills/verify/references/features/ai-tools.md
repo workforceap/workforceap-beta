@@ -19,3 +19,5 @@ Signed out: login gate. Signed in: the tools hub.
 ## Gotchas
 
 Opening the hub does not start a microphone or model call.
+
+Self-serve role checks and act-on-behalf are in [member-ai-tools](member-ai-tools.md).
