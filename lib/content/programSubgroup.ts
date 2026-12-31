@@ -20,6 +20,69 @@ export type ProgramSubgroup = {
   description: string;
 };
 
+export const PROGRAM_SUBGROUPS: ProgramSubgroup[] = [
+  {
+    id: 'digital-literacy',
+    label: 'Digital Literacy',
+    shortLabel: 'Digital Literacy',
+    description: 'Foundational digital skills and confidence for today’s workplace.',
+  },
+  {
+    id: 'it-support',
+    label: 'IT Support',
+    shortLabel: 'IT Support',
+    description: 'Help desk, hardware, and core IT pathways.',
+  },
+  {
+    id: 'database',
+    label: 'Database & Data Platforms',
+    shortLabel: 'Database',
+    description: 'Data storage, analytics, and data-centric roles.',
+  },
+  {
+    id: 'programming',
+    label: 'Programming & Software',
+    shortLabel: 'Programming',
+    description: 'Software development, automation, and engineering tracks.',
+  },
+  {
+    id: 'web-programming',
+    label: 'Web & Front End',
+    shortLabel: 'Web',
+    description: 'Web technologies, UX, and product-facing builds.',
+  },
+  {
+    id: 'leadership',
+    label: 'Leadership, Business, & Marketing',
+    shortLabel: 'Leadership',
+    description: 'Project management, marketing, UX, and business skills.',
+  },
+  {
+    id: 'medical',
+    label: 'Medical & Health IT',
+    shortLabel: 'Medical',
+    description: 'Healthcare information and coding pathways.',
+  },
+  {
+    id: 'manufacturing-logistics',
+    label: 'Manufacturing & Logistics',
+    shortLabel: 'Mfg & Logistics',
+    description: 'Production, supply chain, and technician credentials.',
+  },
+  {
+    id: 'construction',
+    label: 'Construction & Trades',
+    shortLabel: 'Construction',
+    description: 'Safety, trades readiness, and construction fundamentals.',
+  },
+  {
+    id: 'other',
+    label: 'Other',
+    shortLabel: 'Other',
+    description: 'Additional tracks.',
+  },
+];
+
 const SUBGROUP_ORDER: ProgramSubgroupId[] = [
   'digital-literacy',
   'it-support',

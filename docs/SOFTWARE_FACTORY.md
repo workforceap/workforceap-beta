@@ -39,7 +39,7 @@ Each new failure names the helper or equality check to use instead.
   - `lib/member/loadProgramCourses.ts` — `tests/portal-audit-five-role.test.ts` reads the file; no runtime import.
   - `components/portal/MobileProfileSkillsResume.tsx` and `components/portal/ResumeMobileResumeTools.tsx` — resume upload contract tests read both files; no runtime import.
   - `components/portal/kit/AppShellSidebar.tsx` — documented in `docs/KIT_GUIDE.md`; no runtime import.
-- Deleted 96 unused exported values and 28 unused exported types whose names appear only at the declaration. Marketing still imports `DIGITAL_LITERACY_DESCRIPTION` from `shared/digitalLiteracyPathway.ts`, so that export stayed. Test-only hooks (`*ForTesting`, `*ForTests`) stayed.
+- Deleted 95 unused exported values and 28 unused exported types whose names appear only at the declaration. Marketing still imports `DIGITAL_LITERACY_DESCRIPTION` from `shared/digitalLiteracyPathway.ts`, so that export stayed. `PROGRAM_SUBGROUPS` stayed because `lib/content/programSubgroup.ts` is a locked product-stake file. Test-only hooks (`*ForTesting`, `*ForTests`) stayed.
 - Unused exports whose implementation is still used in the defining module stayed exported. Un-exporting 400+ symbols is a later pass.
 - oxlint correctness on `app lib components hooks`: 512 findings before this round (450 `no-unused-vars`, 42 `no-useless-escape`, 12 `no-control-regex`, 7 `no-constant-binary-expression`, 1 `no-unsafe-optional-chaining`). After: 34 warnings, 0 errors. Enabled as errors: correctness category, including `no-unused-vars`, `no-constant-binary-expression`, and `no-unsafe-optional-chaining`. Left as warnings: `no-useless-escape` 22, `no-control-regex` 12.
 - Duplicate helpers found, not refactored in this PR:
