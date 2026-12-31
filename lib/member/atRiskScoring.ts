@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { memberReportedFactors } from '@/lib/member/counselorEscalation';
@@ -616,14 +617,40 @@ export async function persistAtRiskAlert(score: AtRiskScore): Promise<void> {
       });
     }
   } else {
-    await prisma.atRiskAlert.create({
-      data: {
-        userId: score.userId,
-        score: score.score,
-        factors: score.factors as any,
-        status: 'open',
-      },
-    });
+    try {
+      await prisma.atRiskAlert.create({
+        data: {
+          userId: score.userId,
+          score: score.score,
+          factors: score.factors as any,
+          status: 'open',
+        },
+      });
+    } catch (error) {
+      // Concurrent cron runs can both miss the open alert. The partial unique
+      // index turns the loser into an update of the winner's row.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
+        throw error;
+      }
+      const raced = await prisma.atRiskAlert.findFirst({
+        where: {
+          userId: score.userId,
+          status: { in: ['open', 'acknowledged'] },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!raced) throw error;
+      if (Math.abs(raced.score - score.score) > 10) {
+        await prisma.atRiskAlert.update({
+          where: { id: raced.id },
+          data: {
+            score: score.score,
+            factors: score.factors as any,
+            updatedAt: new Date(),
+          },
+        });
+      }
+    }
   }
 }
 

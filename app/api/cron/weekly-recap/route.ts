@@ -92,6 +92,15 @@ async function handle(_request: Request) {
         break;
       }
 
+      const claimed = await prisma.weeklyRecap.updateMany({
+        where: { userId: member.id, weekStartDate: weekStart, emailedAt: null },
+        data: { emailedAt: new Date() },
+      });
+      if (claimed.count === 0) {
+        skipped++;
+        continue;
+      }
+
       const result = await sendWeeklyRecapEmail({
         to: member.email,
         fullName: member.fullName ?? member.email,
@@ -106,6 +115,10 @@ async function handle(_request: Request) {
       // making the metric meaningless and hiding deliverability
       // regressions from the cron dashboard.
       if (result?.ok === false) {
+        await prisma.weeklyRecap.updateMany({
+          where: { userId: member.id, weekStartDate: weekStart },
+          data: { emailedAt: null },
+        });
         if (result.skipped) {
           skipped++;
           skipReason = result.error === 'suppressed_recipient' ? 'suppressed_recipient' : 'fixture_recipient';
@@ -125,14 +138,14 @@ async function handle(_request: Request) {
         });
         failed++;
       } else {
-        await prisma.weeklyRecap.update({
-          where: { userId_weekStartDate: { userId: member.id, weekStartDate: weekStart } },
-          data: { emailedAt: new Date() },
-        });
         // Do not set openedAt here — that field means the member opened the recap in the portal.
         sent++;
       }
     } catch (e) {
+      await prisma.weeklyRecap.updateMany({
+        where: { userId: member.id, weekStartDate: weekStart },
+        data: { emailedAt: null },
+      }).catch(() => undefined);
       captureApiError(e, { route: 'cron/weekly-recap', extra: { userId: member.id } });
       failed++;
     }

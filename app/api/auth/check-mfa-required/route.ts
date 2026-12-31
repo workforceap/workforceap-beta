@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
-import { getSupabaseCookieOptions } from '@/lib/supabaseCookieOptions';
+import { getSupabaseCookieOptions, mergeSupabaseAuthCookieWrite } from '@/lib/supabaseCookieOptions';
 import { cookies } from 'next/headers';
 import { getAdminMfaTrustCookieName, verifyAdminMfaTrustToken } from '@/lib/auth/mfaTrust';
 import { prisma } from '@/lib/db/prisma';
@@ -58,7 +58,7 @@ export const GET = withApiGuc(async (request: Request) => {
         getAll() { return cookieStore.getAll(); },
         setAll(cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) {
           cookiesToSet.forEach(({ name, value, options }) => {
-            cookieStore.set(name, value, options as Parameters<typeof cookieStore.set>[2]);
+            cookieStore.set(name, value, mergeSupabaseAuthCookieWrite(value, options) as Parameters<typeof cookieStore.set>[2]);
           });
         },
       },

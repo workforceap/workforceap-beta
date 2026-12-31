@@ -36,6 +36,7 @@ vi.mock('@supabase/ssr', () => ({
 }));
 
 vi.mock('@/lib/supabaseCookieOptions', () => ({
+  mergeSupabaseAuthCookieWrite: (_value: string, options?: Record<string, unknown>) => options ?? {},
   getSupabaseCookieOptions: vi.fn(() => ({})),
 }));
 

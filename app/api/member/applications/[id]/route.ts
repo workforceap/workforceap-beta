@@ -5,6 +5,7 @@ import { prisma } from '@/lib/db/prisma';
 import { awardPoints } from '@/lib/member/points';
 import { recordApplicationStatusChange } from '@/lib/member/applicationStatusEvent';
 import { z } from 'zod';
+import { optionalHttpUrl } from '@/lib/validation/httpUrl';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { auditLog } from '@/lib/audit';
@@ -16,7 +17,7 @@ const updateSchema = z.object({
   status: z.enum(['SAVED', 'APPLIED', 'PHONE_SCREEN', 'INTERVIEWING', 'OFFER', 'ACCEPTED', 'REJECTED']).optional(),
   appliedAt: z.string().optional().nullable(),
   notes: z.string().max(2000).optional().nullable(),
-  url: z.string().url().optional().nullable().or(z.literal('')),
+  url: optionalHttpUrl(2000),
 });async function _PATCH(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }

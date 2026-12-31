@@ -3,6 +3,7 @@ import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getUser } from '@/lib/auth/server';
+import { denyUnlessMemberAiSelfServe } from '@/lib/auth/requireMemberAiAccess';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
 
 /**
@@ -390,6 +391,8 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const denied = await denyUnlessMemberAiSelfServe(user.id);
+    if (denied) return denied;
 
     // PDF rendering is CPU/memory heavy. Meter it in its own bucket so exports
     // never spend the member's AI tool quota; a limiter error fails closed.

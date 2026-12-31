@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
+import { denyUnlessMemberAiSelfServe } from '@/lib/auth/requireMemberAiAccess';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
 import {
   ElevenLabsApiError,
@@ -22,6 +23,8 @@ export async function POST(req: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    const denied = await denyUnlessMemberAiSelfServe(user.id);
+    if (denied) return denied;
 
     const { success: withinLimit } = await checkAIToolRateLimit(user.id);
     if (!withinLimit) {

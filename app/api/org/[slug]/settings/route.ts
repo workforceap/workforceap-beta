@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { optionalHttpUrl } from '@/lib/validation/httpUrl';
 import { prisma } from '@/lib/db/prisma';
 import { resolveSupabasePublicAssetUrl } from '@/lib/storage/publicAssetUrl';
 import { clearOrganizationBrandingCache } from '@/lib/tenant/organizationBranding';
@@ -20,7 +21,7 @@ const settingsSchema = z.object({
   accentColor: hexColor,
   logo: z.string().max(2000).optional().nullable(),
   customDomain: z.string().max(253).optional().nullable(),
-  overviewVideoUrl: z.string().url().max(2000).optional().nullable(),
+  overviewVideoUrl: optionalHttpUrl(2000),
 });async function _GET(
   _request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }

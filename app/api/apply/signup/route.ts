@@ -8,7 +8,7 @@ import { WEAK_PASSWORD_MESSAGE, WEAK_PASSWORD_REASON, isWeakPasswordError } from
 import type { SignupErrorReason } from '@/lib/apply/signupErrorReason';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
-import { getSupabaseCookieOptions } from '@/lib/supabaseCookieOptions';
+import { getSupabaseCookieOptions, mergeSupabaseAuthCookieWrite } from '@/lib/supabaseCookieOptions';
 import { prisma } from '@/lib/db/prisma';
 import { getProgramBySlug } from '@/lib/content/programs';
 import { activeCurriculumVersion } from '@/lib/member/curriculumAssignment';
@@ -503,7 +503,7 @@ export const POST = withApiGuc(async (request: NextRequest) => {
         },
         setAll(cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) {
           cookiesToSet.forEach(({ name, value, options }) => {
-            cookieStore.set(name, value, (options ?? {}) as Record<string, unknown>);
+            cookieStore.set(name, value, mergeSupabaseAuthCookieWrite(value, options) as Record<string, unknown>);
           });
         },
       },
@@ -635,6 +635,9 @@ export const POST = withApiGuc(async (request: NextRequest) => {
         // this signup does not count itself against the cap.
         let stampSponsorship = false;
         if (sponsorPartner && !curriculumAssignmentPending) {
+          // Serialize seat claims for this partner so two concurrent signups
+          // cannot both observe the last remaining seat.
+          await tx.$queryRaw`SELECT id FROM partners WHERE id = ${sponsorPartner.id} FOR UPDATE`;
           // Scoped to the sponsorship WINDOW, not lifetime: `sponsoredByPartnerId`
           // is never cleared, so an unscoped count would still read last term's
           // total after a rollover and leave every new student unfunded.

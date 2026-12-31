@@ -73,10 +73,15 @@ export function centralDateKey(at: Date): string {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
+/** `numeric(8,2)` max: six digits before the decimal, two after. */
+export const LEARNING_HOURS_NUMERIC_MAX = 999_999.99;
+
 /**
  * Pick the cumulative hours from a Coursera gradebook row. Prefers the exact
  * `totalLearningHours`, falls back to `approxTotalLearningHrs`. Returns null
  * when neither is a finite, non-negative number, so callers skip the write.
+ * Values that do not fit `numeric(8,2)` are skipped so one bad row cannot
+ * fail the whole snapshot.
  */
 export function pickGradebookLearningHours(row: {
   totalLearningHours?: unknown;
@@ -84,7 +89,13 @@ export function pickGradebookLearningHours(row: {
 }): number | null {
   for (const value of [row.totalLearningHours, row.approxTotalLearningHrs]) {
     const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
-    if (typeof n === 'number' && Number.isFinite(n) && n >= 0) return n;
+    if (typeof n === 'number' && Number.isFinite(n) && n >= 0) {
+      if (n > LEARNING_HOURS_NUMERIC_MAX) {
+        console.warn('[coursera-hours] skipping out-of-range learning hours', { hours: n });
+        return null;
+      }
+      return n;
+    }
   }
   return null;
 }

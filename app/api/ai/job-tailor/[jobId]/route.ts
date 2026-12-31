@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
+import { denyUnlessMemberAiSelfServe } from '@/lib/auth/requireMemberAiAccess';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { prisma } from '@/lib/db/prisma';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
@@ -24,6 +25,8 @@ export const POST = withApiGuc(
     try {
       const user = await getUser();
       if (!user) return fail('Unauthorized', 401);
+      const denied = await denyUnlessMemberAiSelfServe(user.id);
+      if (denied) return denied;
 
       const unconfigured = ifAiUnconfigured();
       if (unconfigured) {

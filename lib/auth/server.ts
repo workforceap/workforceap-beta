@@ -2,7 +2,7 @@ import { cache } from 'react';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { unstable_rethrow } from 'next/navigation';
-import { getSupabaseCookieOptions, SESSION_ONLY_COOKIE } from '@/lib/supabaseCookieOptions';
+import { getSupabaseCookieOptions, mergeSupabaseAuthCookieWrite, SESSION_ONLY_COOKIE } from '@/lib/supabaseCookieOptions';
 import { readAuthWithRetry, reportAuthReadFailure } from './authRead';
 import { hasSupabaseAuthCookies, isSupabaseAuthTokenCookieName, isSupabasePkceCookieName } from '@/lib/auth/supabaseAuthCookie';
 import { runWithGucContext, buildGucContext, ANONYMOUS_GUC_CONTEXT } from '@/lib/db/gucContext';
@@ -63,15 +63,7 @@ export async function createSupabaseServerClient(options: { preservePkce?: boole
               // auth-js removes PKCE as part of _removeSession; auth reads must
               // leave a separate in-progress sign-in flow intact.
               if (preservePkce && isSupabasePkceCookieName(name)) return;
-              if (sessionOnly) {
-                // Strip maxAge/expires to keep the session ephemeral
-                const { maxAge: _1, expires: _2, ...rest } = (options ?? {}) as Record<string, unknown>;
-                const opts = rest as { path?: string; secure?: boolean; sameSite?: 'lax' | 'strict' | 'none'; httpOnly?: boolean } | undefined;
-                cookieStore.set(name, value, opts ?? {});
-              } else {
-                const opts = options as { path?: string; maxAge?: number; secure?: boolean; sameSite?: 'lax' | 'strict' | 'none'; httpOnly?: boolean } | undefined;
-                cookieStore.set(name, value, opts ?? {});
-              }
+              cookieStore.set(name, value, mergeSupabaseAuthCookieWrite(value, options, sessionOnly));
             });
           } catch (err) {
             console.error('Supabase setAll cookies error:', err);

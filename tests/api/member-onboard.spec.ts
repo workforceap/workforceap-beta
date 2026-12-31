@@ -70,6 +70,7 @@ vi.mock('@/lib/rate-limit', () => ({
 }));
 
 vi.mock('@/lib/supabaseCookieOptions', () => ({
+  mergeSupabaseAuthCookieWrite: (_value: string, options?: Record<string, unknown>) => options ?? {},
   getSupabaseCookieOptions: vi.fn(() => ({})),
 }));
 

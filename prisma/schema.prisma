@@ -3539,6 +3539,16 @@ model AtRiskAlert {
   @@map("at_risk_alerts")
 }
 
+/// One successful admin weekly-recap email per job + Friday period key.
+model CronSendMarker {
+  jobName   String   @map("job_name")
+  periodKey String   @map("period_key")
+  claimedAt DateTime @default(now()) @map("claimed_at")
+
+  @@id([jobName, periodKey])
+  @@map("cron_send_markers")
+}
+
 /// Tracks nudge emails sent to members for the G5 retention loop so we don't
 /// re-fire the same tier within the cooldown window (default 7 days).
 /// `tier` matches the at-risk classification: 'yellow' | 'red'.

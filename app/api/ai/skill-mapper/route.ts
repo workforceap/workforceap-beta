@@ -6,6 +6,7 @@ import {
 } from '@/lib/ai/onetSkills';
 import { isOnetConfigured } from '@/lib/onet/client';
 import { getUser } from '@/lib/auth/server';
+import { denyUnlessMemberAiSelfServe } from '@/lib/auth/requireMemberAiAccess';
 import { ensureUserInDb } from '@/lib/auth/ensureUser';
 import { saveAIToolResult } from '@/lib/ai/saveResult';
 import { trackEvent } from '@/lib/events/track';
@@ -25,6 +26,8 @@ import {
   try {
     const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const denied = await denyUnlessMemberAiSelfServe(user.id);
+    if (denied) return denied;
   
     const { searchParams } = new URL(req.url);
     const occupation = searchParams.get('occupation')?.trim() ?? '';

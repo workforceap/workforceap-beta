@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { unstable_rethrow } from 'next/navigation';
 import { createServerClient } from '@supabase/ssr';
 import { normalizePostLoginRedirect, resolveRoleAwarePostLoginRedirect } from '@/lib/auth/postLoginRedirect';
-import { getSupabaseCookieOptions, SESSION_ONLY_COOKIE } from '@/lib/supabaseCookieOptions';
+import { getSupabaseCookieOptions, mergeSupabaseAuthCookieWrite, SESSION_ONLY_COOKIE } from '@/lib/supabaseCookieOptions';
 import { checkAuthRateLimit, checkAuthIpRateLimit } from '@/lib/rate-limit';
 import { prisma } from '@/lib/db/prisma';
 import { cookies } from 'next/headers';
@@ -73,14 +73,11 @@ async function handleLogin(request: Request) {
         getAll() { return cookieStore.getAll(); },
         setAll(cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) {
           cookiesToSet.forEach(({ name, value, options }) => {
-            const opts = (options ?? {}) as Parameters<typeof cookieStore.set>[2];
-            if (!rememberMe) {
-              // Strip maxAge/expires so Supabase auth cookies stay session-only
-              const { maxAge: _1, expires: _2, ...rest } = (opts ?? {}) as Record<string, unknown>;
-              cookieStore.set(name, value, rest as Parameters<typeof cookieStore.set>[2]);
-            } else {
-              cookieStore.set(name, value, opts);
-            }
+            cookieStore.set(
+              name,
+              value,
+              mergeSupabaseAuthCookieWrite(value, options, !rememberMe) as Parameters<typeof cookieStore.set>[2],
+            );
           });
         },
       },

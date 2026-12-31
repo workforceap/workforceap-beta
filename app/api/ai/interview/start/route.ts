@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import { getUser } from '@/lib/auth/server';
+import { denyUnlessMemberAiSelfServe } from '@/lib/auth/requireMemberAiAccess';
 import { prisma } from '@/lib/db/prisma';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
 import { chatCompletion } from '@/lib/ai/groq';
@@ -19,6 +20,8 @@ export const POST = withApiGuc(async (request: Request) => {
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    const denied = await denyUnlessMemberAiSelfServe(user.id);
+    if (denied) return denied;
 
     const unconfigured = ifAiUnconfigured();
     if (unconfigured) return unconfigured;

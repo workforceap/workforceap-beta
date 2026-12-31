@@ -3,6 +3,7 @@ import { getUser } from '@/lib/auth/server';
 import { getEmployerForUser } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
 import { z } from 'zod';
+import { optionalHttpUrl } from '@/lib/validation/httpUrl';
 import {
   buildFallbackParsedJobFromScrape,
   normalizeImportedParsedJob,
@@ -25,7 +26,7 @@ import { assertPublicHttpUrl, UnsafeUrlError } from '@/lib/http/safeOutboundFetc
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 
 const importSchema = z.object({
-  url: z.string().url().optional(),
+  url: optionalHttpUrl(2000),
   rawText: z.string().min(1).max(60_000).optional(),
   createDraft: z.boolean().optional(),
 }).refine((d) => d.url || d.rawText, { message: 'Provide url or rawText' });

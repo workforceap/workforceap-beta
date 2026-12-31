@@ -2,6 +2,7 @@
 
 import { createBrowserClient } from '@supabase/ssr';
 import { getSupabaseEnv } from '@/lib/supabase/env';
+import { getSupabaseCookieOptions } from '@/lib/supabaseCookieOptions';
 
 /**
  * Creates a Supabase client for Client Components.
@@ -13,11 +14,7 @@ export function createSupabaseBrowserClient() {
     supabaseUrl,
     supabaseAnonKey,
     {
-      cookieOptions: {
-        path: '/',
-        maxAge: 60 * 60 * 24 * 7, // 7 days persistent
-        sameSite: 'lax',
-      },
+      cookieOptions: getSupabaseCookieOptions(),
     }
   );
 }

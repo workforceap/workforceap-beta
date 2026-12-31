@@ -92,4 +92,5 @@ test('pickGradebookLearningHours prefers the exact total and rejects junk', () =
   assert.equal(pickGradebookLearningHours({ approxTotalLearningHrs: '1.75' }), 1.75);
   assert.equal(pickGradebookLearningHours({ totalLearningHours: -1, approxTotalLearningHrs: null }), null);
   assert.equal(pickGradebookLearningHours({}), null);
+  assert.equal(pickGradebookLearningHours({ totalLearningHours: 1_000_000 }), null);
 });

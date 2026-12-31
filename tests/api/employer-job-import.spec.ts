@@ -107,7 +107,8 @@ describe('POST /api/employer/jobs/import URL safety', () => {
     const res = await POST(makeRequest(url) as any);
 
     expect(res.status).toBe(400);
-    await expect(res.json()).resolves.toEqual({ error: 'Provide a valid public job posting URL.' });
+    const body = await res.json() as { error: string };
+    expect(['Provide a valid public job posting URL.', 'Enter a valid http(s) URL']).toContain(body.error);
     expect(fetchSubJobPageText).not.toHaveBeenCalled();
     expect(smartImportJobs).not.toHaveBeenCalled();
     expect(trackEvent).not.toHaveBeenCalled();

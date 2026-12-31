@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
-import { getSupabaseCookieOptions } from '@/lib/supabaseCookieOptions';
+import { getSupabaseCookieOptions, mergeSupabaseAuthCookieWrite } from '@/lib/supabaseCookieOptions';
 import { cookies } from 'next/headers';
 import { isStaffMfaEnforcementEnabled } from '@/lib/auth/mfaConfig';
 import { checkAuthRateLimit } from '@/lib/rate-limit';
@@ -47,7 +47,7 @@ export async function POST(request: Request) {
         getAll() { return cookieStore.getAll(); },
         setAll(cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) {
           cookiesToSet.forEach(({ name, value, options }) => {
-            cookieStore.set(name, value, options as Parameters<typeof cookieStore.set>[2]);
+            cookieStore.set(name, value, mergeSupabaseAuthCookieWrite(value, options) as Parameters<typeof cookieStore.set>[2]);
           });
         },
       },
@@ -124,7 +124,7 @@ export async function PATCH(request: Request) {
         getAll() { return cookieStore.getAll(); },
         setAll(cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) {
           cookiesToSet.forEach(({ name, value, options }) => {
-            cookieStore.set(name, value, options as Parameters<typeof cookieStore.set>[2]);
+            cookieStore.set(name, value, mergeSupabaseAuthCookieWrite(value, options) as Parameters<typeof cookieStore.set>[2]);
           });
         },
       },

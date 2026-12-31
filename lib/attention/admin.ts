@@ -20,6 +20,7 @@ import 'server-only';
 import { cache } from 'react';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { withAdminPageScope, type AdminPageTenantOk } from '@/lib/tenant/adminPageScope';
+import { countAdminAttentionHeadlines } from './adminHeadlines';
 import { buildAttentionQueue, type AttentionQueue } from './evaluate';
 import { loadAttentionFacts } from './loadFacts';
 
@@ -36,7 +37,13 @@ const loadAdminAttention = cache(async (scope: AdminPageTenantOk): Promise<Atten
       take: ADMIN_ATTENTION_ROSTER_CAP,
     });
     const facts = await loadAttentionFacts(members.map((m) => m.id), now, db);
-    return buildAttentionQueue(facts, now);
+    const queue = buildAttentionQueue(facts, now);
+    // Queue rows stay capped at ADMIN_ATTENTION_ROSTER_CAP. Headline counts
+    // come from SQL so Active Students and at-risk stay correct past 3,000.
+    const headlines = await countAdminAttentionHeadlines(scope);
+    queue.totals.enrolled = headlines.enrolled;
+    queue.totals.byReason.risk_alert = headlines.atRisk;
+    return queue;
   });
 });
 

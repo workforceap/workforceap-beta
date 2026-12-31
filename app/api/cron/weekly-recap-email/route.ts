@@ -6,6 +6,8 @@ import { logCronRun } from '@/lib/admin/logCronRun';
 import { withCronLogging } from '@/lib/cron/withCronLogging';
 import { setCronRecordsProcessed } from '@/lib/cron/cronExecution';
 import { loadPersistedAtRiskScores, THRESHOLDS } from '@/lib/member/atRiskScoring';
+import { ADMIN_WEEKLY_RECAP_JOB, adminWeeklyRecapPeriodKey } from '@/lib/cron/adminWeeklyRecapClaim';
+import { Prisma } from '@prisma/client';
 
 // WAP-177 fix 4: bound the function so a hung run is killed and swept to FAILED
 // by data-cleanup instead of pinning a RUNNING row forever.
@@ -20,6 +22,19 @@ export const maxDuration = 300;
 async function handle(_request: Request) {
   try {
   const now = new Date();
+  const periodKey = adminWeeklyRecapPeriodKey(now);
+  try {
+    await prisma.cronSendMarker.create({
+      data: { jobName: ADMIN_WEEKLY_RECAP_JOB, periodKey },
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const skipped = { ok: true, skipped: true, reason: 'already_sent', periodKey, checkedAt: now.toISOString() };
+      await logCronRun('cron_weekly_recap_email', skipped, 'ok');
+      return NextResponse.json(skipped);
+    }
+    throw error;
+  }
   const sevenDaysAgo = new Date(now);
   sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
@@ -54,12 +69,20 @@ async function handle(_request: Request) {
     atRiskStudents,
     pendingApplications,
   });
+  if (!result.ok) {
+    await prisma.cronSendMarker.delete({
+      where: { jobName_periodKey: { jobName: ADMIN_WEEKLY_RECAP_JOB, periodKey } },
+    }).catch(() => undefined);
+  }
 
   const runResult = { ok: true, checkedAt: now.toISOString(), newApplicants, placements, atRiskStudents, pendingApplications, emailSent: result.ok };
   await setCronRecordsProcessed(newApplicants + placements + atRiskStudents + pendingApplications);
   await logCronRun('cron_weekly_recap_email', runResult, result.ok ? 'ok' : 'error');
   return NextResponse.json(runResult);
   } catch (err) {
+    await prisma.cronSendMarker.delete({
+      where: { jobName_periodKey: { jobName: ADMIN_WEEKLY_RECAP_JOB, periodKey: adminWeeklyRecapPeriodKey() } },
+    }).catch(() => undefined);
     captureApiError(err, { route: 'cron/weekly-recap-email' });
     await logCronRun('cron_weekly_recap_email', { error: err instanceof Error ? err.message : 'unknown' }, 'error');
     return NextResponse.json({ error: 'Cron job failed' }, { status: 500 });
