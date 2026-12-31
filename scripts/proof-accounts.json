@@ -1,0 +1,38 @@
+{
+  "member": {
+    "id": "00000000-0000-4000-8000-0000000bb001",
+    "email": "preview-student@example.test",
+    "password": "Preview-Student-1!",
+    "home": "/dashboard"
+  },
+  "admin": {
+    "id": "00000000-0000-4000-8000-0000000aa001",
+    "email": "preview-admin@example.test",
+    "password": "Preview-Admin-1!",
+    "home": "/admin"
+  },
+  "counselor": {
+    "id": "00000000-0000-4000-8000-0000000dd001",
+    "email": "preview-counselor@example.test",
+    "password": "Preview-Counselor-1!",
+    "home": "/counselor"
+  },
+  "employer": {
+    "id": "00000000-0000-4000-8000-0000000ee001",
+    "email": "preview-employer@example.test",
+    "password": "Preview-Employer-1!",
+    "home": "/employer"
+  },
+  "leader": {
+    "id": "00000000-0000-4000-8000-0000000ab001",
+    "email": "preview-leader@example.test",
+    "password": "Preview-Leader-1!",
+    "home": "/leader/dashboard"
+  },
+  "partner": {
+    "id": "00000000-0000-4000-8000-0000000ff001",
+    "email": "preview-partner@example.test",
+    "password": "Preview-Partner-1!",
+    "home": "/partner"
+  }
+}

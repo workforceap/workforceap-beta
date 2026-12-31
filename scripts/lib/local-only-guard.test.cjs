@@ -121,6 +121,16 @@ test('auth shim host gate answers only loopback Host headers on its own port', (
   assert.equal(isLocalHostHeader(undefined, 54331), false);
 });
 
+test('paid AI keys and Coursera URLs in the preview may only reach loopback stubs', () => {
+  const ai = { GROQ_API_KEY: 'preview-ai-stub', GROQ_BASE_URL: 'http://127.0.0.1:54334', ANTHROPIC_API_KEY: 'preview-ai-stub', ANTHROPIC_BASE_URL: 'http://127.0.0.1:54334' };
+  assert.equal(checkLocalOnly({ ...good(), ...ai }).ok, true);
+  refused({ ...good(), GROQ_API_KEY: 'preview-ai-stub' }, 'GROQ_BASE_URL');
+  refused({ ...good(), GROQ_API_KEY: 'preview-ai-stub', GROQ_BASE_URL: 'https://api.groq.com' }, 'GROQ_BASE_URL');
+  refused({ ...good(), GEMINI_API_KEY: 'preview-gemini' }, 'GEMINI_API_KEY');
+  assert.equal(checkLocalOnly({ ...good(), COURSERA_API_BASE_URL: 'http://127.0.0.1:54333/ent/api/rest/v1' }).ok, true);
+  refused({ ...good(), COURSERA_API_BASE_URL: 'https://api.coursera.com/ent/api/rest/v1' }, 'COURSERA_API_BASE_URL');
+});
+
 test('a provider key in the preview may only reach the local mail sink port', () => {
   const key = { RESEND_API_KEY: 're_preview_local_only_not_a_key' };
   assert.equal(checkLocalOnly({ ...good(), ...key, RESEND_BASE_URL: 'http://127.0.0.1:54332' }).ok, true);

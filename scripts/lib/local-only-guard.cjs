@@ -11,7 +11,8 @@ const URL_VARS = ['DATABASE_URL', 'POSTGRES_PRISMA_URL', 'POSTGRES_URL_NON_POOLI
 const JWT_VARS = ['NEXT_PUBLIC_SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY'];
 const FORBIDDEN_REFS = ['jqddnyuszufndwwezdwp', 'esbdrgaonplpvzmtrdhw'];
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
-const DEFAULT_PORTS = { db: 54329, auth: 54331, mail: 54332 };
+const DEFAULT_PORTS = { db: 54329, auth: 54331, mail: 54332, coursera: 54333, ai: 54334 };
+const COURSERA_URL_VARS = ['COURSERA_API_BASE_URL', 'COURSERA_B4B_API_BASE_URL', 'COURSERA_OAUTH_TOKEN_URL', 'COURSERA_TARGET_BASE_URL'];
 
 function decodeLayers(value) {
   const out = [value];
@@ -71,6 +72,13 @@ function checkLocalOnly(env, opts = {}) {
   for (const name of URL_VARS) checkUrlVar(name, env[name], name === 'NEXT_PUBLIC_SUPABASE_URL' ? ports.auth : ports.db, problems);
   // A provider key in the preview may only ever reach the local mail sink.
   if (env.RESEND_API_KEY !== undefined && env.RESEND_API_KEY !== '') checkUrlVar('RESEND_BASE_URL', env.RESEND_BASE_URL, ports.mail, problems);
+  // Paid AI keys in the preview may only reach the local AI stub.
+  if (env.GROQ_API_KEY) checkUrlVar('GROQ_BASE_URL', env.GROQ_BASE_URL, ports.ai, problems);
+  if (env.ANTHROPIC_API_KEY) checkUrlVar('ANTHROPIC_BASE_URL', env.ANTHROPIC_BASE_URL, ports.ai, problems);
+  if (env.GEMINI_API_KEY) problems.push({ variable: 'GEMINI_API_KEY', rule: 'must stay unset; Gemini has no loopback base URL override' });
+  for (const name of COURSERA_URL_VARS) {
+    if (env[name]) checkUrlVar(name, env[name], ports.coursera, problems);
+  }
   for (const name of JWT_VARS) {
     const raw = env[name];
     if (typeof raw === 'string' && raw && containsForbiddenRef(raw)) problems.push({ variable: name, rule: 'contains a blocked Supabase project reference' });
@@ -103,7 +111,7 @@ function isLocalHostHeader(hostHeader, port) {
   return Boolean(m) && Number(m[2]) === port;
 }
 
-module.exports = { checkLocalOnly, assertLocalOnly, isLocalHostHeader, LocalOnlyGuardError, FORBIDDEN_REFS, URL_VARS, DEFAULT_PORTS };
+module.exports = { checkLocalOnly, assertLocalOnly, isLocalHostHeader, LocalOnlyGuardError, FORBIDDEN_REFS, URL_VARS, COURSERA_URL_VARS, DEFAULT_PORTS };
 
 if (require.main === module) {
   const dev = process.argv.includes('--dev');

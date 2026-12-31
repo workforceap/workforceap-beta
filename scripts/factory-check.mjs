@@ -12,6 +12,10 @@ const required = [
   '.cursor/skills/verify/references/features/README.md',
   'scripts/control-app.mjs',
   'scripts/control-app-flows.json',
+  'scripts/proof-env.mjs',
+  'scripts/proof-smoke.mjs',
+  'scripts/proof-accounts.json',
+  '.cursor/skills/verify/references/pr-proof-checklist.md',
   'docs/SOFTWARE_FACTORY.md',
   'docs/formal/coursera-learning-hours/LearningHours.tla',
   'brain/index.md',
@@ -24,13 +28,19 @@ if (missing.length) {
 }
 
 const flows = JSON.parse(readFileSync('scripts/control-app-flows.json', 'utf8'));
-if (!Array.isArray(flows.flows) || flows.flows.length < 8) {
+if (!Array.isArray(flows.flows) || flows.flows.length < 16) {
   console.error('factory-check: flow map is too small');
+  process.exit(1);
+}
+const requiredFlows = ['admin-today', 'admin-students', 'admin-member-detail', 'admin-exports', 'counselor-students', 'counselor-at-risk', 'employer-jobs', 'employer-applicants', 'employer-hiring-intents', 'ai-tools', 'coursera-hours', 'member-applications', 'leader-dashboard'];
+const missingFlows = requiredFlows.filter((id) => !flows.flows.some((flow) => flow.id === id));
+if (missingFlows.length) {
+  console.error(`factory-check missing flows: ${missingFlows.join(', ')}`);
   process.exit(1);
 }
 
 const help = spawnSync(process.execPath, ['scripts/control-app.mjs', '--help'], { encoding: 'utf8' });
-if (help.status !== 0 || !help.stdout.includes('doctor')) {
+if (help.status !== 0 || !help.stdout.includes('doctor') || !help.stdout.includes('smoke')) {
   console.error(help.stderr || help.stdout);
   process.exit(1);
 }

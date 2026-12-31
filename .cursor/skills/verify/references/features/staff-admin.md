@@ -2,19 +2,19 @@
 
 ## Sub-features
 
+- Sign in as the seeded admin
 - Open `/admin`
 
 ## How to get to it (user POV)
 
-Open /admin.
+Sign in as staff, then open /admin.
 
 ## Driving it with control-app
 
 ```bash
-node scripts/control-app.mjs open staff-admin --out tmp/control-app
+npm run proof:env
+PLAYWRIGHT_BASE_URL=http://localhost:3100 node scripts/control-app.mjs record staff-admin --out tmp/control-app
 ```
-
-Signed out: redirect to login. Signed in staff: the admin surface.
 
 ## Gotchas
 

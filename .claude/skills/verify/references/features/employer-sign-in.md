@@ -2,19 +2,19 @@
 
 ## Sub-features
 
+- Sign in as the seeded employer
 - Open `/employer`
 
 ## How to get to it (user POV)
 
-Open /employer.
+Sign in as an employer, then open /employer.
 
 ## Driving it with control-app
 
 ```bash
-node scripts/control-app.mjs open employer-sign-in --out tmp/control-app
+npm run proof:env
+PLAYWRIGHT_BASE_URL=http://localhost:3100 node scripts/control-app.mjs record employer-sign-in --out tmp/control-app
 ```
-
-Signed out: redirect to login. Signed in employer: the employer surface.
 
 ## Gotchas
 

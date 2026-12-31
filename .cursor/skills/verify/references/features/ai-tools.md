@@ -2,20 +2,20 @@
 
 ## Sub-features
 
+- Sign in as the seeded member
 - Open `/dashboard/ai-tools`
 
 ## How to get to it (user POV)
 
-Open /dashboard/ai-tools.
+Sign in, then open AI Career Tools.
 
 ## Driving it with control-app
 
 ```bash
-node scripts/control-app.mjs open ai-tools --out tmp/control-app
+npm run proof:env
+PLAYWRIGHT_BASE_URL=http://localhost:3100 node scripts/control-app.mjs record ai-tools --out tmp/control-app
 ```
-
-Signed out: login gate. Signed in: the tools hub.
 
 ## Gotchas
 
-Opening the hub does not start a microphone or model call.
+Opening the hub does not start a microphone. Paid models stay on the local AI stub.
