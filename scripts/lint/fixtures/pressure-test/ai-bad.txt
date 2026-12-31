@@ -1,0 +1,8 @@
+import { getUser } from '@/lib/auth/server';
+import { chatCompletion } from '@/lib/ai/groq';
+
+export async function POST() {
+  const user = await getUser();
+  if (!user) return null;
+  return chatCompletion([]);
+}

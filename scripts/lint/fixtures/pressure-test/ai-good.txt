@@ -1,0 +1,11 @@
+import { getUser } from '@/lib/auth/server';
+import { denyUnlessMemberAiSelfServe } from '@/lib/auth/requireMemberAiAccess';
+import { chatCompletion } from '@/lib/ai/groq';
+
+export async function POST() {
+  const user = await getUser();
+  if (!user) return null;
+  const denied = await denyUnlessMemberAiSelfServe(user.id);
+  if (denied) return denied;
+  return chatCompletion([]);
+}

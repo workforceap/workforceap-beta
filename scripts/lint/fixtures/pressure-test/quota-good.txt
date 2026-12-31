@@ -1,0 +1,7 @@
+export async function claimSeat(tx: { $queryRaw: Function; courseEnrollment: { count: Function; create: Function } }, sponsorPartner: { id: string }) {
+  await tx.$queryRaw`SELECT id FROM partners WHERE id = ${sponsorPartner.id} FOR UPDATE`;
+  const usedSeats = await tx.courseEnrollment.count({ where: { sponsorPartnerId: sponsorPartner.id } });
+  if (usedSeats < 25) {
+    await tx.courseEnrollment.create({ data: { sponsorPartnerId: sponsorPartner.id } });
+  }
+}

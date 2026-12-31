@@ -1,0 +1,5 @@
+export async function loadTiles(db: { user: { findMany: Function } }) {
+  const members = await db.user.findMany({ take: 3000 });
+  const total = members.length;
+  return { total };
+}
