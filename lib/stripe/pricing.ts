@@ -1,4 +1,3 @@
-import { getStripe } from './client';
 
 const PRICE_IDS: Record<string, string | undefined> = {
   starter: process.env.STRIPE_STARTER_PRICE_ID,

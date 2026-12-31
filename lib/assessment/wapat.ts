@@ -18,7 +18,6 @@
  * Client-safe: no answer key here. Callers pass per-question correctness.
  */
 
-export const WAPAT_NAME = 'WAPAT';
 export const WAPAT_FULL_NAME = 'Workforce Advancement Project Assessment Score';
 
 export type WapatSectionKey = 'vocabulary' | 'reading' | 'math';

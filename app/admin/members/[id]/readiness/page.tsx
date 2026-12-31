@@ -5,9 +5,7 @@ import { programDisplayTitle } from '@/lib/content/programTitle';
 import { resolveTrainingProgressAssignment } from '@/lib/member/trainingProgress';
 import { buildPageMetadataAsync } from '@/app/seo';
 import { getUser } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
-import { prisma } from '@/lib/db/prisma';
-import { getActorOrganizationId } from '@/lib/tenant/organization';
+import { resolveAdminPageTenant, withAdminPageScope } from '@/lib/tenant/adminPageScope';
 import ReadinessCounselorClient from './ReadinessCounselorClient';
 import PageHeader from '@/components/portal/PageHeader';
 export async function generateMetadata(): Promise<Metadata> {

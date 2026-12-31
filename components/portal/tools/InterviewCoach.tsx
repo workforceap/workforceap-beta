@@ -120,7 +120,7 @@ export default function InterviewCoach({
   const [role, setRole] = useState(initialRole);
   const [interviewType, setInterviewType] = useState('Behavioral');
   const [loading, setLoading] = useState(false);
-  const [mode, setMode] = useState<'voice' | 'text'>('text');
+  const [_mode, setMode] = useState<'voice' | 'text'>('text');
   const [currentQuestion, setCurrentQuestion] = useState(
     initialQuestion ?? (initialPhase === 'interview' ? previewQuestionFor(initialRole, 0) : ''),
   );
@@ -130,10 +130,10 @@ export default function InterviewCoach({
     initialFeedback ?? (initialPhase === 'feedback' ? PREVIEW_FEEDBACK : ''),
   );
   const [sessionId, setSessionId] = useState('');
-  const [signedUrl, setSignedUrl] = useState('');
+  const [_signedUrl, setSignedUrl] = useState('');
   const [wsStatus, setWsStatus] = useState<'idle' | 'connecting' | 'connected' | 'ended'>('idle');
-  const [micDenied, setMicDenied] = useState(false);
-  const [micStatus, setMicStatus] = useState<'idle' | 'requesting' | 'granted' | 'denied'>('idle');
+  const [_micDenied, setMicDenied] = useState(false);
+  const [_micStatus, setMicStatus] = useState<'idle' | 'requesting' | 'granted' | 'denied'>('idle');
   const [voiceError, setVoiceError] = useState('');
   // Text-mode request failures (start, next question, feedback). Before this
   // slot existed those handlers had no `.ok` check and no catch: a dropped

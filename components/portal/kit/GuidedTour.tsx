@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { useTranslations } from 'next-intl';
 import { useTour } from '@/components/onboarding/TourContext';
 import { scrollBehavior } from '@/lib/a11y/scrollBehavior';
-import type { TourPlacement, TourStep } from '@/lib/tours/registry';
+import type { TourPlacement } from '@/lib/tours/registry';
 import { useAnnounce } from './hooks/useAnnounce';
 import { useFocusTrap } from './hooks/useFocusTrap';
 

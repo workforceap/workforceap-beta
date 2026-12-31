@@ -44,8 +44,6 @@ export const ELIGIBILITY_DATASHEET_COLUMNS = [
   'Wants Help Applying',
 ] as const;
 
-export type EligibilityDatasheetColumn = (typeof ELIGIBILITY_DATASHEET_COLUMNS)[number];
-
 export function hasEligibilityScreeningFields(
   fields: EligibilityScreeningFields | null | undefined,
 ): boolean {

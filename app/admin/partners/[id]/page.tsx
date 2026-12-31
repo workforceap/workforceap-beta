@@ -1,12 +1,10 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { Users, Activity, GraduationCap, Trophy } from 'lucide-react';
-import { prisma } from '@/lib/db/prisma';
 import { LOOKUP_LIST_CAP } from '@/lib/db/queryCaps';
 
 import { getUser } from '@/lib/auth/server';
 import { resolveAdminPageTenant, withAdminPageScope } from '@/lib/tenant/adminPageScope';
-import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { getProgramBySlug, PROGRAMS } from '@/lib/content/programs';
 import PartnerEnrollmentFunnelStrip from '@/components/admin/PartnerEnrollmentFunnelStrip';

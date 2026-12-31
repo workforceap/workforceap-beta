@@ -19,12 +19,7 @@ import {
 
 export type { InboxZeroContext, InboxZeroQueue, InboxZeroRow } from '@/lib/attention/counselorViews';
 
-// ─── Thresholds (documented in lib/attention/reasons.ts) ────────────────────
-
-export const DOC_MISSING_DAYS = ATTENTION_THRESHOLDS.RESUME_MISSING_DAYS;
 export const APPLICATION_STALLED_DAYS = ATTENTION_THRESHOLDS.APPLICATION_STALLED_DAYS;
-export const LAST_CONTACT_DAYS = ATTENTION_THRESHOLDS.COUNSELOR_CONTACT_DAYS;
-
 export const INBOX_ZERO_DISMISS_ACTION = 'counselor.inbox_zero.dismiss';
 export const INBOX_ZERO_CONTACTED_ACTION = 'counselor.inbox_zero.contacted';
 export const INBOX_ZERO_REASSIGN_ACTION = 'counselor.inbox_zero.reassign';

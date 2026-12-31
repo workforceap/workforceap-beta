@@ -6,7 +6,7 @@ import {
   type CanonicalMappingIndex,
 } from '@/lib/coursera/canonicalMapping';
 import { DISCOVERED_COURSERA_PROGRAMS } from '@/lib/content/courseraDiscoveredCatalog';
-import { getProgramBySlug, type Program } from '@/lib/content/programs';
+import { type Program } from '@/lib/content/programs';
 import { COURSERA_TITLE_LOOSE_MIN_LEN, normalizeTitleForMatch } from '@/lib/member/courseraSkillsetMerge';
 import {
   APPROVED_CURRICULUM_VERSION,

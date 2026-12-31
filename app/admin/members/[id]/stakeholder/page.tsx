@@ -5,7 +5,7 @@ import { CheckCircle } from 'lucide-react';
 
 import { buildPageMetadataAsync } from '@/app/seo';
 import { getUser } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
+import { resolveAdminPageTenant, withAdminPageScope } from '@/lib/tenant/adminPageScope';
 import { prisma } from '@/lib/db/prisma';
 import { getProgramBySlug } from '@/lib/content/programs';
 import { programSlugsEquivalent } from '@/lib/content/programSlug';
@@ -67,7 +67,7 @@ export default async function AdminMemberStakeholderPage({
   if (!scope.ok) redirect('/dashboard');
 
   const { id } = await params;
-  const orgId = await getActorOrganizationId(user.id);
+  const _orgId = await getActorOrganizationId(user.id);
 
   // Mirror the admin detail page select shape so the two views never
   // diverge on what counts as "current state".
@@ -159,7 +159,7 @@ export default async function AdminMemberStakeholderPage({
     where: { userId: id },
   });
 
-  const preScreeningCount = preScreening ? 1 : 0;
+  const _preScreeningCount = preScreening ? 1 : 0;
 
   const assignment = resolveTrainingProgressAssignment(member.enrolledProgram, member.courseEnrollments);
   const activeProgramSlug = assignment.programSlug;

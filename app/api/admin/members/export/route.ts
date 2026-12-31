@@ -11,7 +11,6 @@ import { programDisplayTitle } from '@/lib/content/programTitle';
 import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import { resolveTrainingProgressAssignment } from '@/lib/member/trainingProgress';
 import { calculateHealthStatus, MEMBER_ACTIVITY_EVENT_WHERE } from '@/lib/admin/healthScore';
-import { formatPhone } from '@/lib/formatPhone';
 import { MEMBER_ONLY_WHERE, MEMBER_OR_DOGFOOD_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { buildDirectorySearchWhere, normalizeDirectorySearch } from '@/lib/admin/directorySearch';
 import { buildStatusWhere, type StudentStatus } from '@/lib/admin/studentStatus';

@@ -3,9 +3,7 @@ import { redirect } from 'next/navigation';
 import { CourseProgressStatus } from '@prisma/client';
 import { buildPageMetadataAsync } from '@/app/seo';
 import { getUser } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
-import { getActorOrganizationId } from '@/lib/tenant/organization';
-import { withTenantScope } from '@/lib/tenant/withTenantScope';
+import { resolveAdminPageTenant, withAdminPageScope } from '@/lib/tenant/adminPageScope';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { PipelineFunnelKit } from '@/components/portal/kit/pages/admin-subviews/PipelineFunnelKit';
 import { buildPipelineFunnel, pipelineFunnelSubtitle } from '@/lib/admin/pipelineFunnel';
@@ -49,7 +47,7 @@ export default async function PipelinePage({
   // control is preserved. All five stages are LEAN tenant-scoped `user.count`
   // calls (no findMany, no $transaction). `User` is a tenant-scoped model, so
   // withTenantScope auto-injects the org filter on every count. ──
-  const orgId = scope.orgId;
+  const _orgId = scope.orgId;
 
   // Funnel cohort: members who STARTED their application in the last 90 days,
   // so every stage measures the same cohort and the bars read as a true

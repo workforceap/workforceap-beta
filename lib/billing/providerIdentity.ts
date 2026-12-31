@@ -37,24 +37,8 @@ export function getTrainingProviderIdentity(): TrainingProviderIdentity {
   };
 }
 
-export function getDefaultSigner(): DefaultSigner {
-  return {
-    name: env('BILLING_SIGNER_NAME', 'Michael A. Brown, PMP, ChE'),
-    title: env('BILLING_SIGNER_TITLE', 'Executive Director'),
-    email: env('BILLING_SIGNER_EMAIL', 'michael.brown@workforceap.org'),
-  };
-}
-
 /** Invoice-number prefix, e.g. WAP-2026-0007. */
 export function getPacketNumberPrefix(): string {
   return env('BILLING_PACKET_PREFIX', 'WAP').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'WAP';
 }
 
-/** Default "Bill to" when the org has not told us which board funds the seat. */
-export function getDefaultBillTo(): { name: string; attention: string; address: string } {
-  return {
-    name: env('BILLING_DEFAULT_BILL_TO_NAME', 'Workforce Solutions Capital Area'),
-    attention: env('BILLING_DEFAULT_BILL_TO_ATTENTION', 'Accounts Payable / Training Services'),
-    address: env('BILLING_DEFAULT_BILL_TO_ADDRESS', ''),
-  };
-}

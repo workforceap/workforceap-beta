@@ -19,7 +19,7 @@ const chapterSchema = z.object({
 });
 
 /** List all chapters for admin */
-async function _GET(request: NextRequest) {
+async function _GET(_request: NextRequest) {
   try {
     const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

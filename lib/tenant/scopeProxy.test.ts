@@ -436,7 +436,8 @@ test('parent-FK create accepts user.connect.id in the same org', async () => {
     data: { user: { connect: { id: 'u1' } }, status: 'PENDING', programInterest: 'IT' },
   });
   const lookup = fake.__getCalls().find((c) => c.model === 'user' && c.op === 'findUnique');
-  assert.deepEqual((lookup?.args as { where: { id: string } }).where, { id: 'u1' });
+  assert.ok(lookup);
+  assert.deepEqual((lookup.args as { where: { id: string } }).where, { id: 'u1' });
 });
 
 test('CourseProgress.upsert verifies create.userId and does not rewrite unique where', async () => {

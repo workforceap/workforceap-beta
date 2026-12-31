@@ -27,7 +27,7 @@ const PHONE_RE = /(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/;
 const LINKEDIN_RE = /(linkedin\.com\/in\/[a-z0-9-]+)/i;
 const CITY_STATE_RE = /\b([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+)*)\s*,\s*([A-Z]{2})\b/;
 
-const DATE_RANGE_RE = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+\d{4}|\d{4})\s*[–—\-]+\s*((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+\d{4}|\d{4}|Present|Current)/i;
+const DATE_RANGE_RE = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+\d{4}|\d{4})\s*[–—-]+\s*((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+\d{4}|\d{4}|Present|Current)/i;
 
 function normalizeLines(raw: string): string[] {
   return raw.replace(/\r/g, '').split('\n').map((l) => l.trimEnd());
@@ -58,7 +58,7 @@ function hasMetric(text: string): boolean {
 }
 
 function firstToken(text: string): string {
-  const m = /^[A-Za-z][A-Za-z\-]*/.exec(text.trim());
+  const m = /^[A-Za-z][A-Za-z-]*/.exec(text.trim());
   return m ? m[0].toLowerCase() : '';
 }
 

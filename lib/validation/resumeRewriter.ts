@@ -15,4 +15,3 @@ export const resumeRewriterSchema = z.object({
   resumeFramework: z.enum(['auto', 'early_career', 'career_transition', 'experienced']).optional().default('auto'),
 });
 
-export type ResumeRewriterInput = z.infer<typeof resumeRewriterSchema>;

@@ -1,21 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
-  REPORTING_HUB_PATH,
-  REPORTING_PERIOD_LABELS,
-  REPORTING_REDIRECTS,
-  REPORTING_RELATED_LINKS,
-  REPORTING_TABS,
-  REPORTING_TAB_COPY,
-  parseReportingPeriod,
-  parseReportingTab,
-  reportingRedirectHref,
-  reportingRelatedHref,
-  reportingTabHref,
-  reportingViewContext,
-  wantsLegacyView,
-} from './reportingHub';
+import { REPORTING_PERIOD_LABELS, REPORTING_REDIRECTS, REPORTING_RELATED_LINKS, REPORTING_TABS, REPORTING_TAB_COPY, parseReportingPeriod, parseReportingTab, reportingRedirectHref, reportingRelatedHref, reportingTabHref, reportingViewContext, wantsLegacyView } from './reportingHub';
 
 test('the hub has exactly the five proposed tabs, Overview first', () => {
   assert.deepEqual(

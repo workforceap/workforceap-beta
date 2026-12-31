@@ -27,11 +27,6 @@ export function getMilestonesCrossed(
   return crossed;
 }
 
-/** Member opened the My Training hub (server render). */
-export function trackTrainingTabViewed(userId: string) {
-  log('training_tab_view', { userId });
-}
-
 /** Member clicked a Coursera launch URL from the portal (server action). */
 export function trackCourseraLaunchClicked(userId: string, extra?: { courseSlug?: string | null }) {
   log('coursera_launch_click', { userId, courseSlug: extra?.courseSlug ?? null });

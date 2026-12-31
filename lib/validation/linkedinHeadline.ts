@@ -9,4 +9,3 @@ export const linkedinHeadlineSchema = z.object({
   sessionId: z.string().uuid().optional(),
 });
 
-export type LinkedInHeadlineInput = z.infer<typeof linkedinHeadlineSchema>;

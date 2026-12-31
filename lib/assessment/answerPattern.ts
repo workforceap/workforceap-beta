@@ -1,16 +1,3 @@
-/**
- * Straight-line detection for the 35-question WIOA Preassessment.
- *
- * Ops (10/9/26): a member with a CS master's submitted "A" for all 35
- * questions in about two minutes and was recorded at 27%, a score counselors
- * then see for WIOA review. Clicking the same letter everywhere is not an
- * answer, so the form asks the member to re-read and the server refuses it.
- *
- * Client-safe: contains no answer key. Thresholds are set so an honest test
- * is never blocked: the most frequent letter in the real key covers 9 of 35
- * questions, and no five-question section has the same correct letter.
- */
-export type AnswerLetter = 'A' | 'B' | 'C' | 'D';
 
 /** Server refuses a submission when one letter covers this many answers or more. */
 export const STRAIGHT_LINE_MIN_SAME = 20;

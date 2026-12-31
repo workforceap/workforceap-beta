@@ -1,4 +1,3 @@
-import { splitLocalePrefix } from '@/lib/i18n/config';
 
 export const PAID_APPLY_UTM_SOURCES = [
   'google',
@@ -39,29 +38,3 @@ export function resolvePaidApplyUtmSource(
   return candidate.toLowerCase() as PaidApplyUtmSource;
 }
 
-/** Server-only: persists the UTM source cookie. Import from `paidApplyUtm.server` instead. */
-export async function persistUtmSourceCookie(value: string): Promise<void> {
-  // Dynamic import so `next/headers` is never loaded in client bundles.
-  const { cookies } = await import('next/headers');
-  const store = await cookies();
-  store.set(UTM_SOURCE_COOKIE, value.toLowerCase(), {
-    path: '/',
-    maxAge: UTM_SOURCE_COOKIE_MAX_AGE,
-    sameSite: 'lax',
-  });
-}
-
-export function readUtmSourceCookie(): string | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(new RegExp(`(?:^|; )${UTM_SOURCE_COOKIE}=([^;]+)`));
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
-export function isPaidApplyLanding(
-  pathname: string | null | undefined,
-  utmSource: string | null | undefined
-): boolean {
-  if (!pathname || !isPaidUtmSource(utmSource)) return false;
-  const { pathnameWithoutLocale } = splitLocalePrefix(pathname);
-  return pathnameWithoutLocale === '/apply';
-}

@@ -169,10 +169,6 @@ export function attentionReasonDefinition(reason: AttentionReason): string {
   return ATTENTION_REASON_META[reason].definition;
 }
 
-export function attentionSeverityOf(reason: AttentionReason): AttentionSeverity {
-  return ATTENTION_REASON_META[reason].severity;
-}
-
 export function emptyReasonCounts(): Record<AttentionReason, number> {
   return Object.fromEntries(ATTENTION_REASONS.map((reason) => [reason, 0])) as Record<
     AttentionReason,

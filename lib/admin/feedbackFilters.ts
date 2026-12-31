@@ -60,10 +60,6 @@ export function feedbackFilterWhere(filters: FeedbackFilters) {
   };
 }
 
-export function hasFeedbackFilters(filters: FeedbackFilters): boolean {
-  return Boolean(filters.type || filters.rating || filters.from || filters.to);
-}
-
 /** `/admin/feedback?…` keeping the filters, for page `page` (page 1 omits it). */
 export function feedbackPageHref(filters: FeedbackFilters, page: number): string {
   const query = new URLSearchParams({

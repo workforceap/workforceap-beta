@@ -46,7 +46,7 @@ export function NewScreeningPackForm({ programOptions }: { programOptions: { slu
           isActive: true,
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const _data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setMessage('Save failed — check JSON shape and required fields.');
         return;

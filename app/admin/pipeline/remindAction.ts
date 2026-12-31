@@ -2,7 +2,7 @@
 
 import { prisma } from '@/lib/db/prisma';
 import { getUser, withAuthGuc } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
+import { resolveAdminPageTenant } from '@/lib/tenant/adminPageScope';
 import { getProfileRole } from '@/lib/auth/roles';
 import { revalidatePath } from 'next/cache';
 import { sendApplicantFollowupEmail } from '@/lib/email';

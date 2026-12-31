@@ -20,7 +20,7 @@ import CourseraInspectByEmailCard from '@/components/admin/CourseraInspectByEmai
 import DataTable from '@/components/portal/ui/DataTable';
 import { CourseraCatalogHealthSection } from '@/components/admin/CourseraCatalogHealthTable';
 import { getUser } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
+import { resolveAdminPageTenant, withAdminPageScope } from '@/lib/tenant/adminPageScope';
 import { prisma } from '@/lib/db/prisma';
 import { MEMBER_OR_DOGFOOD_ROLE_NOT } from '@/lib/admin/memberOnlyWhere';
 import { ADMIN_SSR_LIST_CAP } from '@/lib/db/queryCaps';
@@ -43,12 +43,7 @@ import {
   getCourseraUnmatchedActorAlertStats,
   listCourseraIdentityMappings,
 } from '@/lib/xapi/mappings';
-import {
-  countHiddenTestAccountUnmatchedLearners,
-  countUnmatchedLearners,
-  loadBadgeProgressSummary,
-  loadUnmatchedLearners,
-} from '@/lib/coursera/progressQueries';
+import { countHiddenTestAccountUnmatchedLearners, loadBadgeProgressSummary, loadUnmatchedLearners } from '@/lib/coursera/progressQueries';
 import { reportingRedirectHref, wantsLegacyView } from '@/lib/admin/reportingHub';
 import { buildCourseraXapiCourseLog, type XapiCourseLogMember } from '@/lib/admin/courseraXapiCourseLog';
 import { resolveTrainingProgressAssignment } from '@/lib/member/trainingProgress';

@@ -204,7 +204,7 @@ export default async function CounselorStudentDetailPage({ params, searchParams 
     }),
   ]);
 
-  const enrollmentEvent = memberEvents.find((e) => e.eventName === 'program_enrolled');
+  const _enrollmentEvent = memberEvents.find((e) => e.eventName === 'program_enrolled');
   const assessmentEvent = memberEvents.find((e) => e.eventName === 'assessment_completed');
   const firstCourseEvent = memberEvents.find((e) => e.eventName === 'course_completed');
   const certEvent = memberEvents.find((e) => e.eventName === 'certification_earned');
@@ -430,7 +430,7 @@ export default async function CounselorStudentDetailPage({ params, searchParams 
     member.courseEnrollments,
   );
   const activeProgramSlug = trainingAssignment.programSlug;
-  const activeEnrollment = activeProgramSlug
+  const _activeEnrollment = activeProgramSlug
     ? member.courseEnrollments.find((row) =>
         programSlugsEquivalent(row.programSlug, activeProgramSlug),
       ) ?? null

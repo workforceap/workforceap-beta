@@ -342,9 +342,9 @@ async function maybeAssertParentFkCreate(
 
   const rows: Record<string, unknown>[] = [];
   if (op === 'create') {
-    rows.push(((args.data ?? {}) as Record<string, unknown>) ?? {});
+    rows.push((args.data ?? {}) as Record<string, unknown>);
   } else if (op === 'upsert') {
-    rows.push(((args.create ?? {}) as Record<string, unknown>) ?? {});
+    rows.push((args.create ?? {}) as Record<string, unknown>);
   } else {
     const dataInput = args.data;
     if (Array.isArray(dataInput)) {
@@ -433,7 +433,7 @@ function enforceWriteScope(
   const out = { ...args };
 
   if (op === 'create') {
-    const data = ((out.data ?? {}) as Record<string, unknown>) ?? {};
+    const data = (out.data ?? {}) as Record<string, unknown>;
     assertNoOrganizationRelationWrite(data, model, op);
     const providedOrg = data.organizationId;
     if (providedOrg !== undefined && providedOrg !== orgId) {
@@ -444,7 +444,7 @@ function enforceWriteScope(
   }
 
   if (op === 'upsert') {
-    const create = ((out.create ?? {}) as Record<string, unknown>) ?? {};
+    const create = (out.create ?? {}) as Record<string, unknown>;
     assertNoOrganizationRelationWrite(create, model, op);
     const providedCreateOrg = create.organizationId;
     if (providedCreateOrg !== undefined && providedCreateOrg !== orgId) {
@@ -452,7 +452,7 @@ function enforceWriteScope(
     }
     out.create = { ...create, organizationId: orgId };
 
-    const update = ((out.update ?? {}) as Record<string, unknown>) ?? {};
+    const update = (out.update ?? {}) as Record<string, unknown>;
     assertNoOrganizationRelationWrite(update, model, op);
     // Codex P1 catch on PR #1041 (commit b6a1db4b0a): the upsert.update branch
     // previously skipped the scalar `organizationId` check, so a caller could
@@ -463,7 +463,7 @@ function enforceWriteScope(
       throw new TenantScopeViolation(model, op, orgId, String(update.organizationId));
     }
 
-    const where = ((out.where ?? {}) as Record<string, unknown>) ?? {};
+    const where = (out.where ?? {}) as Record<string, unknown>;
     const providedWhereOrg = extractOrgId(where);
     if (providedWhereOrg !== undefined && providedWhereOrg !== orgId) {
       throw new TenantScopeViolation(model, op, orgId, String(providedWhereOrg));
@@ -510,7 +510,7 @@ function enforceWriteScope(
   out.where = { ...where, organizationId: orgId };
 
   if (op === 'update' || op === 'updateMany' || op === 'updateManyAndReturn') {
-    const data = ((out.data ?? {}) as Record<string, unknown>) ?? {};
+    const data = (out.data ?? {}) as Record<string, unknown>;
     assertNoOrganizationRelationWrite(data, model, op);
     if (data.organizationId !== undefined && data.organizationId !== orgId) {
       throw new TenantScopeViolation(model, op, orgId, String(data.organizationId));

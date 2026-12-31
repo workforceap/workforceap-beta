@@ -4,7 +4,6 @@ import { memberReportedFactors } from '@/lib/member/counselorEscalation';
 import { DISCOVERED_COURSERA_PROGRAMS } from '@/lib/content/courseraDiscoveredCatalog';
 import { fetchLearnerProgressFromB4B } from '@/lib/coursera/learnerProgress';
 import { getMemberEngagementSignals } from '@/lib/member/memberEngagementSignals';
-import type { MemberEngagementSignals } from '@/lib/member/memberEngagementSignals';
 import { loadMemberProgramTrainingView } from '@/lib/member/memberProgramTrainingView';
 import { resolveTrainingProgressAssignment } from '@/lib/member/trainingProgress';
 

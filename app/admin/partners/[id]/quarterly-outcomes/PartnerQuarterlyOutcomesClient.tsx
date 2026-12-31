@@ -8,8 +8,6 @@ import { objectsToCsv } from '@/lib/csv/cells';
 
 const ACCENT = '#ad2c4d';
 const BLUE = '#2b7bb9';
-const GOLD = '#a47f38';
-
 interface PartnerQuarterlyReport {
   quarter: string;
   year: number;

@@ -8,12 +8,6 @@ export type PlacementSurveyDeliveryPayload = {
   idempotencyKey: string;
 };
 
-export function createPlacementSurveyDeliveryPayload(
-  payload: PlacementSurveyDeliveryPayload,
-): PlacementSurveyDeliveryPayload {
-  return { ...payload };
-}
-
 export function readPlacementSurveyDeliveryPayload(
   value: unknown,
 ): PlacementSurveyDeliveryPayload | null {

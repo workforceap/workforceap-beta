@@ -22,8 +22,6 @@ export const ANALYTICS_TABS = [
 
 export type AnalyticsTabId = (typeof ANALYTICS_TABS)[number]['id'];
 
-export const ANALYTICS_TAB_PARAM = 'tab';
-
 /** `?tab=` → tab id; anything unknown opens Engagement. */
 export function parseAnalyticsTab(value: string | string[] | undefined | null): AnalyticsTabId {
   const raw = Array.isArray(value) ? value[0] : value;

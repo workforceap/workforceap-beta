@@ -3,7 +3,6 @@ import { getUser } from '@/lib/auth/server';
 import { isAdmin, isCounselor } from '@/lib/auth/roles';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
-import { prisma } from '@/lib/db/prisma';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 
@@ -15,7 +14,7 @@ async function _GET(req: NextRequest) {
   }
 
   const orgId = await getActorOrganizationId(user.id);
-  const stage = req.nextUrl.searchParams.get('stage');
+  const _stage = req.nextUrl.searchParams.get('stage');
 
   const counts = await withTenantScope(orgId, async (db) => {
     // Member-role accounts only (`profile.role`), the predicate every roster
@@ -47,9 +46,6 @@ async function _GET(req: NextRequest) {
       ready: 0,
       placed: 0,
     };
-
-    const programCourses: Record<string, number> = {};
-
     for (const m of members) {
       // Stage 7: Placed
       if (m.placementRecord) { c.placed++; continue; }

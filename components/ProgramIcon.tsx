@@ -1,6 +1,6 @@
 'use client';
 
-import { Monitor, Wifi, ClipboardList, HeartPulse, Factory, HardHat, Cpu, Cloud, Briefcase } from 'lucide-react';
+import { Monitor, Wifi, HeartPulse, Factory, HardHat, Cpu, Cloud, Briefcase } from 'lucide-react';
 import type { Program } from '@/lib/content/programs';
 
 const CATEGORY_ICONS: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {

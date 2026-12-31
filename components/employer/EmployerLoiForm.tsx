@@ -9,7 +9,7 @@ import { PROGRAMS } from '@/lib/content/programs';
 import { getProgramDisplayTitle } from '@/lib/content/programs';
 
 export default function EmployerLoiForm() {
-  const router = useRouter();
+  const _router = useRouter();
   const tCommon = useTranslations('common');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');

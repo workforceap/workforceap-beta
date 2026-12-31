@@ -70,16 +70,6 @@ export function writeConsent(decision: 'accepted' | 'declined', opts: { fromGpc?
   window.dispatchEvent(new CustomEvent(CONSENT_EVENT, { detail: record }));
 }
 
-export function subscribeConsent(listener: (record: ConsentRecord) => void): () => void {
-  if (!isBrowser()) return () => {};
-  const handler = (event: Event) => {
-    const detail = (event as CustomEvent<ConsentRecord>).detail;
-    if (detail) listener(detail);
-  };
-  window.addEventListener(CONSENT_EVENT, handler);
-  return () => window.removeEventListener(CONSENT_EVENT, handler);
-}
-
 /**
  * Push a Google Consent Mode v2 update so GTM-loaded tags honor the
  * decision. Safe to call before gtag exists — we initialize the queue.

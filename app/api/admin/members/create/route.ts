@@ -41,7 +41,8 @@ const ETHNICITY_OPTIONS = [
   'American Indian or Alaska Native',
   'Native Hawaiian or Pacific Islander',
   'Two or More Races',
-];export const POST = withApiGuc(async (request: Request) => {
+];
+export const POST = withApiGuc(async (request: Request) => {
   try {
     const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -79,7 +80,7 @@ const ETHNICITY_OPTIONS = [
     const programSlug = typeof o.programSlug === 'string'
       ? canonicalizeProgramSlug(o.programSlug)
       : '';
-    const programNotes = typeof o.programNotes === 'string' ? o.programNotes.trim() : undefined;
+    const _programNotes = typeof o.programNotes === 'string' ? o.programNotes.trim() : undefined;
     const partnerId =
       typeof o.partnerId === 'string' && /^[0-9a-f-]{36}$/i.test(o.partnerId.trim()) ? o.partnerId.trim() : undefined;
     const subgroupId =

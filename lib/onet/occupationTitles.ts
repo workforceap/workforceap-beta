@@ -15,11 +15,6 @@
 
 export const ONET_CODE_PATTERN = /^\d{2}-\d{4}\.\d{2}$/;
 
-/** Returns true when the given string looks like a raw O*NET SOC code. */
-export function isRawOnetCode(value?: string | null): value is string {
-  return !!value && ONET_CODE_PATTERN.test(value.trim());
-}
-
 /** Hand-curated SOC/O*NET code → human readable role title fallback. */
 export const ONET_OCCUPATION_TITLE_FALLBACKS: Readonly<Record<string, string>> = {
   // IT & Support

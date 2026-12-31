@@ -8,13 +8,7 @@ import type { PortalRole } from '@/lib/nav/portalNav';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { recordPortalShellDecision } from '@/lib/observability/portalHydrationClientTrace';
 
-const MEMBER_PORTAL_PREFIXES = ['/dashboard', '/programs', '/apply', '/certifications', '/profile'];
 const DEDICATED_SHELL_PREFIXES = ['/employer', '/partner', '/counselor'];
-
-function isMemberPortalPath(path: string) {
-  return MEMBER_PORTAL_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
-}
-
 function hasDedicatedShell(path: string) {
   return DEDICATED_SHELL_PREFIXES.some((p) => path.startsWith(p));
 }

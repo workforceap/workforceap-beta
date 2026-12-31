@@ -32,8 +32,6 @@ export const TUITION_AND_FEES_CENTS = 750_000;
 /** Contract hours: 160, except the AI & Software program at 200 (see hours.ts). */
 export const STANDARD_CONTACT_HOURS = 160;
 export const AI_SOFTWARE_CONTACT_HOURS = 200;
-export const ALLOWED_CONTACT_HOURS: ReadonlySet<number> = new Set([STANDARD_CONTACT_HOURS, AI_SOFTWARE_CONTACT_HOURS]);
-
 /** Class end = class start + this many calendar months (month-end clamped). */
 export const CLASS_LENGTH_CALENDAR_MONTHS = 6;
 
@@ -60,8 +58,6 @@ export function authorizedSignerLine(): string {
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 /** Vercel-safe multipart cap; larger vouchers use direct-to-storage upload. */
 export const FINANCE_MULTIPART_FILE_MAX_BYTES = 4 * 1024 * 1024 - 64 * 1024;
-export const ALLOWED_UPLOAD_MIME_TYPES: ReadonlySet<string> = new Set(['application/pdf']);
-
 /** V1 keeps the original five-month terms; new V2 snapshots use six months. */
 export const CONTENT_VERSION = 2;
 export type ContentVersion = 1 | typeof CONTENT_VERSION;

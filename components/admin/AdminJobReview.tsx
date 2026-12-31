@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2, ExternalLink, CheckCircle2, XCircle } from 'lucide-react';
+import { ExternalLink, CheckCircle2, XCircle } from 'lucide-react';
 import { PortalInlineSpinner } from '@/components/portal/PortalInlineSpinner';
 import { postMemberEvent } from '@/lib/events/client';
 import { trackFunnelEvent } from '@/lib/analytics/events';

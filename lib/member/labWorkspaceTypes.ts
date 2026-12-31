@@ -100,4 +100,3 @@ export type LabStaffReviewWorkspace = {
   reviewRouting: LabReviewRouting;
   canReview: boolean;
 };
-export type LabApiError = { error: string; code?: string };

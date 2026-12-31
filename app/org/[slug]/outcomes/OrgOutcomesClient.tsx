@@ -8,10 +8,6 @@ import { requestFailureMessage } from '@/lib/http/requestFailureCopy';
 import DataTable from '@/components/portal/ui/DataTable';
 
 const ACCENT = '#ad2c4d';
-const BLUE = '#2b7bb9';
-const GREEN = '#4a9b4f';
-const GOLD = '#a47f38';
-
 interface PublicPartnerReport {
   quarter: string;
   year: number;
@@ -71,7 +67,7 @@ function MetricCard({
 }
 
 export default function OrgOutcomesClient({
-  partnerId,
+  partnerId: _partnerId,
   partnerName,
   partnerSlug,
   partnerLogo,

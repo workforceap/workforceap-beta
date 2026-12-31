@@ -211,7 +211,7 @@ export async function loadPartnerReferralBundle(partnerId: string, tenantOrganiz
     orderBy: { referredAt: 'desc' },
   });
 
-  const memberIds = referrals.map((r) => r.member.id);
+  const _memberIds = referrals.map((r) => r.member.id);
 
   const ninetyDaysAgo = pendingPlacementWindowStart();
 

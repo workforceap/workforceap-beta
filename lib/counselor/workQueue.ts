@@ -10,11 +10,7 @@
 
 import { getCounselorAttention, type CounselorAttentionOptions } from '@/lib/attention/counselor';
 import { toWorkQueueContext, toWorkQueueRows, type WorkQueueContext } from '@/lib/attention/counselorViews';
-import { ATTENTION_THRESHOLDS } from '@/lib/attention/reasons';
-
 export type { WorkQueueContext, WorkQueueRow } from '@/lib/attention/counselorViews';
-
-export const QUEUE_THRESHOLD_HOURS = ATTENTION_THRESHOLDS.REPLY_WARNING_HOURS;
 
 /**
  * Build the work queue for a counselor.

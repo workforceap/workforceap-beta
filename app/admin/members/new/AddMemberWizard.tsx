@@ -359,8 +359,6 @@ export default function AddMemberWizard({ programs, partners, subgroups }: Props
     form.usCitizen === true && form.authorizedToWork === true;
   const selectedProgram = programs.find((program) => program.slug === form.programSlug);
   const canProceedStep2 = Boolean(form.programSlug && !selectedProgram?.curriculumMigrationPending);
-  const maxStep = 6;
-
   const stepLabels = [
     'Basic Info',
     'Program Selection',
@@ -707,7 +705,7 @@ export default function AddMemberWizard({ programs, partners, subgroups }: Props
                 <div className="wizard-improvement-summary">
                   <strong>Improvements applied:</strong>
                   <ul>
-                    {improvementSummary.map((s, i) => <li key={i}>{s.replace(/^[•\-]\s*/, '')}</li>)}
+                    {improvementSummary.map((s, i) => <li key={i}>{s.replace(/^[•-]\s*/, '')}</li>)}
                   </ul>
                 </div>
               )}

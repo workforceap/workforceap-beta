@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { ResourceCategory, ResourceStage } from '@/lib/content/memberResources';
 import { CATEGORIES, STAGES } from '@/lib/content/memberResources';
 

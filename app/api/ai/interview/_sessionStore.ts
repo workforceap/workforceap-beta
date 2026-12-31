@@ -85,11 +85,3 @@ export async function saveInterviewSession(
   });
 }
 
-export async function deleteInterviewSession(sessionId: string): Promise<void> {
-  const redis = getRedis();
-  if (redis) {
-    await redis.del(keyFor(sessionId));
-    return;
-  }
-  devFallbackStore.delete(sessionId);
-}

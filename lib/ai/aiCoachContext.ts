@@ -285,7 +285,7 @@ export async function getAICoachContext(
     if (lastRewrite?.inputSummary) {
       // Tool summary usually looks like "Senior PM — Acme" — first segment is
       // the role they targeted last time.
-      const firstSegment = lastRewrite.inputSummary.split(/[—\-]/)[0]?.trim();
+      const firstSegment = lastRewrite.inputSummary.split(/[—-]/)[0]?.trim();
       if (firstSegment && firstSegment.length > 1) {
         targetRole = firstSegment;
       }

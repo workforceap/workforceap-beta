@@ -53,8 +53,6 @@ export const EMAIL_TEMPLATE_KEYS = {
   application_status_link: 'application_status_link',
 } as const;
 
-export type EmailTemplateKey = (typeof EMAIL_TEMPLATE_KEYS)[keyof typeof EMAIL_TEMPLATE_KEYS];
-
 /** Value recorded when a wrapper names no template. Kept short and greppable. */
 export const UNTYPED_EMAIL_TEMPLATE_KEY = 'untyped';
 

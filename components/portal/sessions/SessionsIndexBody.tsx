@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Sparkles, UserPlus, Users } from 'lucide-react';
+import { UserPlus, Users } from 'lucide-react';
 import PageHeader from '@/components/portal/PageHeader';
 import { prisma } from '@/lib/db/prisma';
 import SessionsHistoryClient, {

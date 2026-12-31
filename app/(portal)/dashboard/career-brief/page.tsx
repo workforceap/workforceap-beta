@@ -72,7 +72,7 @@ export default async function CareerBriefPage() {
   const readOnlyAudit = isReadOnlyPortalAuditHeader(await headers());
 
   // ── Single source of truth: member state (training, profile, next actions, etc.)
-  const [memberState, memberStateFull] = await Promise.all([
+  const [memberState, _memberStateFull] = await Promise.all([
     getMemberState(user.id, { readOnlyAudit }),
     getMemberStateFull(user.id, { readOnlyAudit }),
   ]);

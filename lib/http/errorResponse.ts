@@ -37,17 +37,3 @@ export function apiError(
   return NextResponse.json({ error: args.message ?? fallback }, { status });
 }
 
-/**
- * Like `apiError` but for routes that want to confirm a known
- * client-facing failure shape (e.g. validation, conflict) without
- * leaking the upstream error.
- */
-export function safeBadRequest(
-  message: string,
-  args?: { route?: string; err?: unknown; extra?: Record<string, unknown> }
-): NextResponse {
-  if (args?.err && args?.route) {
-    captureApiError(args.err, { route: args.route, extra: args.extra });
-  }
-  return NextResponse.json({ error: message }, { status: 400 });
-}

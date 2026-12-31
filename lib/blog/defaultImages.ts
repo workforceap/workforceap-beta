@@ -71,7 +71,3 @@ export function getDefaultImage(
   return pool[index];
 }
 
-/** Return every pool (keyed by category name). */
-export function getAllDefaultImages(): Record<string, DefaultImage[]> {
-  return pools;
-}

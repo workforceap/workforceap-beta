@@ -397,7 +397,7 @@ async function _GET() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
   
-    const readiness = getXapiReadiness();
+    const _readiness = getXapiReadiness();
     const xapiConfig = getXapiConfig();
   
     // Inbound target. The chain matters:

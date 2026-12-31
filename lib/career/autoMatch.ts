@@ -339,7 +339,7 @@ function scoreProgramStructured(prog: Program, occ: OccupationForMatch): AutoMat
   const d5 = scoreJobZoneAlignment(occ.jobZone, progDifficulty);
 
   // Dimension 6: Token overlap (legacy, tiebreaker)
-  const progTokens = buildProgramTokens(prog);
+  const _progTokens = buildProgramTokens(prog);
   const { exact, partial, matchedTerms } = countMatches(keywords, occTokens);
   const rawTokenScore = keywords.length > 0 ? (exact + partial * 0.5) / keywords.length : 0;
   const d6 = {

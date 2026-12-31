@@ -1,10 +1,18 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript"],
+  "categories": {
+    "correctness": "deny"
+  },
   "rules": {
     "no-debugger": "error",
     "no-eval": "error",
-    "no-new-func": "error"
+    "no-new-func": "error",
+    "no-unused-vars": "error",
+    "no-constant-binary-expression": "error",
+    "no-unsafe-optional-chaining": "error",
+    "no-useless-escape": "warn",
+    "no-control-regex": "warn"
   },
   "ignorePatterns": [
     ".next/**",

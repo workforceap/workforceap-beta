@@ -20,4 +20,3 @@ export const employerSettingsPatchSchema = z.object({
   logoUrl: z.string().url().max(2000).optional().nullable(),
 });
 
-export type EmployerSettingsPatchInput = z.infer<typeof employerSettingsPatchSchema>;

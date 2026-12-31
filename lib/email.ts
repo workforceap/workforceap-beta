@@ -85,10 +85,7 @@ import {
 } from '@/emails';
 import { LOGIN_CODE_LENGTH, loginCodeFromToken } from '@/lib/invitations/loginCode';
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.workforceap.org';
-/** Legacy single-inbox constant — prefer {@link getAdminAlertRecipients} for sends. */
-const ADMIN_EMAIL = 'info@workforceap.org';
-/** Inboxes that receive new-application and other staff alerts when EMAIL_TO_ADMIN is unset. */
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.workforceap.org';/** Inboxes that receive new-application and other staff alerts when EMAIL_TO_ADMIN is unset. */
 const DEFAULT_ADMIN_ALERT_RECIPIENTS = [
   'info@workforceap.org',
   'michael.brown@workforceap.org',

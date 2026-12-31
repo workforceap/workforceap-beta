@@ -15,4 +15,3 @@ export const interviewPracticeSchema = z.object({
   parentToolResultId: z.string().uuid().optional(),
 });
 
-export type InterviewPracticeInput = z.infer<typeof interviewPracticeSchema>;

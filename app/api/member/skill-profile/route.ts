@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
 import { prisma } from '@/lib/db/prisma';
-import { mapSkillsToRadarAxes } from '@/lib/ai/onetSkills';
-import type { OnetSkill } from '@/lib/ai/onetSkills';
 import { getMemberResumePlainText } from '@/lib/member/getMemberResumePlainText';
 import { getResumeProfileRevision } from '@/lib/resume/resumeProfileRevision';
 import { riasecToRadarAxes } from '@/lib/content/quizIpMerge';

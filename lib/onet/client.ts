@@ -218,7 +218,7 @@ export async function getOccupationTasks(onetCode: string): Promise<{ text: stri
     );
     const tasks = data.task ?? data.occupation?.task ?? [];
     if (!Array.isArray(tasks)) return [];
-    return tasks.slice(0, 25).map((t, i) => ({
+    return tasks.slice(0, 25).map((t, _i) => ({
       text: t.task ?? '',
       importance: t.incumbents_responding ?? null,
     }));

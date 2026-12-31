@@ -390,7 +390,7 @@ test('a completion recorded under a Coursera id counts, and "Next:" skips it', a
 });
 
 test('loadMemberDashboardHome shows saved progress when the member has no assigned program', async () => {
-  const { db, counts } = mockDb({
+  const { db, counts: _counts } = mockDb({
     row: makeRow({
       courseEnrollments: [],
       enrolledProgram: null,

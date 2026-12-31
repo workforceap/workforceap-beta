@@ -7,7 +7,6 @@ import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { withPortalReturnTo } from '@/lib/nav/returnContext';
 import { Filter, Plus, Download, Mail, Users, GraduationCap, CheckCircle } from 'lucide-react';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
-import { getStudentStatus, type StudentStatus } from '@/lib/admin/studentStatus';
 import BulkEmailModal from './BulkEmailModal';
 import BulkUpdateModal from './BulkUpdateModal';
 import { formatPhone } from '@/lib/formatPhone';

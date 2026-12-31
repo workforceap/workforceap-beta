@@ -47,12 +47,3 @@ export function counselorWorkspaceHref(
   return `${COUNSELOR_WORKSPACE_PATH}?${query.toString()}`;
 }
 
-/** Existing URLs remain valid entrances to the corresponding workspace view. */
-export const COUNSELOR_WORKSPACE_LEGACY = {
-  '/counselor/queue': { view: 'replies' },
-  '/counselor/inbox': { view: 'followup' },
-  '/counselor/overview': { view: 'overview' },
-  '/counselor/triage': { view: 'attention', filter: 'priorities' },
-  '/counselor/at-risk': { view: 'attention', filter: 'at-risk' },
-  '/counselor/inactive-members': { view: 'attention', filter: 'inactive' },
-} as const;

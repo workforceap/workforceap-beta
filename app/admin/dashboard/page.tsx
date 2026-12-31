@@ -3,7 +3,6 @@
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
 import { AdminDashboardKit } from '@/components/portal/kit/pages/admin-subviews/AdminDashboardKit';
 import {
   COURSERA_XAPI_UNAVAILABLE,

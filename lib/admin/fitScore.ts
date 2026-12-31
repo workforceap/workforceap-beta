@@ -77,14 +77,3 @@ export function calculateFitScore(input: FitScoreInput): number {
   return Math.min(10, Math.max(1, score));
 }
 
-export function getFitScoreColor(score: number): string {
-  if (score >= 8) return '#16a34a'; // green
-  if (score >= 5) return '#d97706'; // amber
-  return '#dc2626'; // red
-}
-
-export function getFitScoreLabel(score: number): string {
-  if (score >= 8) return 'Strong';
-  if (score >= 5) return 'Fair';
-  return 'Low';
-}

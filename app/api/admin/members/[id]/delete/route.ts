@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
 import { isAdmin } from '@/lib/auth/roles';
-import { prisma } from '@/lib/db/prisma';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { disableAuthUserForSoftDelete } from '@/lib/admin/authUserLifecycle';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';

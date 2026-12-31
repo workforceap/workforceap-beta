@@ -9,7 +9,7 @@ import DataTable from '@/components/portal/ui/DataTable';
 import SectionHeader from '@/components/portal/ui/SectionHeader';
 import MapToUserActions from '@/components/admin/coursera/MapToUserActions';
 import { getUser } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
+import { resolveAdminPageTenant } from '@/lib/tenant/adminPageScope';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import {
   countUnmatchedXapiEventsByExternalEmail,

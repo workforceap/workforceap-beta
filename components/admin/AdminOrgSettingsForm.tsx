@@ -2,7 +2,7 @@
 
 import { useState, type ChangeEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2, CheckCircle2 } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 import { PortalInlineSpinner } from '@/components/portal/PortalInlineSpinner';
 import { DEFAULT_BRAND_ACCENT } from '@/lib/platform/brandColors';
 import { FormField } from '@/components/portal/kit';

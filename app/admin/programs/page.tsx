@@ -4,8 +4,7 @@ import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import { buildPageMetadataAsync } from '@/app/seo';
 import { getUser } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
-import { prisma } from '@/lib/db/prisma';
+import { resolveAdminPageTenant, withAdminPageScope } from '@/lib/tenant/adminPageScope';
 import { ADMIN_SSR_LIST_CAP } from '@/lib/db/queryCaps';
 
 import { getProgramBySlug, PROGRAMS } from '@/lib/content/programs';

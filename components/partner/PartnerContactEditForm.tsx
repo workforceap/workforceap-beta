@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { FormField } from '@/components/portal/kit';
 
 export default function PartnerContactEditForm({
-  partnerId,
+  partnerId: _partnerId,
   initialContactName,
   initialContactPhone,
 }: {
