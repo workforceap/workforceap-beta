@@ -14,7 +14,7 @@ Evidence window: the last 300 commits on `master`, from 2026-09-25 through 2026-
 | Concurrent invite / enrollment restamp | #2923, #2944, #2971, #2994 | Not fully lintable. The enrollment writer ban already forces `upsertEquivalentCourseEnrollment`. The Layer 7 pilot covers a different order-sensitive invariant. |
 | Cron pages that stop at the first page | #2998, #3000 | Documented. A general "unbounded take" ban already exists in `eslint.config.mjs`. |
 | 500 responses echoing `error.message` | #2977, #2978 | Documented. Many routes still return a controlled `error.message` for 400s, so a blanket ban would be noisy. |
-| User-supplied links accepted `javascript:` via `z.string().url()` | pressure test, #3086 | `scripts/lint/check-pressure-test-regressions.mjs` and `rules/ast-grep/no-zod-string-url.yml`. New code uses `httpUrl` / `optionalHttpUrl`. Existing call sites are allowlisted pending #3086. |
+| User-supplied links accepted `javascript:` via `z.string().url()` | pressure test, #3086 | `scripts/lint/check-pressure-test-regressions.mjs` and `rules/ast-grep/no-zod-string-url.yml`. New code uses `httpUrl` / `optionalHttpUrl`. |
 | Member AI routes checked only the session | pressure test, #3086 | Same lint script. New model-calling routes must call a role guard such as `denyUnlessMemberAiSelfServe`. |
 | Capped `findMany` fed an official count or tile | pressure test, #3086 | Same lint script. Official totals use a SQL `count`. |
 | Seat count then write without a lock | pressure test, #3086 | Same lint script. Seat/quota/cap writes take `FOR UPDATE` or `pg_advisory_xact_lock`. |
@@ -129,18 +129,18 @@ stateDiagram-v2
 
 ## Layer 7. Math, round 2
 
-A local pressure test found concurrency bugs that the round-1 snapshot pilot did not cover. Round 2 models those invariants. Application logic is unchanged on this branch. The lock, unique-index, claim-then-send, and skip-bad-row versions live in draft PR #3086 (`cursor/pressure-test-fixes-2dac`).
+A local pressure test found concurrency bugs that the round-1 snapshot pilot did not cover. Round 2 models those invariants. The lock, unique-index, claim-then-send, and skip-bad-row fixes from #3086 are in this tree.
 
 Required CI check: `lib/formal/layer7Round2.property.test.ts`. TLC is local: `node scripts/run-layer7-round2-tlc.mjs`.
 
-| Invariant | Current code | TLC current | #3086 model | TLC fixed |
+| Invariant | Before #3086 | TLC before | With #3086 | TLC fixed |
 | --- | --- | --- | --- | --- |
 | Sponsored seat cap: concurrent signups never stamp more seats than `sponsorshipSeatCap` | Counterexample. Two signups both count `used = 0` with cap 1, then both stamp, `used = 2`. | 12 distinct states, `NeverOverCap` violated | Holds with `SELECT … FOR UPDATE` on the partner row | 32 distinct states, no violation |
-| At-risk alerts: at most one open/acknowledged alert per member | Counterexample. Two cron runs both `findFirst` miss, both `create`. No unique index today. | 12 distinct states, `AtMostOneOpen` violated | Holds with the partial unique index and P2002 retry | 8 distinct states, no violation |
+| At-risk alerts: at most one `open` alert per member | Counterexample. Two cron runs both `findFirst` miss, both `create`. | 12 distinct states, `AtMostOneOpen` violated | Holds with the partial unique index and P2002 retry | 8 distinct states, no violation |
 | Weekly recap: at most one recap send per member per week | Counterexample. Two runs both see `emailedAt` null, both send. A retry after send-before-mark also sends twice. The row itself is already unique on `(userId, weekStartDate)`. | 13 distinct states, `AtMostOneSend` violated | Holds when `emailedAt` is claimed before send | 20 distinct states, no violation |
 | Nightly hours snapshot: one bad row never blocks valid rows | Counterexample. One `numeric(8,2)` overflow fails the whole INSERT, so valid rows in that batch are not written. | 2 distinct states, `ValidRowsWritten` violated | Holds when out-of-range hours are skipped before the INSERT | 2 distinct states, no violation |
 
-Seat-cap counterexample trace (current check-then-act, cap 1, two signups):
+Seat-cap counterexample trace (old check-then-act, cap 1, two signups):
 
 1. Signup A counts `used = 0`.
 2. Signup B counts `used = 0`.
@@ -152,7 +152,7 @@ Seat-cap counterexample trace (current check-then-act, cap 1, two signups):
 Worth a Lean 4 proof:
 
 - **Sponsored seat cap, lock version.** The invariant is `stamped <= cap` for any number of concurrent claims. TLC only checked three signups and cap 1. A machine-checked mutex proof would cover unbounded N.
-- **At-risk one open alert, unique-index version.** Same shape: unbounded concurrent creates, one winner. Worth proving after #3086 lands, not against the current find-then-create code.
+- **At-risk one open alert, unique-index version.** Same shape: unbounded concurrent creates, one winner. Worth proving against the unique index.
 
 Not worth Lean 4 now:
 
@@ -193,10 +193,10 @@ Not worth Lean 4 now:
    - [weekly recap emails](../.cursor/skills/verify/references/features/weekly-recap.md)
    - [employer jobs and applicants](../.cursor/skills/verify/references/features/employer-jobs.md)
    - [member AI tools](../.cursor/skills/verify/references/features/member-ai-tools.md)
-   Each file has the goal, actors, invariants, failure modes (including draft PR #3086), and a Mermaid statechart. The rule is in `AGENTS.md` and `CLAUDE.md`.
+   Each file has the goal, actors, invariants, failure modes (including #3086), and a Mermaid statechart. The rule is in `AGENTS.md` and `CLAUDE.md`.
 2. **Agents.** One lead splits work. Engineer agents do not all edit the same files. Zones, lanes, and the handoff format are in [AGENT-LANES.md](AGENT-LANES.md). The optional claim map is [agent-zones.json](agent-zones.json). [AGENT-DELIVERY.md](AGENT-DELIVERY.md) still owns merge authority.
 3. **Signals.** When real work appears, wake exactly one agent with the verify skill and the matching flow file. Otherwise stay quiet. The contract is [SIGNALS.md](SIGNALS.md). The map is `.cursor/signals/map.json`. `node scripts/signals-brief.mjs` prints the brief from a JSON payload. `.github/workflows/signals-nightly-brief.yml` is dispatch-only and uploads that brief as an artifact. Slack, Linear, Sentry, and GitHub wiring stay off. No agent is started from this repo.
 
 ## Event-triggered automation, later
 
-A failing nightly portal smoke, a failing `proof:smoke` from draft PR #3089, a new Sentry issue, a Linear bug labeled for this repo, or a failing required CI check on master can start an agent with the verify skill and the matching flow file. The stubs above show the brief. Do not add a live trigger until the proof bar above is routine. Quiet rules: no wake on flakes that pass on retry, and no duplicate wakes.
+A failing nightly portal smoke, a failing `proof:smoke`, a new Sentry issue, a Linear bug labeled for this repo, or a failing required CI check on master can start an agent with the verify skill and the matching flow file. The stubs above show the brief. Do not add a live trigger until the proof bar above is routine. Quiet rules: no wake on flakes that pass on retry, and no duplicate wakes.

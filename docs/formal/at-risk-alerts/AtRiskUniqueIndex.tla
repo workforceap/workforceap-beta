@@ -1,9 +1,9 @@
 ---------------------------- MODULE AtRiskUniqueIndex ----------------------------
 (*
-  Unique-index persist from draft PR #3086:
+  Unique-index persist from #3086:
 
     partial unique index at_risk_alerts_one_open_per_user_idx
-    ON at_risk_alerts (user_id) WHERE status IN ('open', 'acknowledged')
+    ON at_risk_alerts (user_id) WHERE status = 'open'
 
     create; on P2002, update the winner's row.
 

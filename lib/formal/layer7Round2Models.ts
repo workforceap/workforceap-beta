@@ -2,7 +2,7 @@
  * In-memory models of four Layer 7 round-2 invariants.
  *
  * These are models of the current check-then-act / batch-write code and of
- * the lock / unique-index / skip-bad-row versions in draft PR #3086
+ * the lock / unique-index / skip-bad-row versions from #3086
  * (`cursor/pressure-test-fixes-2dac`). They do not import Prisma, hit a
  * database, or change application behavior.
  *
@@ -196,7 +196,7 @@ export type RecapState = {
   selected: boolean[];
 };
 
-export function initRecap(runs: number, kind: RecapKind): RecapState {
+export function initRecap(runs: number): RecapState {
   return {
     emailed: false,
     sends: 0,
@@ -264,7 +264,7 @@ export function stepRecap(state: RecapState, actor: number, kind: RecapKind): Re
 }
 
 export function runRecapSchedule(schedule: number[], runs: number, kind: RecapKind): RecapState {
-  let state = initRecap(runs, kind);
+  let state = initRecap(runs);
   for (const actor of schedule) {
     if (actor < 0 || actor >= runs) continue;
     state = stepRecap(state, actor, kind);
@@ -286,22 +286,22 @@ export function runRecapSchedule(schedule: number[], runs: number, kind: RecapKi
  */
 export function recapRetryAfterCrash(kind: RecapKind): RecapState {
   if (kind === 'send-then-mark') {
-    let state = initRecap(1, kind);
+    let state = initRecap(1);
     state = stepRecap(state, 0, kind); // select
     state = stepRecap(state, 0, kind); // send, crash before mark
-    const retry = initRecap(1, kind);
+    const retry = initRecap(1);
     let next = retry;
     next = stepRecap(next, 0, kind);
     next = stepRecap(next, 0, kind);
     next = stepRecap(next, 0, kind);
     return { ...next, sends: state.sends + next.sends };
   }
-  let state = initRecap(1, kind);
+  let state = initRecap(1);
   state = stepRecap(state, 0, kind); // select
   state = stepRecap(state, 0, kind); // claim
   state = stepRecap(state, 0, kind); // send, crash after claim
   const retry = {
-    ...initRecap(1, kind),
+    ...initRecap(1),
     emailed: state.emailed,
     sends: state.sends,
   };

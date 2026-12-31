@@ -1,5 +1,6 @@
 import { Prisma, type CourseProgressStatus, type User } from '@prisma/client';
 
+import { memberReportedFactors } from '@/lib/member/counselorEscalation';
 import { getLevelForPoints } from '@/lib/member/pointsConfig';
 import { interactiveTransactionsGuaranteed } from '@/lib/db/transactionPolicy';
 import { MAX_ASSESSMENT_ATTEMPTS } from '@/lib/assessment/attempts';
@@ -855,6 +856,38 @@ export async function buildMergePreview(
 }
 
 /**
+ * A member may hold one `open` at-risk alert (partial unique index
+ * `at_risk_alerts_one_open_per_user_idx`, which the Prisma schema cannot
+ * express, so the repoint plan does not know about it). When both accounts have
+ * one, keep the primary's, carry over anything the member reported, and resolve
+ * the duplicate before the rows move.
+ */
+async function foldDuplicateOpenAlert(tx: TxClient, primaryId: string, secondaryId: string): Promise<boolean> {
+  const select = { id: true, score: true, factors: true };
+  const [primaryAlert] = await tx.atRiskAlert.findMany({ where: { userId: primaryId, status: 'open' }, select, take: 1 });
+  const [secondaryAlert] = await tx.atRiskAlert.findMany({ where: { userId: secondaryId, status: 'open' }, select, take: 1 });
+  if (!primaryAlert || !secondaryAlert) return false;
+
+  const reported = memberReportedFactors(secondaryAlert.factors);
+  if (reported.length > 0) {
+    const factors = Array.isArray(primaryAlert.factors) ? primaryAlert.factors : [];
+    const known = new Set(memberReportedFactors(factors).map((factor) => factor.name));
+    await tx.atRiskAlert.update({
+      where: { id: primaryAlert.id },
+      data: {
+        score: Math.max(primaryAlert.score, secondaryAlert.score),
+        factors: [...factors, ...reported.filter((factor) => !known.has(factor.name))] as Prisma.InputJsonValue,
+      },
+    });
+  }
+  await tx.atRiskAlert.update({
+    where: { id: secondaryAlert.id },
+    data: { status: 'resolved', resolvedAt: new Date() },
+  });
+  return true;
+}
+
+/**
  * Execute the member merge. Must be run inside a transaction.
  */
 export async function executeMemberMerge(
@@ -908,6 +941,8 @@ export async function executeMemberMerge(
   // trigger (migration 20260927230000_billing_two_stage_j5_j6) lets
   // billing_cases.member_id follow the survivor; any other repoint is refused.
   await tx.$queryRaw(Prisma.sql`SELECT set_config('app.billing_member_merge', ${`${secondaryId}>${primaryId}`}, true)`);
+
+  if (await foldDuplicateOpenAlert(tx, primaryId, secondaryId)) repointed.push('atRiskAlert(open case combined)');
 
   // 1. Repoint relations, leaf tables first, from the single plan the merge
   // preview also reads. A relation whose unique key the primary already holds

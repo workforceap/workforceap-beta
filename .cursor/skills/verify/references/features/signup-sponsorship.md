@@ -2,7 +2,7 @@
 
 How-style intent for apply signup, member signup, and partner-sponsored seats. Drive the public form with [apply](apply.md). This file is the contract a change must keep.
 
-Evidence is the factory branch at `cursor/software-factory-9c3a` (master `999295fc3`). Draft [PR #3086](https://github.com/workforceap/workforceap-beta/pull/3086) is unmerged; its findings below are current failure examples, not shipped fixes.
+Evidence is this tree, including the #3086 fixes.
 
 ## Goal
 
@@ -22,11 +22,11 @@ Public apply posts to `app/api/apply/signup/route.ts`. Member signup posts to `a
 
 Sponsorship rules live in `lib/partners/sponsorship.ts`. `isSponsorshipActive` requires `sponsoredEnrollment` and a time inside the inclusive window. `buildSponsoredSeatWhere` counts `CourseEnrollment` rows with `sponsoredByPartnerId` inside that window. `isSeatCapReached` is a **soft** cap: a null cap is uncapped; a reached cap skips the funding stamp and flags staff. The student is not blocked.
 
-On apply signup the seat count runs inside the Prisma transaction, before the enrollment upsert, so this signup does not count itself. There is no `SELECT … FOR UPDATE` on the partner row. Two concurrent signups can both read `usedSeats = cap - 1` and both stamp.
+On apply signup the seat count runs inside the Prisma transaction, before the enrollment upsert, so this signup does not count itself. It locks the partner row with `SELECT … FOR UPDATE` first, so two concurrent signups cannot both claim the last seat.
 
 Identity lookup uses `pickExactEmailMatch`. Auth rollback on a failed provision goes through `deleteOrphanAuthUserAfterFailedProvision`, not a raw `deleteUser`.
 
-Cookie `setAll` on apply signup writes whatever options the Auth client supplied. Middleware and `lib/auth/server.ts` re-apply session-only stripping, but they do not re-apply the 7-day `maxAge` from `getSupabaseCookieOptions` on a remembered session. Draft PR #3086 found that path letting Auth overwrite `maxAge` to 400 days.
+Every cookie `setAll` goes through `mergeSupabaseAuthCookieWrite`, which re-applies the 7-day or session-only lifetime. The Auth client otherwise overwrites `maxAge` with 400 days.
 
 ## Invariants
 
@@ -44,10 +44,10 @@ Cookie `setAll` on apply signup writes whatever options the Auth client supplied
 
 | Failure | What goes wrong | Evidence |
 | --- | --- | --- |
-| Last sponsored seat oversold | Two signups both stamp funding because the count is unlocked | Apply signup counts with `tx.courseEnrollment.count` and no partner row lock. Draft PR #3086: last seat oversold. |
+| Last sponsored seat oversold | Two signups both stamp funding because the count is unlocked | Guarded by the partner row lock in `app/api/apply/signup/route.ts`. |
 | Auth rollback deletes a claimed login | A failed provision calls `deleteUser` on an id another request already attached to a live `User` | Repeated in #2898, #2926, #2945, #2966, #2973, #2982, #2988, #3046. Lint now bans new direct deletes. |
 | Email matched with ILIKE / `contains` | A neighbor address is treated as the same person | #2267, #2320, #2729. |
-| Cookie lifetime stretched | Remembered-session `setAll` keeps Auth's `maxAge` instead of 7 days | Draft PR #3086. `app/api/apply/signup/route.ts` `setAll` writes `options` through. Middleware `setAll` does the same for non-session-only cookies. |
+| Cookie lifetime stretched | Remembered-session `setAll` keeps Auth's `maxAge` instead of 7 days | Guarded by `mergeSupabaseAuthCookieWrite`. |
 | Seat-cap note leaked to the member | Cap text written to `Application.notes` | Signup comments require the note on the admin alert and `logger.warn` only. |
 | Referral cookie inherited | Failed cleanup after commit, or cookie not consumed | Features KB: apply signup consumes the cookie after a successful write. |
 | Window ignored | Lifetime seat count after a term rollover leaves every new student unfunded | `buildSponsoredSeatWhere` exists to prevent this. |

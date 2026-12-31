@@ -1,6 +1,6 @@
 ---------------------------- MODULE SeatCapLocked ----------------------------
 (*
-  Lock-based seat claim from draft PR #3086
+  Lock-based seat claim from #3086
   (branch cursor/pressure-test-fixes-2dac):
 
     SELECT id FROM partners WHERE id = $partner FOR UPDATE

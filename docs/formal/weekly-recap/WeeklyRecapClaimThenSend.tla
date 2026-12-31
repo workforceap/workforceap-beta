@@ -1,6 +1,6 @@
 ---------------------------- MODULE WeeklyRecapClaimThenSend ----------------------------
 (*
-  Claim-then-send from draft PR #3086:
+  Claim-then-send from #3086:
 
     UPDATE weekly_recaps SET emailed_at = now()
       WHERE user_id = $id AND week_start = $week AND emailed_at IS NULL

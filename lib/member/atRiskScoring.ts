@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { isUniqueViolation } from '@/lib/db/uniqueViolation';
 import { prisma } from '@/lib/db/prisma';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { memberReportedFactors } from '@/lib/member/counselorEscalation';
@@ -570,7 +570,7 @@ function canonicalJson(value: unknown): string {
   );
 }
 
-export async function persistAtRiskAlert(score: AtRiskScore): Promise<void> {
+export async function persistAtRiskAlert(score: AtRiskScore, retryOnConflict = true): Promise<void> {
   const existing = await prisma.atRiskAlert.findFirst({
     where: {
       userId: score.userId,
@@ -626,29 +626,11 @@ export async function persistAtRiskAlert(score: AtRiskScore): Promise<void> {
         },
       });
     } catch (error) {
-      // Concurrent cron runs can both miss the open alert. The partial unique
-      // index turns the loser into an update of the winner's row.
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
-        throw error;
-      }
-      const raced = await prisma.atRiskAlert.findFirst({
-        where: {
-          userId: score.userId,
-          status: { in: ['open', 'acknowledged'] },
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-      if (!raced) throw error;
-      if (Math.abs(raced.score - score.score) > 10) {
-        await prisma.atRiskAlert.update({
-          where: { id: raced.id },
-          data: {
-            score: score.score,
-            factors: score.factors as any,
-            updatedAt: new Date(),
-          },
-        });
-      }
+      // Concurrent writers can both miss the open alert. The partial unique
+      // index rejects the loser, which then takes the normal update path so a
+      // member-reported factor and its score floor survive the race.
+      if (!retryOnConflict || !isUniqueViolation(error)) throw error;
+      await persistAtRiskAlert(score, false);
     }
   }
 }

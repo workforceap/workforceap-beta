@@ -156,18 +156,25 @@ export async function queueHitlOutreachCandidate(args: {
 
     // The dashboard reads saved cases only. Reuse its representative case,
     // or open one with the verified 14-day factor (no synthetic critical score).
-    const existing = await tx.atRiskAlert.findFirst({
+    const findCase = () => tx.atRiskAlert.findFirst({
       where: { userId: args.userId, status: { in: [...ACTIVE_AT_RISK_STATUSES] } },
       orderBy: [{ score: 'desc' }, { updatedAt: 'desc' }, { id: 'asc' }],
       select: { id: true },
     });
-    const alert = existing ?? await tx.atRiskAlert.create({
-      data: {
-        userId: args.userId, status: 'open', score: VERIFIED_INACTIVITY_FACTOR.weight,
-        factors: [VERIFIED_INACTIVITY_FACTOR],
-      },
-      select: { id: true },
-    });
+    let alert = await findCase();
+    if (!alert) {
+      // The scorer can open a case at the same moment. A unique violation would
+      // abort this transaction, so skip the insert and use the case that won.
+      await tx.atRiskAlert.createMany({
+        data: [{
+          userId: args.userId, status: 'open', score: VERIFIED_INACTIVITY_FACTOR.weight,
+          factors: [VERIFIED_INACTIVITY_FACTOR],
+        }],
+        skipDuplicates: true,
+      });
+      alert = await findCase();
+    }
+    if (!alert) return { queued: false, reason: 'ineligible' } as const;
     await persistEvent({
       userId: args.userId, eventName: HITL_EVENT_QUEUED,
       entityType: HITL_ENTITY_TYPE, entityId: alert.id,

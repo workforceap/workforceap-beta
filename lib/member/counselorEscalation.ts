@@ -17,6 +17,7 @@
  */
 
 import { prisma } from '@/lib/db/prisma';
+import { isUniqueViolation } from '@/lib/db/uniqueViolation';
 
 /**
  * Factor names `escalateToCounselor` writes when a MEMBER reported the
@@ -72,37 +73,47 @@ export type CounselorEscalationInput = {
   authorId?: string | null;
 };
 
-export async function escalateToCounselor(input: CounselorEscalationInput): Promise<void> {
-  const { userId, factorName, summary, noteContent, minScore = 75, authorId = null } = input;
-
+/** Add the factor to the member's open alert, or open one. */
+async function recordEscalationAlert(
+  userId: string,
+  factor: { name: string; weight: number; description: string },
+  minScore: number,
+  retryOnConflict = true,
+): Promise<void> {
   const openAlert = await prisma.atRiskAlert.findFirst({
     where: { userId, status: { in: ['open', 'acknowledged'] } },
-    orderBy: { createdAt: 'desc' },
+    // 'open' sorts after 'acknowledged': reuse the open case when both exist.
+    orderBy: [{ status: 'desc' }, { createdAt: 'desc' }],
     select: { id: true, score: true, factors: true },
   });
 
-  const factor = { name: factorName, weight: 1, description: summary };
-
-  if (openAlert) {
-    const factors = Array.isArray(openAlert.factors) ? openAlert.factors : [];
-    await prisma.atRiskAlert.update({
-      where: { id: openAlert.id },
-      data: {
-        score: Math.max(openAlert.score, minScore),
-        factors: [...factors, factor] as object[],
-        status: 'open',
-      },
-    });
-  } else {
-    await prisma.atRiskAlert.create({
-      data: {
-        userId,
-        score: minScore,
-        factors: [factor],
-        status: 'open',
-      },
-    });
+  try {
+    if (openAlert) {
+      const factors = Array.isArray(openAlert.factors) ? openAlert.factors : [];
+      await prisma.atRiskAlert.update({
+        where: { id: openAlert.id },
+        data: {
+          score: Math.max(openAlert.score, minScore),
+          factors: [...factors, factor] as object[],
+          status: 'open',
+        },
+      });
+    } else {
+      await prisma.atRiskAlert.create({
+        data: { userId, score: minScore, factors: [factor], status: 'open' },
+      });
+    }
+  } catch (error) {
+    // Another writer opened a case first; add this report to that one.
+    if (!retryOnConflict || !isUniqueViolation(error)) throw error;
+    await recordEscalationAlert(userId, factor, minScore, false);
   }
+}
+
+export async function escalateToCounselor(input: CounselorEscalationInput): Promise<void> {
+  const { userId, factorName, summary, noteContent, minScore = 75, authorId = null } = input;
+
+  await recordEscalationAlert(userId, { name: factorName, weight: 1, description: summary }, minScore);
 
   await prisma.counselorNote.create({
     data: {

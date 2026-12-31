@@ -319,6 +319,15 @@ export async function getCounselorForUser(
   };
 }
 
+/** Subgroup leader: user is leader_id of a subgroup or in subgroup_leaders */
+export async function isSubgroupLeader(userId: string): Promise<boolean> {
+  const [led, inLeaders] = await Promise.all([
+    prisma.subgroup.findFirst({ where: { leaderId: userId }, select: { id: true } }),
+    prisma.subgroupLeader.findFirst({ where: { userId }, select: { id: true } }),
+  ]);
+  return !!led || !!inLeaders;
+}
+
 /** Get subgroups this user can view (as leader or secondary leader) */
 export async function getSubgroupsForUser(
   userId: string

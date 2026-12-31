@@ -152,6 +152,21 @@ describe('GET /api/cron/weekly-recap-email', () => {
     expect(sendAdminWeeklyRecapEmail).not.toHaveBeenCalled();
   });
 
+  it('keeps the marker when something fails after the email was accepted', async () => {
+    vi.mocked(setCronRecordsProcessed).mockRejectedValueOnce(new Error('log store down'));
+    const res = await GET(request());
+    expect(res.status).toBe(500);
+    expect(sendAdminWeeklyRecapEmail).toHaveBeenCalledTimes(1);
+    expect(prisma.cronSendMarker.delete).not.toHaveBeenCalled();
+  });
+
+  it('does not release a marker it never claimed', async () => {
+    vi.mocked(prisma.cronSendMarker.create).mockRejectedValue(new Error('db down'));
+    const res = await GET(request());
+    expect(res.status).toBe(500);
+    expect(prisma.cronSendMarker.delete).not.toHaveBeenCalled();
+  });
+
   it('answers 500 and logs error when a count query throws', async () => {
     vi.mocked(prisma.user.count).mockRejectedValueOnce(new Error('users unavailable'));
 

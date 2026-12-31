@@ -1,7 +1,7 @@
 # Layer 7 round 2: concurrency and batch invariants
 
-Models of four pressure-test findings. Application code is not changed here.
-Fixed versions are in draft PR #3086 (`cursor/pressure-test-fixes-2dac`).
+Models of four pressure-test findings. The fixes from #3086 are in this tree. The
+check-then-act models describe the code before them.
 
 Run the required property tests:
 
@@ -28,7 +28,7 @@ node scripts/run-layer7-round2-tlc.mjs
 | `HoursBatchAllOrNothing` | `ValidRowsWritten` violated | 2 |
 | `HoursSkipBadRow` | holds | 2 |
 
-## Counterexample traces (current code)
+## Counterexample traces (before #3086)
 
 **Sponsored seat cap.** Signup A counts 0. Signup B counts 0. A stamps, used=1. B stamps, used=2. Cap was 1.
 

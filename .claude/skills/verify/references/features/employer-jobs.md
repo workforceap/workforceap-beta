@@ -2,7 +2,7 @@
 
 How-style intent for posting jobs, member applications, employer status moves, and placement. Gate proof is [employer-sign-in](employer-sign-in.md). This file is the hiring contract.
 
-Evidence is the factory branch at `cursor/software-factory-9c3a` (master `999295fc3`). Draft [PR #3086](https://github.com/workforceap/workforceap-beta/pull/3086) is unmerged.
+Evidence is this tree, including the #3086 fixes.
 
 ## Goal
 
@@ -27,7 +27,7 @@ Status writes go through `canTransitionJobApplicationStatus`. Hired is terminal.
 
 `JobApplication` (member tracker) is not `JobPostingApplication` (employer posting). Do not mix them.
 
-Several employer and member URL fields still use `z.string().url()`, which accepts `javascript:` and `data:`. Some other routes already use `isHttpOrHttpsUrl`. Draft PR #3086 listed stored-link validation as a finding. Employer job `sourceUrl` on create and update is still `z.string().url()`. Member apply `resumeUrl` is the same.
+Stored link fields use `httpUrl` / `optionalHttpUrl` from `lib/validation/httpUrl.ts`. `z.string().url()` accepts `javascript:` and `data:`, so lint rejects it.
 
 ## Invariants
 
@@ -45,7 +45,7 @@ Several employer and member URL fields still use `z.string().url()`, which accep
 
 | Failure | What goes wrong | Evidence |
 | --- | --- | --- |
-| `javascript:` stored as a job or resume URL | `z.string().url()` accepts it; a later click runs script | `app/api/employer/jobs/route.ts`, `app/api/employer/jobs/[id]/route.ts`, apply `resumeUrl`. Draft PR #3086. |
+| `javascript:` stored as a job or resume URL | `z.string().url()` accepts it; a later click runs script | Guarded by `httpUrl` and the `no-zod-string-url` rule. |
 | Cross-employer applicant read | Missing `employerId` on the job lookup | Applicants GET uses `job.findFirst({ id, employerId })`. Keep that. |
 | Applicant list truncated | More than 200 applications, `take: 200`, no page | `app/api/employer/jobs/[id]/applicants/route.ts`. |
 | Second employer overwrites placement | Hire updates the one `PlacementRecord` | Master tests `(c2)` `(c3)` in `lib/placement/recordPlacementFromApplication.test.ts`. |

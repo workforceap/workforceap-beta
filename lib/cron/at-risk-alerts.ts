@@ -485,7 +485,7 @@ export async function runAtRiskCounselorAlerts(
 
   if (alertsToCreate.length > 0) {
     try {
-      await prisma.atRiskAlert.createMany({ data: alertsToCreate });
+      await prisma.atRiskAlert.createMany({ data: alertsToCreate, skipDuplicates: true });
     } catch (err) {
       console.error('[at-risk-alerts] Failed to batch-create alerts:', err);
     }

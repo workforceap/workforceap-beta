@@ -2,7 +2,7 @@
 
 How-style intent for AI Career Tools and the `/api/ai/*` routes. Hub drive notes stay in [ai-tools](ai-tools.md). This file is the authz and subject contract.
 
-Evidence is the factory branch at `cursor/software-factory-9c3a` (master `999295fc3`). Draft [PR #3086](https://github.com/workforceap/workforceap-beta/pull/3086) is unmerged.
+Evidence is this tree, including the #3086 fixes.
 
 ## Goal
 
@@ -22,11 +22,11 @@ The hub at `app/(portal)/dashboard/ai-tools/page.tsx` requires `getUser()`. Sign
 
 Most generative routes (`cover-letter`, `resume-rewriter`, `gap-analyzer`, and siblings) call `getUser()`, then `resolveActOnBehalf(user.id, subjectMemberId)` in `lib/auth/actAsSubject.ts`.
 
-Self-serve: if `subjectMemberId` is missing or equal to the actor, the helper returns the actor as subject. It loads `fullName` only. It does **not** check that the actor has a member role. Draft PR #3086: member AI tools only check the session; self-serve `resolveActOnBehalf` must require member role.
+Self-serve: if `subjectMemberId` is missing or equal to the actor, the helper returns the actor as subject. It loads `fullName` only. It returns 403 unless the actor's effective role is `member`.
 
 On-behalf: staff MFA first when enforcement is on, then super admin, org admin in the subject's org, or an assigned counselor. Anyone else gets 403.
 
-Sibling routes such as `skill-mapper`, `export-pdf`, `extract-resume-text`, `extract-resume-skills`, `interview-voice`, `interview/start`, and `job-tailor` check `getUser()` and do not call `resolveActOnBehalf`. Draft PR #3086 named a `denyUnlessMemberAiSelfServe` helper for those siblings; that helper is not on this branch.
+Sibling routes such as `skill-mapper`, `export-pdf`, `extract-resume-text`, `extract-resume-skills`, `interview-voice`, `interview/start`, and `job-tailor` call `denyUnlessMemberAiSelfServe` after `getUser()`.
 
 Rate limits apply per actor. Results go through `saveAIToolResult` against the resolved subject.
 
@@ -46,8 +46,8 @@ Rate limits apply per actor. Results go through `saveAIToolResult` against the r
 
 | Failure | What goes wrong | Evidence |
 | --- | --- | --- |
-| Session-only self-serve | Employer, partner, or staff session runs member tools as themselves | `resolveActOnBehalf` self-serve branch has no role check. Draft PR #3086. |
-| Sibling routes skip subject resolution | Route checks `getUser()` only | `app/api/ai/skill-mapper/route.ts`, `export-pdf`, extract routes, interview routes. Draft PR #3086. |
+| Session-only self-serve | Employer, partner, or staff session runs member tools as themselves | Guarded by the role check in `resolveActOnBehalf`. |
+| Sibling route skips the role guard | Route checks `getUser()` only | `app/api/ai/skill-mapper/route.ts`, `export-pdf`, extract routes, interview routes. Guarded by `denyUnlessMemberAiSelfServe` and lint. |
 | Counselor acts without assignment | On-behalf allowed for any counselor | Assignment lookup in `actAsSubject.ts`. Keep the 403. |
 | MFA skipped on member AI routes | Middleware staff MFA does not cover `/api/ai/*` | `requireOnBehalfStaffMfa` exists because of that gap. |
 | Result saved on the actor during on-behalf | Member history missing; counselor history polluted | Callers must use `onBehalf.subjectUserId`. |

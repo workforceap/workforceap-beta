@@ -24,6 +24,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
 import { prisma } from '../db/prisma';
+import { escalateToCounselor } from '../member/counselorEscalation';
 
 import { buildMergePreview, executeMemberMerge } from './memberMerge';
 
@@ -81,6 +82,48 @@ function merge(fixture: Fixture) {
     executeMemberMerge(tx, fixture.primaryId, fixture.secondaryId, fixture.primaryId),
   );
 }
+
+// The contract database is built with `db push`, which cannot create a partial index.
+const ensureOpenAlertIndex = () => prisma.$executeRawUnsafe(
+  `CREATE UNIQUE INDEX IF NOT EXISTS "at_risk_alerts_one_open_per_user_idx" ON "at_risk_alerts" ("user_id") WHERE status = 'open'`,
+);
+const TROUBLE = { name: 'first90_trouble_reported', weight: 1, description: 'Reported trouble' };
+
+test('two open at-risk alerts fold into one instead of aborting the merge', async (t) => {
+  await ensureOpenAlertIndex();
+  const fixture = await makeFixture();
+  t.after(() => cleanup(fixture));
+  await prisma.atRiskAlert.createMany({
+    data: [
+      { userId: fixture.primaryId, status: 'open', score: 50, factors: [{ name: 'no_login_7_days', weight: 25 }] },
+      { userId: fixture.secondaryId, status: 'open', score: 75, factors: [TROUBLE] },
+      { userId: fixture.secondaryId, status: 'acknowledged', score: 60, factors: [] },
+    ],
+  });
+
+  await merge(fixture);
+
+  const rows = await prisma.atRiskAlert.findMany({ where: { userId: fixture.primaryId } });
+  assert.equal(rows.length, 3, 'no alert history is lost');
+  const open = rows.filter((row) => row.status === 'open');
+  assert.equal(open.length, 1);
+  assert.equal(open[0].score, 75);
+  assert.deepEqual((open[0].factors as Array<{ name: string }>).map((factor) => factor.name), ['no_login_7_days', TROUBLE.name]);
+});
+
+test('concurrent member reports share one open alert and lose neither report', async (t) => {
+  await ensureOpenAlertIndex();
+  const fixture = await makeFixture();
+  t.after(() => cleanup(fixture));
+  const report = (factorName: string) => escalateToCounselor({
+    userId: fixture.primaryId, factorName, summary: factorName, noteContent: factorName,
+  });
+  await Promise.all([report('first90_trouble_reported'), report('placement_survey_job_loss_reported')]);
+
+  const open = await prisma.atRiskAlert.findMany({ where: { userId: fixture.primaryId, status: 'open' } });
+  assert.equal(open.length, 1);
+  assert.equal(await prisma.counselorNote.count({ where: { memberId: fixture.primaryId } }), 2);
+});
 
 test('a shared one-off award no longer aborts the merge', async (t) => {
   const fixture = await makeFixture();

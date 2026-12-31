@@ -2,7 +2,7 @@
 
 How-style intent for nightly scoring, persisted alerts, and the weekly counselor email. This is a cron contract. `control-app` can open staff admin; it does not prove the job.
 
-Evidence is the factory branch at `cursor/software-factory-9c3a` (master `999295fc3`). Draft [PR #3086](https://github.com/workforceap/workforceap-beta/pull/3086) is unmerged.
+Evidence is this tree, including the #3086 fixes.
 
 ## Goal
 
@@ -21,13 +21,13 @@ Every night, score enrolled, unplaced members and persist MEDIUM+ risk to `AtRis
 
 `calculateAllAtRiskScores` pages the scoring population by id (`POPULATION_PAGE_SIZE` 1000) so the id list is complete, then scores at most `SCORING_CAP` (500) members. Members past the cap, or whose lookup failed, go to `unscoredUserIds`. The route treats "no score" as "leave the alert alone."
 
-For each MEDIUM+ score, `persistAtRiskAlert` `findFirst`s an open or acknowledged alert, updates it when the score moved by more than 10, or `create`s a new row. There is no unique index on `(userId)` for open alerts. Two overlapping runs can both miss and both insert.
+For each MEDIUM+ score, `persistAtRiskAlert` `findFirst`s an open or acknowledged alert, updates it when the score moved by more than 10, or `create`s a new row. A partial unique index allows one `open` alert per member. A writer that loses the race updates the winning row.
 
 Resolve walks stale open/acknowledged alerts with `take: 100`. Member-reported factors stay until staff close them. Rows touched after `startTime` are skipped (`updatedAt < startTime`), which is the #3064 rule: leave alerts alone when they change during the nightly run.
 
 The weekly job does not re-score. It reads CRITICAL persisted alerts, groups by counselor, and skips a member notified in the last 24 hours (`notifiedCounselorAt`). It may `createMany` missing CRITICAL alerts so it can stamp notify time.
 
-Admin Today "Active Students" and at-risk tiles come from `getAdminAttention`, which loads at most `ADMIN_ATTENTION_ROSTER_CAP` (3000) members. Draft PR #3086 found those headline counts capping at that sample.
+Admin Today "Active Students" and at-risk tiles come from `getAdminAttention`, which loads at most `ADMIN_ATTENTION_ROSTER_CAP` (3000) members. The headline counts themselves are SQL counts from `countAdminAttentionHeadlines`, so they do not cap at that sample.
 
 ## Invariants
 
@@ -37,7 +37,7 @@ Admin Today "Active Students" and at-risk tiles come from `getAdminAttention`, w
 - Member-reported escalations are never auto-resolved.
 - An alert changed during the run is not resolved by that run.
 - Coursera sync and our own emails must not make an idle learner look active (#3055).
-- At most one open or acknowledged alert per member.
+- At most one `open` alert per member. A member merge folds two open alerts into one first.
 - Cron auth accepts `Authorization: Bearer` and `x-cron-secret`. Do not add a second, narrower check.
 - Pagination must finish the population. A first page is not the roster.
 - Headline counts are SQL counts, not the length of a 3000-row attention sample.
@@ -46,12 +46,12 @@ Admin Today "Active Students" and at-risk tiles come from `getAdminAttention`, w
 
 | Failure | What goes wrong | Evidence |
 | --- | --- | --- |
-| Concurrent nightly runs duplicate alerts | Two `findFirst` misses both `create` | `persistAtRiskAlert` in `lib/member/atRiskScoring.ts`. No unique open-alert index on `AtRiskAlert`. Draft PR #3086. |
+| Concurrent nightly runs duplicate alerts | Two `findFirst` misses both `create` | `persistAtRiskAlert` in `lib/member/atRiskScoring.ts`. Guarded by `at_risk_alerts_one_open_per_user_idx`. |
 | First-page cron | A job scores or mails only the first `take` | Historical #2998, #3000. Scoring pages ids, then still caps scoring at 500. Resolve still `take: 100`. |
 | Unscored treated as recovered | Alerts resolve for members the run never scored | Route comment: keep `unscoredUserIds`. |
 | Mid-run staff change overwritten | Nightly resolve closes an alert a counselor just acknowledged | Guarded by `updatedAt < startTime` after #3064. Do not drop that filter. |
 | Idle learner looks active | Sync writes `updatedAt` / events that scoring treats as activity | #3055. |
-| Headline counts cap at 3000 | Active Students and at-risk tiles equal the attention sample | `ADMIN_ATTENTION_ROSTER_CAP = 3000` in `lib/attention/admin.ts`. Draft PR #3086. |
+| Headline counts cap at 3000 | Active Students and at-risk tiles equal the attention sample | Guarded by `lib/attention/adminHeadlines.ts`. Keep totals on SQL counts. |
 | Weekly job re-scores | Email disagrees with the dashboard | Weekly route must keep reading persisted CRITICAL rows. |
 | Auth 401 on Vercel | Inner handler checks only `x-cron-secret` | Weekly route comments record that past failure. |
 

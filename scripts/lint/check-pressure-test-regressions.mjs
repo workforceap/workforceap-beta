@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Layer 4 checks for the pressure-test bug classes. Draft PR #3086 fixes the
- * current instances. This gate stops new code from putting them back.
+ * Layer 4 checks for the pressure-test bug classes. This gate stops new code
+ * from putting them back.
  *
  * 1. User-supplied links must use `httpUrl` / `optionalHttpUrl`
  *    (`lib/validation/httpUrl.ts`), which call `isHttpOrHttpsUrl`.
@@ -17,8 +17,7 @@
  * 6. Every `app/(portal)/*` top-level segment must appear in middleware
  *    `PORTAL_PATHS` (or `ADMIN_PATHS` for `/admin`).
  *
- * Existing violations stay on the allowlists below with a TODO pointing at
- * #3086 so this PR does not change production behavior.
+ * Remaining call sites stay on the allowlists below.
  *
  * Usage: node scripts/lint/check-pressure-test-regressions.mjs
  *        node scripts/lint/check-pressure-test-regressions.mjs --inventory
@@ -40,48 +39,14 @@ export const MESSAGES = {
   portal: 'Every app/(portal) top-level segment must be listed in middleware PORTAL_PATHS (or ADMIN_PATHS for /admin) so signed-out visitors hit the login gate.',
 };
 
-/** TODO: remove after #3086 lands and the call sites use httpUrl. */
+/** Existing call sites, reviewed separately. Do not add new ones. */
 export const URL_ALLOWLIST = new Set([
-  'app/api/org/[slug]/settings/route.ts',
-  'app/api/member/applications/[id]/route.ts',
-  'app/api/employer/hiring-intents/route.ts',
-  'app/api/employer/jobs/[id]/route.ts',
-  'app/api/employer/jobs/import/route.ts',
-  'app/api/employer/jobs/import-bulk/route.ts',
-  'app/api/employer/jobs/route.ts',
-  'app/api/admin/programs/catalog/route.ts',
-  'app/api/admin/settings/organization/route.ts',
-  'app/api/admin/partners/[id]/route.ts',
-  'app/api/admin/partners/route.ts',
-  'app/api/admin/employers/route.ts',
-  'app/api/(portal)/dashboard/jobs/[id]/apply/route.ts',
   'lib/validation/jobMatchScorer.ts',
-  'lib/employer/employerSettingsSchema.ts',
   'lib/agents/knowledge/manifest.ts',
-  'lib/validation/httpUrl.ts',
 ]);
 
-/** TODO: remove after #3086 adds denyUnlessMemberAiSelfServe / member-role checks. */
+/** Existing call sites, reviewed separately. Do not add new ones. */
 export const AI_ALLOWLIST = new Set([
-  'app/api/ai/cover-letter/route.ts',
-  'app/api/ai/elevator-pitch/route.ts',
-  'app/api/ai/export-pdf/route.ts',
-  'app/api/ai/extract-resume-skills/route.ts',
-  'app/api/ai/extract-resume-text/route.ts',
-  'app/api/ai/gap-analyzer/route.ts',
-  'app/api/ai/interview/response/route.ts',
-  'app/api/ai/interview/results/route.ts',
-  'app/api/ai/interview/start/route.ts',
-  'app/api/ai/interview-practice/route.ts',
-  'app/api/ai/interview-voice/route.ts',
-  'app/api/ai/job-match-scorer/route.ts',
-  'app/api/ai/job-tailor/[jobId]/route.ts',
-  'app/api/ai/linkedin-about/route.ts',
-  'app/api/ai/linkedin-headline/route.ts',
-  'app/api/ai/resume-rewriter/route.ts',
-  'app/api/ai/resume-strength/route.ts',
-  'app/api/ai/salary-negotiation/route.ts',
-  'app/api/ai/skill-mapper/route.ts',
   'app/api/counselor/feedback/route.ts',
   'app/api/interview/history/route.ts',
   'app/api/member/readiness/summary/route.ts',
@@ -91,7 +56,7 @@ export const AI_ALLOWLIST = new Set([
   'app/api/skill-missions/[courseSlug]/hint/route.ts',
 ]);
 
-/** TODO: remove after #3086 switches admin attention headlines to SQL counts. */
+/** Existing call sites, reviewed separately. Do not add new ones. */
 export const CAP_ALLOWLIST = new Set([
   'lib/attention/admin.ts',
   'lib/attention/counselor.ts',
@@ -104,15 +69,13 @@ export const CAP_ALLOWLIST = new Set([
   'app/api/cron/weekly-recap/route.ts',
 ]);
 
-/** TODO: remove after #3086 locks the partner row before counting sponsored seats. */
+/** Existing call sites, reviewed separately. Do not add new ones. */
 export const QUOTA_ALLOWLIST = new Set([
-  'app/api/apply/signup/route.ts',
 ]);
 
-/** TODO: remove after #3086 claims emailedAt / cronSendMarker before send. */
+/** Existing call sites, reviewed separately. Do not add new ones. */
 export const CRON_ALLOWLIST = new Set([
   'app/api/cron/weekly-recap/route.ts',
-  'app/api/cron/weekly-recap-email/route.ts',
   'app/api/cron/applicant-aging-digest/route.ts',
   'app/api/cron/applicant-followup/route.ts',
   'app/api/cron/course-accountability/route.ts',
@@ -130,14 +93,12 @@ export const CRON_ALLOWLIST = new Set([
   'lib/cron/onboardingStallNudges.ts',
 ]);
 
-/**
- * TODO: /leader is fixed by #3086. /coach is still missing from PORTAL_PATHS
- * on this branch; keep it allowlisted until that gate lands.
- */
-export const PORTAL_ALLOWLIST = new Set(['/leader', '/coach']);
+/** /coach redirects signed-out visitors itself; /coach/chat must answer 401, not a login redirect. */
+export const PORTAL_ALLOWLIST = new Set(['/coach']);
 
 const ROLE_GUARDS = new Set([
   'denyUnlessMemberAiSelfServe',
+  'resolveActOnBehalf',
   'isAdmin',
   'isAdminInOrg',
   'isSuperAdmin',

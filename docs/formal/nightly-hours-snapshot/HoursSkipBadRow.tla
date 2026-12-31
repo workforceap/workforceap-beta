@@ -1,6 +1,6 @@
 ---------------------------- MODULE HoursSkipBadRow ----------------------------
 (*
-  Skip-bad-row writer from draft PR #3086:
+  Skip-bad-row writer from #3086:
 
     drop non-finite, negative, and hours > 999999.99, then INSERT the rest.
 

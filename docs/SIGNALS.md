@@ -10,7 +10,7 @@ This file is the contract. The in-repo stubs are:
 
 Nothing here changes Slack, Sentry, Linear, Vercel, or GitHub settings. The stubs do not start agents.
 
-The flow names come from the verify map in [`.cursor/skills/verify/references/features/`](../.cursor/skills/verify/references/features/README.md). Extra flows from draft PR #3089 (`proof:smoke`, counselor, employer jobs, and the rest) are in the map; if that file is not on the current tree, the brief falls back to the nearest flow that is present. Zone ids come from draft PR #3090's [AGENT-LANES.md](https://github.com/workforceap/workforceap-beta/blob/cursor/factory-intent-agent-lanes-cbad/docs/AGENT-LANES.md) contract: `auth-middleware`, `billing-sponsorship`, `crons`, `ai-routes`, `admin-ui`, `member-portal`, `employer-portal`, `prisma-migrations`, `lint-factory`. Surfaces that file leaves with the lead (public pages, counselor, partner, leader) use zone `lead`.
+The flow names come from the verify map in [`.cursor/skills/verify/references/features/`](../.cursor/skills/verify/references/features/README.md). If a mapped flow file is missing, the brief falls back to the nearest flow that is present. Zone ids come from the [AGENT-LANES.md](AGENT-LANES.md) contract: `auth-middleware`, `billing-sponsorship`, `crons`, `ai-routes`, `admin-ui`, `member-portal`, `employer-portal`, `prisma-migrations`, `lint-factory`. Surfaces that file leaves with the lead (public pages, counselor, partner, leader) use zone `lead`.
 
 ## What the woken agent gets
 
@@ -53,11 +53,11 @@ A flake that fails once and then passes is not work.
 
 Playwright CI already retries (`retries: 2`). A pass on retry is flaky, not a failure.
 
-### 2. Failing `proof:smoke` (draft PR #3089)
+### 2. Failing `proof:smoke`
 
 | | |
 | --- | --- |
-| Trigger | `npm run proof:smoke` exits non-zero. The command is on draft PR #3089, not on this branch until that PR lands. |
+| Trigger | `npm run proof:smoke` exits non-zero. |
 | Dedupe key | `proof-smoke:<sorted failed flow ids>` |
 | Flow and zone | First failed flow, or the failed route. Default `member-home` / `member-portal`. |
 | Quiet | Exit 0, pass-on-retry, duplicate key. |
@@ -115,7 +115,7 @@ Pass `"seenKeys": ["sentry:555001"]` in the payload to simulate a duplicate.
 
 Do these only after the Layer 6 proof bar is routine, and only with an explicit decision. Do not skip the quiet rules.
 
-1. Land draft PR #3089 if `proof:smoke` should be a signal, and draft PR #3090 if `docs/AGENT-LANES.md` should live on the same branch as this map.
+1. Decide whether `proof:smoke` should be a signal.
 2. Keep `signals-nightly-brief.yml` dispatch-only until a person has inspected a few brief artifacts.
 3. Add a repository variable only when ready, for example `FACTORY_SIGNALS_WAKE=on`. Do not add it in this PR.
 4. After that variable exists, a later change may add `workflow_run` on the nightly smoke workflows, still gated on the variable, still producing a brief artifact first.
