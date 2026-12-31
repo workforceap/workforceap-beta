@@ -14,6 +14,12 @@ Evidence window: the last 300 commits on `master`, from 2026-09-25 through 2026-
 | Concurrent invite / enrollment restamp | #2923, #2944, #2971, #2994 | Not fully lintable. The enrollment writer ban already forces `upsertEquivalentCourseEnrollment`. The Layer 7 pilot covers a different order-sensitive invariant. |
 | Cron pages that stop at the first page | #2998, #3000 | Documented. A general "unbounded take" ban already exists in `eslint.config.mjs`. |
 | 500 responses echoing `error.message` | #2977, #2978 | Documented. Many routes still return a controlled `error.message` for 400s, so a blanket ban would be noisy. |
+| User-supplied links accepted `javascript:` via `z.string().url()` | pressure test, #3086 | `scripts/lint/check-pressure-test-regressions.mjs` and `rules/ast-grep/no-zod-string-url.yml`. New code uses `httpUrl` / `optionalHttpUrl`. Existing call sites are allowlisted pending #3086. |
+| Member AI routes checked only the session | pressure test, #3086 | Same lint script. New model-calling routes must call a role guard such as `denyUnlessMemberAiSelfServe`. |
+| Capped `findMany` fed an official count or tile | pressure test, #3086 | Same lint script. Official totals use a SQL `count`. |
+| Seat count then write without a lock | pressure test, #3086 | Same lint script. Seat/quota/cap writes take `FOR UPDATE` or `pg_advisory_xact_lock`. |
+| Cron email sent before claiming a sent marker | pressure test, #3086 | Same lint script. Claim `emailedAt` or insert `cronSendMarker` first. |
+| Portal segment missing from middleware `PORTAL_PATHS` | `/leader`, #3086 | Same lint script. Every `app/(portal)/*` top-level segment must be listed. |
 
 Already enforced before this change, and left in place: direct `memberEvent` and `courseEnrollment` writes, fire-and-forget email and Discord, Prisma `take` at or above 5000, raw Resend sends, member-where spreads.
 
@@ -26,6 +32,7 @@ Already enforced before this change, and left in place: direct `memberEvent` and
 - `ast-grep scan`
 - client/server boundary check
 - Auth-delete and email-contains check
+- Pressure-test regression check (`scripts/lint/check-pressure-test-regressions.mjs`)
 - `factory-check`
 
 Each new failure names the helper or equality check to use instead.

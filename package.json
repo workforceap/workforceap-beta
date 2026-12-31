@@ -19,7 +19,7 @@
     "postinstall": "node scripts/prisma-env.js prisma generate",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint . && oxlint app lib components hooks && depcruise hooks --config .dependency-cruiser.cjs && ast-grep scan && node scripts/lint/check-type-floor.mjs && node scripts/lint/verify-no-retired-groq-models.mjs && node scripts/lint/check-member-where-spread.mjs && node scripts/lint/check-client-server-boundary.mjs && node scripts/lint/check-auth-delete-and-email-match.mjs && node scripts/factory-check.mjs",
+    "lint": "eslint . && oxlint app lib components hooks && depcruise hooks --config .dependency-cruiser.cjs && ast-grep scan && node scripts/lint/check-type-floor.mjs && node scripts/lint/verify-no-retired-groq-models.mjs && node scripts/lint/check-member-where-spread.mjs && node scripts/lint/check-client-server-boundary.mjs && node scripts/lint/check-auth-delete-and-email-match.mjs && node scripts/lint/check-pressure-test-regressions.mjs && node scripts/factory-check.mjs",
     "ast-grep": "ast-grep scan",
     "factory:check": "node scripts/factory-check.mjs",
     "control-app": "node scripts/control-app.mjs",

@@ -1,0 +1,11 @@
+import { sendWeeklyRecapEmail } from '@/lib/email';
+import { prisma } from '@/lib/db/prisma';
+
+export async function handle() {
+  const claimed = await prisma.weeklyRecap.updateMany({
+    where: { emailedAt: null },
+    data: { emailedAt: new Date() },
+  });
+  if (claimed.count === 0) return;
+  await sendWeeklyRecapEmail({ to: 'a@example.com' });
+}
