@@ -19,3 +19,5 @@ The application form or its first step is visible.
 ## Gotchas
 
 A locale redirect is fine if the form still appears.
+
+Seat counting, Auth rollback, and cookie lifetime are in [signup-sponsorship](signup-sponsorship.md).

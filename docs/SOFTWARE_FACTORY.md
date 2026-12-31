@@ -113,10 +113,16 @@ stateDiagram-v2
 | tlaplus/tlaplus | used | Spec checked in. TLC runs locally when the jar is present. |
 | leanprover/lean4 | documented-only | Later option. Not installed. |
 
-## Layers 1-3, later
+## Layers 1-3
 
-1. **Intent.** Before a wide change, restate the goal with the `how` skill and, when the flow has states, draw it before building.
-2. **Agents.** One lead splits work. Engineer agents do not all edit the same files. `docs/AGENT-DELIVERY.md` already owns merge authority.
+1. **Intent.** Before touching more than 8 files, or any of the five high-risk flows, restate the goal with the `how` skill and link the flow file. The intent docs live next to the verify map:
+   - [signup and sponsorship seats](../.cursor/skills/verify/references/features/signup-sponsorship.md)
+   - [at-risk cron](../.cursor/skills/verify/references/features/at-risk-cron.md)
+   - [weekly recap emails](../.cursor/skills/verify/references/features/weekly-recap.md)
+   - [employer jobs and applicants](../.cursor/skills/verify/references/features/employer-jobs.md)
+   - [member AI tools](../.cursor/skills/verify/references/features/member-ai-tools.md)
+   Each file has the goal, actors, invariants, failure modes (including draft PR #3086), and a Mermaid statechart. The rule is in `AGENTS.md` and `CLAUDE.md`.
+2. **Agents.** One lead splits work. Engineer agents do not all edit the same files. Zones, lanes, and the handoff format are in [AGENT-LANES.md](AGENT-LANES.md). The optional claim map is [agent-zones.json](agent-zones.json). [AGENT-DELIVERY.md](AGENT-DELIVERY.md) still owns merge authority.
 3. **Signals.** Slack, Linear, and alerts should wake an agent only when there is work. That wiring stays outside this repo for now.
 
 ## Event-triggered automation, later

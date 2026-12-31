@@ -327,7 +327,7 @@ Small related changes can share a short-lived feature branch and one release PR.
 Eligible child PRs retain global guards and Node tests while selecting covered
 Vitest tests; sensitive changes and the combined release receive full validation.
 Unknown coverage blocks the child lane until `ci-full` requests all release gates.
-See the [agent delivery contract](../AGENT-DELIVERY.md) for ownership and closeout.
+See the [agent delivery contract](../AGENT-DELIVERY.md) for ownership and closeout, and [agent lanes](../AGENT-LANES.md) for file-ownership zones.
 
 The program catalog hero and metadata describe training and vendor-exam preparation;
 completion and separate certification exams remain distinct. Root and Astro locale

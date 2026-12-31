@@ -9,6 +9,8 @@
 
 Read [docs/SOFTWARE_FACTORY.md](docs/SOFTWARE_FACTORY.md) and [brain/index.md](brain/index.md) before a non-trivial change. The wrong way should fail `npm run lint`. Before a PR is done, follow [.cursor/skills/verify/SKILL.md](.cursor/skills/verify/SKILL.md): show the check failing, show it passing, and record the user flow with `node scripts/control-app.mjs`. Explain an unfamiliar area with the `how` skill before editing it.
 
+Restate before a wide change: before touching more than 8 files, or any of the five high-risk flows (signup and sponsorship seats, at-risk cron, weekly recap emails, employer jobs and applicants, member AI tools), restate the intent with the `how` skill and link the flow file under [.cursor/skills/verify/references/features/](.cursor/skills/verify/references/features/README.md). Parallel work follows [docs/AGENT-LANES.md](docs/AGENT-LANES.md): one lead splits work, each engineer owns one zone.
+
 ## Coordinated feature delivery
 
 Read [the agent delivery contract](docs/AGENT-DELIVERY.md) before assigning,

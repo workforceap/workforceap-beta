@@ -19,3 +19,5 @@ Signed out: redirect to login. Signed in employer: the employer surface.
 ## Gotchas
 
 /employer without a session is a gate check.
+
+Jobs, applicants, and placement are in [employer-jobs](employer-jobs.md).

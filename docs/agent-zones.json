@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "purpose": "CODEOWNERS-style zone map for agent claims. Not GitHub CODEOWNERS. Does not change review requirements.",
+  "mergeAuthority": "docs/AGENT-DELIVERY.md",
+  "roles": [
+    "lead-orchestrator",
+    "coding-engineer",
+    "reviewer",
+    "proof-runner"
+  ],
+  "zones": [
+    {
+      "id": "auth-middleware",
+      "paths": [
+        "middleware.ts",
+        "lib/auth/",
+        "lib/tenant/",
+        "lib/supabase/",
+        "app/api/auth/"
+      ],
+      "exclude": [
+        "lib/auth/actAsSubject.ts"
+      ]
+    },
+    {
+      "id": "billing-sponsorship",
+      "paths": [
+        "lib/partners/sponsorship.ts",
+        "lib/billing/",
+        "lib/stripe/",
+        "app/api/apply/signup/",
+        "app/api/stripe/",
+        "app/api/employer/subscribe/"
+      ]
+    },
+    {
+      "id": "crons",
+      "paths": [
+        "app/api/cron/",
+        "lib/cron/",
+        "lib/member/atRiskScoring.ts",
+        "vercel.json"
+      ]
+    },
+    {
+      "id": "ai-routes",
+      "paths": [
+        "app/api/ai/",
+        "lib/ai/",
+        "lib/auth/actAsSubject.ts",
+        "app/(portal)/dashboard/ai-tools/"
+      ]
+    },
+    {
+      "id": "admin-ui",
+      "paths": [
+        "app/admin/",
+        "app/api/admin/",
+        "components/admin/",
+        "lib/admin/",
+        "lib/attention/"
+      ]
+    },
+    {
+      "id": "member-portal",
+      "paths": [
+        "app/(portal)/dashboard/",
+        "app/api/member/",
+        "lib/member/"
+      ],
+      "exclude": [
+        "app/(portal)/dashboard/ai-tools/",
+        "lib/member/atRiskScoring.ts"
+      ]
+    },
+    {
+      "id": "employer-portal",
+      "paths": [
+        "app/(portal)/employer/",
+        "app/api/employer/",
+        "lib/employer/",
+        "lib/jobs/",
+        "lib/jobApplications/",
+        "lib/placement/"
+      ]
+    },
+    {
+      "id": "prisma-migrations",
+      "paths": [
+        "prisma/schema.prisma",
+        "prisma/migrations/"
+      ]
+    },
+    {
+      "id": "lint-factory",
+      "paths": [
+        "scripts/lint/",
+        "scripts/factory-check.mjs",
+        "scripts/control-app.mjs",
+        "scripts/control-app-flows.json",
+        "docs/SOFTWARE_FACTORY.md",
+        "docs/AGENT-LANES.md",
+        "docs/agent-zones.json",
+        ".cursor/skills/",
+        ".claude/skills/",
+        "rules/ast-grep/",
+        "AGENTS.md",
+        "CLAUDE.md"
+      ]
+    }
+  ],
+  "highRiskFlows": [
+    {
+      "id": "signup-sponsorship",
+      "intent": ".cursor/skills/verify/references/features/signup-sponsorship.md",
+      "zones": ["billing-sponsorship", "auth-middleware"]
+    },
+    {
+      "id": "at-risk-cron",
+      "intent": ".cursor/skills/verify/references/features/at-risk-cron.md",
+      "zones": ["crons"]
+    },
+    {
+      "id": "weekly-recap",
+      "intent": ".cursor/skills/verify/references/features/weekly-recap.md",
+      "zones": ["crons"]
+    },
+    {
+      "id": "employer-jobs",
+      "intent": ".cursor/skills/verify/references/features/employer-jobs.md",
+      "zones": ["employer-portal"]
+    },
+    {
+      "id": "member-ai-tools",
+      "intent": ".cursor/skills/verify/references/features/member-ai-tools.md",
+      "zones": ["ai-routes"]
+    }
+  ]
+}

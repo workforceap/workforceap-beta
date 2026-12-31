@@ -19,3 +19,5 @@ Signed out: redirect to login. Signed in staff: the admin surface.
 ## Gotchas
 
 A member session must not be treated as staff proof.
+
+At-risk tiles and the nightly scorer are in [at-risk-cron](at-risk-cron.md).
