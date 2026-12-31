@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { courseraApprovalBlockedByConsent } from '@/lib/admin/courseraConsentGate';
 import { getUser } from '@/lib/auth/server';
 import { isAdmin, isSuperAdmin } from '@/lib/auth/roles';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
@@ -52,7 +53,17 @@ export const PATCH = withApiGuc(async (
   }
   const existing = await prisma.$transaction((tx) => tx.programChangeRequest.findFirst({
     where: { id, ...tenantFilter },
-    include: { user: { select: { id: true, enrolledProgram: true, organizationId: true } } },
+    include: {
+      user: {
+        select: {
+          id: true,
+          enrolledProgram: true,
+          organizationId: true,
+          courseraEnrollmentApproved: true,
+          profile: { select: { isMinor: true, parentalConsentGiven: true } },
+        },
+      },
+    },
   }));
   if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   if (existing.status !== 'PENDING') {
@@ -62,6 +73,12 @@ export const PATCH = withApiGuc(async (
 
   const nextStatus = parsed.data.status;
   const orgId = existing.user.organizationId;
+  // Funding confirmation is not guardian consent. Skip the seat unlock when
+  // the member is a minor without `parentalConsentGiven`; keep an already-
+  // approved flag so a later program change cannot silently revoke it.
+  const activateCourseraSeat =
+    !courseraApprovalBlockedByConsent(existing.user.profile)
+    || existing.user.courseraEnrollmentApproved === true;
   if (
     nextStatus === 'APPROVED'
     && isCurriculumMigrationPending(requestedProgramSlug)
@@ -88,21 +105,19 @@ export const PATCH = withApiGuc(async (
     if (claim.count !== 1) return { claimed: false };
 
     if (nextStatus === 'APPROVED') {
-      // Approving a counselor-initiated program-change request is a strong
-      // signal that funding is confirmed for this learner: the counselor
-      // submitted the request and an admin is now signing off. We auto-set
-      // `courseraEnrollmentApproved` here so the member's "Enroll in this
-      // course" button unlocks immediately on the new program. The flag is
-      // never auto-set by DB defaults — only by explicit code paths like
-      // this one and the admin "Approve enrollment" toggle. See
+      // Funding sign-off still does not waive guardian consent. See
       // `docs/COURSERA-ENROLLMENT-FLOW.md`.
       await tx.user.update({
         where: { id: existing.userId },
         data: {
           enrolledProgram: requestedProgramSlug,
-          courseraEnrollmentApproved: true,
-          courseraEnrollmentApprovedAt: new Date(),
-          courseraEnrollmentApprovedById: user.id,
+          ...(activateCourseraSeat
+            ? {
+                courseraEnrollmentApproved: true,
+                courseraEnrollmentApprovedAt: new Date(),
+                courseraEnrollmentApprovedById: user.id,
+              }
+            : {}),
         },
       });
 
@@ -177,20 +192,23 @@ export const PATCH = withApiGuc(async (
       },
     }).catch(() => {});
 
-    // Audit-log the eligibility flag flip. Tracking this in the same place as
+    // Audit-log the eligibility flag flip only when this approval actually
+    // unlocked (or re-stamped) a seat. Tracking this in the same place as
     // the other audit_logs rows (B4B writes, WIOA reviews) means a single
     // query on `target_id = <memberId>` shows the full Coursera-spend trail.
-    auditLog({
-      actorUserId: user.id,
-      action: 'coursera_enrollment_approved',
-      targetType: 'User',
-      targetId: existing.userId,
-      metadata: {
-        source: 'program_change_request_approved',
-        programChangeRequestId: id,
-        programSlug: requestedProgramSlug,
-      },
-    }).catch(() => {});
+    if (activateCourseraSeat) {
+      auditLog({
+        actorUserId: user.id,
+        action: 'coursera_enrollment_approved',
+        targetType: 'User',
+        targetId: existing.userId,
+        metadata: {
+          source: 'program_change_request_approved',
+          programChangeRequestId: id,
+          programSlug: requestedProgramSlug,
+        },
+      }).catch(() => {});
+    }
   }
 
   const actorRole = (await isSuperAdmin(user.id)) ? 'super_admin' : 'admin';

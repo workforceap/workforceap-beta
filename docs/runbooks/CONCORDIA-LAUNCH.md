@@ -67,7 +67,7 @@ Review daily during launch week, then settle into a Tue/Fri cadence. Each review
 1. Review pending CHS applications (filter by the CHS partner / `partner_ref:chs2026`). The partner detail funnel strip is the at-a-glance view.
 2. Cross-check **each** applicant against the school's consent roster, or send a tokenized guardian link from the member consent panel.
 3. Bulk-approve **ONLY** consented students. For this cohort, the attestation checkbox means **"consent verified."**
-4. Flip `courseraEnrollmentApproved` **ONLY** for students who are both approved **and** consented. The admin toggle refuses a minor without `parentalConsentGiven`.
+4. Flip `courseraEnrollmentApproved` **ONLY** for students who are both approved **and** consented. The admin toggle refuses a minor without `parentalConsentGiven`. Approving a counselor program-change request also skips that unlock until consent is on file (the program assignment still proceeds).
 
 ## Consent Rules
 
@@ -98,7 +98,7 @@ Invite Dr. Rader to the partner portal via the **Invite** button on `/admin/part
 | `/enroll/concordia` 404s | Partner missing, inactive, `enrollmentPageEnabled` off, or catalog empty | Re-run `create-chs-partner.ts`. |
 | Duplicate email (student already has an account) | Signup blocked on existing email | Student logs in, or resets their password. |
 | Verification email filtered by school mail | Student never verifies | Personal-email fallback for the student; ask CHS IT to allowlist workforceap.org sending domains. |
-| Admin tries to approve Coursera for a minor without consent | API returns 409; toggle stays off | Record the school packet or send the guardian consent link first. |
+| Admin tries to approve Coursera for a minor without consent | Toggle API returns 409 and stays off. Approving a program-change request assigns the program but does **not** flip `courseraEnrollmentApproved`. | Record the school packet or send the guardian consent link first, then use the toggle. |
 
 ## The Email — Ready-to-Send Draft
 

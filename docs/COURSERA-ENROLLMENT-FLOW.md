@@ -21,14 +21,17 @@ defaults):
 1. **Counselor program-change approval** —
    `app/api/admin/program-change-requests/[id]/route.ts`. When an admin
    approves a counselor-submitted program change, the flag flips to true
-   and an `audit_logs` row is written with `action =
+   **unless** the member is a minor without `parentalConsentGiven` (same
+   `courseraApprovalBlockedByConsent` check as the toggle). The program
+   assignment still happens. An already-approved seat is not revoked.
+   When the flag does flip, an `audit_logs` row is written with `action =
    coursera_enrollment_approved` and `metadata.source =
    program_change_request_approved`.
 2. **Admin "Approve enrollment" toggle** —
    `app/api/admin/members/[id]/coursera-enrollment-approval/route.ts`,
    surfaced as `<MemberCourseraEnrollmentApproval>` on the admin member
    detail page. Both directions (`approved → revoked` and back) write
-   audit rows.
+   audit rows. Approving a minor without guardian consent returns 409.
 3. **Future: counselor self-service enroll** — not implemented in this
    PR. When added, it should follow the same pattern as #1.
 

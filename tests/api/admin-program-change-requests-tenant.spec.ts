@@ -344,6 +344,13 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
         courseraEnrollmentApprovedById: ADMIN_ID,
       }),
     });
+    expect(h.auditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'coursera_enrollment_approved',
+        targetId: MEMBER_ID,
+        metadata: expect.objectContaining({ source: 'program_change_request_approved' }),
+      }),
+    );
     expect(h.enrollmentUpdateMany).toHaveBeenCalledWith({
       where: {
         userId: MEMBER_ID,
@@ -370,6 +377,71 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
       }),
     );
     expect(h.rewardReferral).toHaveBeenCalledWith(MEMBER_ID);
+  });
+
+  it('approves a minor without guardian consent without unlocking a Coursera seat', async () => {
+    h.findFirst.mockResolvedValue({
+      ...pendingRequest,
+      user: {
+        ...pendingRequest.user,
+        courseraEnrollmentApproved: false,
+        profile: { isMinor: true, parentalConsentGiven: false },
+      },
+    });
+    const res = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
+    expect(res.status).toBe(200);
+    expect(h.userUpdate).toHaveBeenCalledWith({
+      where: { id: MEMBER_ID },
+      data: { enrolledProgram: CANONICAL_SLUG },
+    });
+    expect(h.userUpdate.mock.calls[0][0].data).not.toHaveProperty('courseraEnrollmentApproved');
+    expect(h.upsertEnrollment).toHaveBeenCalled();
+    expect(h.rewardReferral).toHaveBeenCalledWith(MEMBER_ID);
+    expect(h.auditLog).not.toHaveBeenCalled();
+  });
+
+  it('still unlocks Coursera when a minor already has guardian consent', async () => {
+    h.findFirst.mockResolvedValue({
+      ...pendingRequest,
+      user: {
+        ...pendingRequest.user,
+        courseraEnrollmentApproved: false,
+        profile: { isMinor: true, parentalConsentGiven: true },
+      },
+    });
+    const res = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
+    expect(res.status).toBe(200);
+    expect(h.userUpdate).toHaveBeenCalledWith({
+      where: { id: MEMBER_ID },
+      data: expect.objectContaining({
+        enrolledProgram: CANONICAL_SLUG,
+        courseraEnrollmentApproved: true,
+        courseraEnrollmentApprovedById: ADMIN_ID,
+      }),
+    });
+    expect(h.auditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'coursera_enrollment_approved', targetId: MEMBER_ID }),
+    );
+  });
+
+  it('does not revoke an already-approved Coursera seat when the member is a minor without consent', async () => {
+    h.findFirst.mockResolvedValue({
+      ...pendingRequest,
+      user: {
+        ...pendingRequest.user,
+        courseraEnrollmentApproved: true,
+        profile: { isMinor: true, parentalConsentGiven: false },
+      },
+    });
+    const res = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
+    expect(res.status).toBe(200);
+    expect(h.userUpdate).toHaveBeenCalledWith({
+      where: { id: MEMBER_ID },
+      data: expect.objectContaining({
+        enrolledProgram: CANONICAL_SLUG,
+        courseraEnrollmentApproved: true,
+      }),
+    });
   });
 
   it('keeps an empty tenant filter for a super-admin review', async () => {
