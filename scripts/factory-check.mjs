@@ -13,8 +13,11 @@ const required = [
   'scripts/control-app.mjs',
   'scripts/control-app-flows.json',
   'docs/SOFTWARE_FACTORY.md',
+  'docs/SIGNALS.md',
   'docs/formal/coursera-learning-hours/LearningHours.tla',
   'brain/index.md',
+  '.cursor/signals/map.json',
+  'scripts/signals-brief.mjs',
 ];
 
 const missing = required.filter((file) => !existsSync(file));

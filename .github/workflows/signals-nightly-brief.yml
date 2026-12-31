@@ -1,0 +1,57 @@
+name: Signals nightly brief (disabled)
+
+# Layer 3 stub. Shows how a nightly smoke failure would become one agent brief.
+# Disabled by default: workflow_dispatch only. No schedule, workflow_run, or
+# repository_dispatch. Does not call Slack, Sentry, Linear, Vercel, or GitHub
+# APIs, and does not start an agent. See docs/SIGNALS.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      payload:
+        description: "Optional signal JSON. Defaults to the sample nightly portal-smoke failure."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  brief:
+    name: Print the agent brief artifact
+    if: github.repository == 'workforceap/workforceap-beta'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+
+      - name: Build the brief from a fixture or the dispatch payload
+        env:
+          DISPATCH_PAYLOAD: ${{ inputs.payload }}
+        run: |
+          set -euo pipefail
+          mkdir -p tmp/signals
+          if [ -n "${DISPATCH_PAYLOAD}" ]; then
+            printf '%s\n' "$DISPATCH_PAYLOAD" > tmp/signals/payload.json
+          else
+            cp scripts/fixtures/signals/nightly-portal-smoke-failure.json tmp/signals/payload.json
+          fi
+          node scripts/signals-brief.mjs < tmp/signals/payload.json > tmp/signals/brief.json
+          cat tmp/signals/brief.json
+
+      - name: Upload the brief
+        uses: actions/upload-artifact@v4
+        with:
+          name: signals-brief-${{ github.run_id }}
+          path: tmp/signals/brief.json
+          if-no-files-found: error
+          retention-days: 7

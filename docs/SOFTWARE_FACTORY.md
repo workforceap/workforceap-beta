@@ -117,8 +117,8 @@ stateDiagram-v2
 
 1. **Intent.** Before a wide change, restate the goal with the `how` skill and, when the flow has states, draw it before building.
 2. **Agents.** One lead splits work. Engineer agents do not all edit the same files. `docs/AGENT-DELIVERY.md` already owns merge authority.
-3. **Signals.** Slack, Linear, and alerts should wake an agent only when there is work. That wiring stays outside this repo for now.
+3. **Signals.** When real work appears, wake exactly one agent with the verify skill and the matching flow file. Otherwise stay quiet. The contract is [SIGNALS.md](SIGNALS.md). The map is `.cursor/signals/map.json`. `node scripts/signals-brief.mjs` prints the brief from a JSON payload. `.github/workflows/signals-nightly-brief.yml` is dispatch-only and uploads that brief as an artifact. Slack, Linear, Sentry, and GitHub wiring stay off. No agent is started from this repo.
 
 ## Event-triggered automation, later
 
-A failing nightly portal smoke, a new Sentry issue, or a Linear bug can start an agent with the verify skill and the matching flow file. Do not add that trigger until the proof bar above is routine.
+A failing nightly portal smoke, a failing `proof:smoke` from draft PR #3089, a new Sentry issue, a Linear bug labeled for this repo, or a failing required CI check on master can start an agent with the verify skill and the matching flow file. The stubs above show the brief. Do not add a live trigger until the proof bar above is routine. Quiet rules: no wake on flakes that pass on retry, and no duplicate wakes.
