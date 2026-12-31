@@ -2,7 +2,7 @@
 
 Workforce AP is a Next.js App Router application with a public site and authenticated member, counselor, employer, partner and staff surfaces. Vercel hosts the production application. Supabase supplies authentication, PostgreSQL and storage; Prisma is the principal application database client. The production build also compiles the Astro `marketing/` tree and copies its output into Next's `public/`; check route ownership before changing either public surface. Historical homelab deployment artifacts do not define current production delivery.
 
-Read [AGENTS.md](../../AGENTS.md), [the software factory](../SOFTWARE_FACTORY.md), [agent lanes](../AGENT-LANES.md), and [KB navigation](README.md). Current dependency versions come from [package.json](../../package.json) and its lockfile, not this prose. High-risk flow intent lives in the [verify flow map](../../.cursor/skills/verify/references/features/README.md).
+Read [AGENTS.md](../../AGENTS.md), [the software factory](../SOFTWARE_FACTORY.md), [agent lanes](../AGENT-LANES.md), [signals](../SIGNALS.md), and [KB navigation](README.md). Current dependency versions come from [package.json](../../package.json) and its lockfile, not this prose. High-risk flow intent lives in the [verify flow map](../../.cursor/skills/verify/references/features/README.md).
 
 ## Locate the change
 

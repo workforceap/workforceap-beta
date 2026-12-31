@@ -1,0 +1,9 @@
+{
+  "action": "completed",
+  "check_run": {
+    "name": "Typecheck & Build",
+    "conclusion": "failure",
+    "head_sha": "999295fc3aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "check_suite": { "head_branch": "master" }
+  }
+}

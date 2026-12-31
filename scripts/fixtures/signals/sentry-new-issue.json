@@ -1,0 +1,15 @@
+{
+  "action": "created",
+  "data": {
+    "issue": {
+      "id": "555001",
+      "status": "unresolved",
+      "culprit": "/dashboard/ai-tools",
+      "title": "TypeError in AI Career Tools"
+    },
+    "event": {
+      "transaction": "GET /dashboard/ai-tools",
+      "request": { "url": "https://www.workforceap.org/dashboard/ai-tools" }
+    }
+  }
+}

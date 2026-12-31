@@ -21,8 +21,11 @@ const required = [
   'docs/SOFTWARE_FACTORY.md',
   'docs/AGENT-LANES.md',
   'docs/agent-zones.json',
+  'docs/SIGNALS.md',
   'docs/formal/coursera-learning-hours/LearningHours.tla',
   'brain/index.md',
+  '.cursor/signals/map.json',
+  'scripts/signals-brief.mjs',
 ];
 
 const missing = required.filter((file) => !existsSync(file));

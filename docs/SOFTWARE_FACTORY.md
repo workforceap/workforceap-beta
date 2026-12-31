@@ -123,8 +123,8 @@ stateDiagram-v2
    - [member AI tools](../.cursor/skills/verify/references/features/member-ai-tools.md)
    Each file has the goal, actors, invariants, failure modes (including draft PR #3086), and a Mermaid statechart. The rule is in `AGENTS.md` and `CLAUDE.md`.
 2. **Agents.** One lead splits work. Engineer agents do not all edit the same files. Zones, lanes, and the handoff format are in [AGENT-LANES.md](AGENT-LANES.md). The optional claim map is [agent-zones.json](agent-zones.json). [AGENT-DELIVERY.md](AGENT-DELIVERY.md) still owns merge authority.
-3. **Signals.** Slack, Linear, and alerts should wake an agent only when there is work. That wiring stays outside this repo for now.
+3. **Signals.** When real work appears, wake exactly one agent with the verify skill and the matching flow file. Otherwise stay quiet. The contract is [SIGNALS.md](SIGNALS.md). The map is `.cursor/signals/map.json`. `node scripts/signals-brief.mjs` prints the brief from a JSON payload. `.github/workflows/signals-nightly-brief.yml` is dispatch-only and uploads that brief as an artifact. Slack, Linear, Sentry, and GitHub wiring stay off. No agent is started from this repo.
 
 ## Event-triggered automation, later
 
-A failing nightly portal smoke, a new Sentry issue, or a Linear bug can start an agent with the verify skill and the matching flow file. Do not add that trigger until the proof bar above is routine.
+A failing nightly portal smoke, a failing `proof:smoke` from draft PR #3089, a new Sentry issue, a Linear bug labeled for this repo, or a failing required CI check on master can start an agent with the verify skill and the matching flow file. The stubs above show the brief. Do not add a live trigger until the proof bar above is routine. Quiet rules: no wake on flakes that pass on retry, and no duplicate wakes.
