@@ -31,8 +31,8 @@ export default function MobileApplyFunnel({
   salaryLine,
   location,
   jobType,
-  description,
-  requirements,
+  description: _description,
+  requirements: _requirements,
   preview = false,
 }: MobileApplyFunnelProps) {
   const [step, setStep] = useState<Step>('overview');

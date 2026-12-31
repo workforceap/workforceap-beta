@@ -31,7 +31,6 @@ import {
   resolveTrainingProgressAssignment,
 } from '@/lib/member/trainingProgress';
 import { CONFIRMED_PROGRAM_ENROLLMENTS_SELECT, resolveConfirmedProgramAssignment } from '@/lib/member/confirmedProgramAssignment';
-import PortalCard from '@/components/portal/ui/PortalCard';
 import {
   CounselorHomeKit,
   type CounselorHomeLoadFailedCopy,

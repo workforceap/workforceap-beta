@@ -172,7 +172,7 @@ function parseMatchAnalysis(aiOutput: string): MatchAnalysisOutput {
     }
 
     // Parse bullet points
-    const bulletMatch = trimmed.match(/^[•\-\*]\s*(.+)/);
+    const bulletMatch = trimmed.match(/^[•\-*]\s*(.+)/);
     if (bulletMatch && currentSection) {
       const content = bulletMatch[1].trim();
       if (content.length > 5) {

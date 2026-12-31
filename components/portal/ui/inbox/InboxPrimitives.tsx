@@ -1,5 +1,4 @@
 import type { CSSProperties } from 'react';
-import Link from 'next/link';
 import PortalEmptyState from '@/components/portal/PortalEmptyState';
 import { PortalInput } from '@/components/portal/ui/PortalInput';
 
@@ -129,20 +128,6 @@ export function InboxRowButton({
     >
       {children}
     </button>
-  );
-}
-
-export function InboxRowLink({
-  href,
-  children,
-}: {
-  href: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Link href={href} className="portal-inbox-row">
-      {children}
-    </Link>
   );
 }
 

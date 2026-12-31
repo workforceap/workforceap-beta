@@ -69,22 +69,6 @@ export function getRequestId(): string | undefined {
   return requestIdStorage.getStore();
 }
 
-/**
- * Read the request ID from a `Headers`-like (e.g. from `next/headers`)
- * without requiring an active `AsyncLocalStorage` scope. Falls back to
- * `getRequestId()` and finally to `undefined`.
- */
-export function readRequestIdFromHeaders(
-  headers: Headers | { get(name: string): string | null } | null | undefined,
-): string | undefined {
-  if (!headers) return getRequestId();
-  for (const name of [REQUEST_ID_HEADER, ...FALLBACK_REQUEST_ID_HEADERS]) {
-    const raw = headers.get(name);
-    if (raw && raw.trim().length > 0) return raw.trim();
-  }
-  return getRequestId();
-}
-
 function cryptoRandomUUID(): string {
   // Edge + Node 19+ both have globalThis.crypto.randomUUID. Fall back to a
   // best-effort manual UUID if the runtime lacks it (should not happen on

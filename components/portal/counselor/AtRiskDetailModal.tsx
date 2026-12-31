@@ -16,19 +16,7 @@ import { Layout, LayoutContent, LayoutFooter, LayoutHeader, HStack } from '@astr
 import { Button } from '@astryxdesign/core/Button';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
-import {
-  X,
-  ShieldAlert,
-  ShieldHalf,
-  ShieldCheck,
-  AlertTriangle,
-  MessageSquare,
-  Check,
-  RotateCcw,
-  ArrowUpRight,
-  Clock,
-  StickyNote,
-  Activity} from 'lucide-react';
+import { X, ShieldAlert, ShieldHalf, ShieldCheck, AlertTriangle, MessageSquare, Check, ArrowUpRight, Clock, StickyNote, Activity } from 'lucide-react';
 import { PortalInlineSpinner } from '@/components/portal/PortalInlineSpinner';
 
 interface AtRiskFactor {

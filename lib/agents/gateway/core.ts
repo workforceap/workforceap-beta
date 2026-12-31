@@ -150,14 +150,6 @@ function source(records: readonly string[], freshThrough: Date | null = null): A
     freshThrough: toIso(freshThrough),
   };
 }
-
-const NO_HANDOFF: AgentGatewayHandoff = {
-  recommended: false,
-  destination: 'none',
-  href: null,
-  reason: null,
-};
-
 function handoff(
   destination: Exclude<AgentGatewayHandoff['destination'], 'none'>,
   href: string,

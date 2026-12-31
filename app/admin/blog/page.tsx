@@ -5,7 +5,7 @@ import { prisma } from '@/lib/db/prisma';
 import { ADMIN_SSR_LIST_CAP } from '@/lib/db/queryCaps';
 
 import { getUser } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
+import { resolveAdminPageTenant } from '@/lib/tenant/adminPageScope';
 import { buildPageMetadataAsync } from '@/app/seo';
 import { captureApiError } from '@/lib/observability/captureApiError';
 import BlogPostActions from '@/components/admin/BlogPostActions';

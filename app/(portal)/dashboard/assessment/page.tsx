@@ -17,8 +17,6 @@ import { getCounselorStarterProfileReview, getStarterProfileFieldLabels } from '
 import { formatPortalDate, formatPortalDateTime } from '@/lib/formatDate';
 import WapatReport from '@/components/assessment/WapatReport';
 import { wapatFromAnswers } from '@/lib/assessment/reviewRows';
-import { formatWapatPct } from '@/lib/assessment/wapat';
-
 const PAGE_TITLE = 'WAPAT';
 
 export async function generateMetadata(): Promise<Metadata> {

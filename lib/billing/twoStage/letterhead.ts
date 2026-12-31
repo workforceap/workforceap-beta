@@ -41,18 +41,6 @@ export const WAP_BILLING_LETTERHEAD: BillingLetterhead = Object.freeze({
   logoPath: WAP_LOGO_PUBLIC_PATH,
 });
 
-/** No open letterhead confirmations remain (kept for compatibility). */
-export const LETTERHEAD_PENDING_CONFIRMATION = Object.freeze({});
-
-/**
- * Retired gate (kept for compatibility): the footer facts are confirmed, so
- * the letterhead no longer blocks external sends. Sign and send stay closed on
- * the remaining gates: the designated signer principal, the approved signature
- * representation, the voucher receipt-signature attestation, and the
- * release/acceptance gates.
- */
-export const LETTERHEAD_UNCONFIRMED_ERROR = 'The billing letterhead footer is not confirmed yet, so no J5/J6 can be sent outside WorkforceAP.';
-
 /** @deprecated Always ok: the letterhead footer is confirmed. */
 export function letterheadConfirmedForExternalSend(_env: Record<string, string | undefined> = process.env): { ok: true } | { ok: false; error: string } {
   return { ok: true };

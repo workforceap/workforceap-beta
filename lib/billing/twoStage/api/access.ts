@@ -149,7 +149,3 @@ export function twoStageRoute<P extends BaseParams>(
   };
 }
 
-export function requireCase<P>(ctx: TwoStageContext<P>): BillingCase {
-  if (!ctx.billingCase) throw apiError(404, 'CASE_NOT_FOUND', 'This item was not found.');
-  return ctx.billingCase;
-}

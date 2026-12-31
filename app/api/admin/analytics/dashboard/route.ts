@@ -3,13 +3,8 @@ import { getUser } from '@/lib/auth/server';
 import { isAdmin } from '@/lib/auth/roles';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { prisma } from '@/lib/db/prisma';
-import { getCacheOrFetch, invalidateCache } from '@/lib/cache';
+import { getCacheOrFetch } from '@/lib/cache';
 import { MEMBER_ONLY_WHERE, memberOnlySqlJoin } from '@/lib/admin/memberOnlyWhere';
-
-async function invalidateAdminStats(orgId: string): Promise<void> {
-  await invalidateCache(`admin:stats:${orgId}*`);
-}
-
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 export const GET = withApiGuc(async () => {
   try {

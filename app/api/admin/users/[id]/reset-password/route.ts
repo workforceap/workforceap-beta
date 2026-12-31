@@ -5,7 +5,7 @@ import { hasSuperAdminAccess } from '@/lib/auth/roleAccess';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { getActorOrganizationId } from "@/lib/tenant/organization";
 import { sendPasswordResetEmail } from '@/lib/auth/passwordReset';
-import { auditRequestMeta, logAuditEvent } from '@/lib/audit/log';
+import { logAuditEvent } from '@/lib/audit/log';
 import { auditLog } from '@/lib/audit';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 

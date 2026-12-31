@@ -8,7 +8,6 @@ import { prisma } from '@/lib/db/prisma';
 import EmployerPageOpener from '@/components/employer/EmployerPageOpener';
 import PortalPageFrame from '@/components/portal/PortalPageFrame';
 import { EMPLOYER_PRICING_ENFORCED, EMPLOYER_TIERS } from '@/lib/stripe/client';
-import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 import { statusColor } from '@/lib/ui/statusColors';
 import TierCheckoutForm from './TierCheckoutForm';

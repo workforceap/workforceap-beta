@@ -2,9 +2,8 @@
 
 import React, { useState, useCallback } from 'react';
 import PortalPageFrame from '@/components/portal/PortalPageFrame';
-import PageHeader from '@/components/portal/PageHeader';
 import DataTable from '@/components/portal/ui/DataTable';
-import { BoardSnapshot, BoardOutcomesPeriod, FunnelWaterfallStage, CohortMonth } from '@/lib/admin/boardOutcomes';
+import { BoardSnapshot, BoardOutcomesPeriod, CohortMonth } from '@/lib/admin/boardOutcomes';
 import { programDisplayTitle } from '@/lib/content/programTitle';
 
 const MUTED = 'var(--color-on-surface-variant)';

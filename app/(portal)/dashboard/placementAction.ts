@@ -1,7 +1,6 @@
 'use server';
 
 import { prisma } from '@/lib/db/prisma';
-import { defaultOnboardingWindowEnd } from '@/lib/placement/defaultOnboardingWindow';
 import { getUser } from '@/lib/auth/server';
 import { withUserGuc } from '@/lib/db/withRequestGuc';
 import { revalidatePath } from 'next/cache';

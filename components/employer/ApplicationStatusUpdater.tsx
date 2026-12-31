@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2 } from 'lucide-react';
 import { PortalInlineSpinner } from '@/components/portal/PortalInlineSpinner';
 import type { JobPostingApplicationStatus } from '@prisma/client';
 import { JOB_APPLICATION_STATUS_KEYS, jobApplicationStatusKey, jobApplicationStatusLabel } from '@/lib/status/jobApplicationStatusVocabulary';

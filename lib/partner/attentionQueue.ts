@@ -179,6 +179,3 @@ export async function countPartnerAttention(partnerId: string, organizationId: s
   return result.counts.high + result.counts.medium + result.counts.low;
 }
 
-export function countActionablePartnerAttention(rows: PartnerAttentionRow[]): number {
-  return rows.filter((r) => r.riskTier !== 'watch').length;
-}

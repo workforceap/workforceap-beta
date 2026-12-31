@@ -106,6 +106,3 @@ export function sortStudentRows<T extends StudentRow>(
   });
 }
 
-export function isStudentSortKey(value: string): value is StudentSortKey {
-  return (STUDENT_SORT_KEYS as readonly string[]).includes(value);
-}

@@ -8,8 +8,6 @@
  * 3. Drive conversion by linking specific skills to specific courses
  */
 
-import { ProgramCourse } from './programs';
-
 export interface CourseSkillContribution {
   axis: 'Analytics' | 'Engineering' | 'Design' | 'Strategy' | 'Service' | 'Research';
   score: number; // 0-100 contribution to this axis
@@ -3377,17 +3375,3 @@ export function getFallbackDesignScore(
   return Math.round(weightedAverage);
 }
 
-/**
- * Check if an occupation is design-related based on its title or code.
- */
-export function isDesignRelatedOccupation(title: string, code: string): boolean {
-  const designKeywords = [
-    'design', 'ux', 'ui', 'graphic', 'visual', 'creative', 'art', 'media',
-    'multimedia', 'animation', 'illustration', 'photography', 'video',
-    'web design', 'product design', 'interaction', 'user experience',
-    'user interface', 'artistic', 'fashion', 'interior', 'architect',
-  ];
-  
-  const lowerTitle = title.toLowerCase();
-  return designKeywords.some(kw => lowerTitle.includes(kw));
-}

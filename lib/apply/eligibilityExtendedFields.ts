@@ -23,8 +23,6 @@ export type YesNo = (typeof YES_NO)[number];
  */
 export const APPLY_HEAR_ABOUT_OPTIONS = [...CENTRAL_TEXAS_REFERRAL_SOURCES] as const;
 
-export type ApplyHearAboutOption = (typeof APPLY_HEAR_ABOUT_OPTIONS)[number];
-
 export const APPLY_HEAR_ABOUT_OTHER = 'Other / write in';
 /** Legacy stored value (pre-9/2/26 menu row); still detected as an ambassador referral. */
 export const APPLY_HEAR_ABOUT_AMBASSADOR = 'Partner or community ambassador';

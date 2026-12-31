@@ -1,7 +1,6 @@
 import 'server-only';
 
 import { prisma } from '@/lib/db/prisma';
-import { resolveAuthGucContext } from '@/lib/auth/server';
 import { runWithGucContext } from '@/lib/db/gucContext';
 import { getActiveProgramForDashboard } from '@/lib/member/getActiveProgramForDashboard';
 import { loadMemberDashboardHome } from '@/lib/member/loadMemberDashboardHome';
@@ -231,27 +230,3 @@ export async function createMemberAgentGatewayForPrincipal(
   });
 }
 
-/**
- * Resolve a verified request principal and construct its request-scoped
- * gateway. Null means auth is absent, the organization bootstrap failed, or
- * the account is not an active member record. No caller-supplied identifiers
- * are accepted.
- */
-export async function createAuthenticatedMemberAgentGateway(): Promise<MemberAgentGateway | null> {
-  const ctx = await resolveAuthGucContext();
-  if (
-    !ctx.userId ||
-    !ctx.orgId ||
-    ctx.role === 'anonymous' ||
-    ctx.role === 'system'
-  ) {
-    return null;
-  }
-
-  const principal: AuthenticatedAgentPrincipal = Object.freeze({
-    userId: ctx.userId,
-    organizationId: ctx.orgId,
-    role: ctx.role,
-  });
-  return createMemberAgentGatewayForPrincipal(principal);
-}

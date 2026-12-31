@@ -32,9 +32,6 @@ export const QUIZ_QUESTIONS: QuizQuestion[] = [
   { id: 'Conventional', prompt: 'Organize information, follow clear systems, and keep things accurate.' },
 ];
 
-/** Enjoyment scale labels for the 1–5 answers (index 0 unused). */
-export const SCALE_LABELS = ['', 'Dislike', 'Slightly dislike', 'Neutral', 'Like', 'Love it'] as const;
-
 const ANSWER_PATTERN = /^[1-5]{6}$/;
 const ONET_ANSWER_PATTERN = /^[1-5]{30}$/;
 

@@ -17,7 +17,3 @@ export function withCsvBranding(csvContent: string, reportTitle: string, notes?:
   return `${header}\n${csvContent}`;
 }
 
-/** Build a text footer row for CSV (appended after data rows) */
-export function csvBrandingFooter(): string {
-  return `\n# Workforce Advancement Project — workforceap.org`;
-}

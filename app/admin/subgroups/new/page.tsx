@@ -3,7 +3,6 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getUser } from '@/lib/auth/server';
 import { resolveAdminPageTenant, withAdminPageScope } from '@/lib/tenant/adminPageScope';
-import { prisma } from '@/lib/db/prisma';
 import { LOOKUP_LIST_CAP } from '@/lib/db/queryCaps';
 import SubgroupForm from '@/components/admin/SubgroupForm';
 import { buildPageMetadataAsync } from '@/app/seo';

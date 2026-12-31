@@ -84,7 +84,7 @@ const STATUS_TONE: Record<SessionDisplayStatus, TokenColor> = {
 
 export function SessionsKit({ sessions = DEFAULT_SESSIONS, total }: SessionsKitProps) {
   const count = total ?? sessions.length;
-  const subtitle = `${count.toLocaleString()} ${
+  const _subtitle = `${count.toLocaleString()} ${
     count === 1 ? 'session' : 'sessions'
   } across counselors`;
 

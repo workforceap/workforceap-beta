@@ -1,7 +1,6 @@
 import { after, NextRequest, NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
 import { requireAdmin, isSuperAdmin } from '@/lib/auth/roles';
-import { prisma } from '@/lib/db/prisma';
 import { sendEmployerApprovedEmail } from '@/lib/email';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { getActorOrganizationId } from '@/lib/tenant/organization';

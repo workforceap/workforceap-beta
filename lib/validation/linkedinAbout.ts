@@ -11,4 +11,3 @@ export const linkedinAboutSchema = z.object({
   parentToolResultId: z.string().uuid().optional(),
 });
 
-export type LinkedInAboutInput = z.infer<typeof linkedinAboutSchema>;

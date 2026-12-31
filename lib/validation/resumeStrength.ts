@@ -6,4 +6,3 @@ export const resumeStrengthSchema = z.object({
   sessionId: z.string().uuid().optional(),
 });
 
-export type ResumeStrengthInput = z.infer<typeof resumeStrengthSchema>;

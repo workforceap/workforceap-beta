@@ -126,7 +126,3 @@ export async function findExistingPayoutTransfer(
   return findLivePlacementPayoutInTransferList(stripe, match.placementId, { created });
 }
 
-export async function retrieveConnectAccount(accountId: string) {
-  const stripe = getStripeConnect();
-  return stripe.accounts.retrieve(accountId);
-}

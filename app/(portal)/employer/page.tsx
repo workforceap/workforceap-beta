@@ -346,7 +346,7 @@ export default async function EmployerDashboardPage({
   const showEmployerTour =
     !guidedToursV2 && employerRow.onboardingCompletedAt != null && employerRow.tourCompletedAt == null;
 
-  const kpiCards = [
+  const _kpiCards = [
     {
       label: t('totalCandidates'),
       value: totalApplications.toString(),

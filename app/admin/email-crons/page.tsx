@@ -2,14 +2,13 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { buildPageMetadataAsync } from '@/app/seo';
 import { getUser } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
+import { resolveAdminPageTenant } from '@/lib/tenant/adminPageScope';
 import { prisma } from '@/lib/db/prisma';
 import { loadCronEnabledStates } from '@/lib/cron/isCronEnabled';
 import { CRON_REGISTRY, CRON_CATEGORY_COLOR } from '@/lib/admin/cronRegistry';
 import { getAIProviderHealth } from '@/lib/ai/providerHealth';
 import PageHeader from '@/components/portal/PageHeader';
 import EmailCronsClient from '@/components/admin/EmailCronsClient';
-import { DesignSurface } from '@/components/portal/kit';
 import {
   EmailCronsKit,
   type AIProviderHealthRow,
@@ -94,7 +93,7 @@ export default async function AdminEmailCronsPage({
   const cronData = CRON_REGISTRY.map(cron => {
     const runs = runsByKey.get(cron.workflowKey) ?? [];
     const last = runs[0] ?? null;
-    const meta = last?.metadata as Record<string, unknown> | null;
+    const _meta = last?.metadata as Record<string, unknown> | null;
     // Check if most recent toggle set enabled = false
     const enabled = enabledStates.get(cron.workflowKey)!;
 

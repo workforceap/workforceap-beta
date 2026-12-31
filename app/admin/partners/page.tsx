@@ -83,7 +83,7 @@ async function loadAdminPartnersData(scope: import("@/lib/tenant/adminPageScope"
 type PartnersPayload = Awaited<ReturnType<typeof loadAdminPartnersData>>;
 
 /** The prior default render, preserved behind `?ui=legacy`. */
-async function LegacyPartnersTable({ userId, scope }: { userId: string; scope: import("@/lib/tenant/adminPageScope").AdminPageTenantOk }) {
+async function LegacyPartnersTable({ userId: _userId, scope }: { userId: string; scope: import("@/lib/tenant/adminPageScope").AdminPageTenantOk }) {
   const superAdmin = scope.superAdmin;
 
   let partners: PartnersPayload[0];

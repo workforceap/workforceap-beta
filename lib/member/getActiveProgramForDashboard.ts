@@ -9,9 +9,7 @@ import {
 
 import { canBypassMemberAssessment } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
-import { getProgramBySlug } from '@/lib/content/programs';
 import { programDisplayTitle } from '@/lib/content/programTitle';
-import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import { resolveStaffTrainingPreviewProgramSlug } from '@/lib/member/staffTrainingProgramFallback';
 import {
   resolveActiveDashboardProgram,

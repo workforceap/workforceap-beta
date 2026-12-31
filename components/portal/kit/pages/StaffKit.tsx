@@ -168,6 +168,3 @@ export function StaffEmpty({ children }: { children: ReactNode }) {
   return <p className={styles.empty}>{children}</p>;
 }
 
-export function StaffMeta({ children }: { children: ReactNode }) {
-  return <p className={styles.meta}>{children}</p>;
-}

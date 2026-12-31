@@ -1,15 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import PageHeader from '@/components/portal/PageHeader';
 import { programDisplayTitle } from '@/lib/content/programTitle';
 import { objectsToCsv } from '@/lib/csv/cells';
 
 const ACCENT = '#ad2c4d';
-const BLUE = '#2b7bb9';
 const GREEN = '#4a9b4f';
-const GOLD = '#a47f38';
-
 interface QuarterlyReport {
   quarter: string;
   year: number;

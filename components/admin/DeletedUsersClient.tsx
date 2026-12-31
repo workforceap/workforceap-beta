@@ -4,7 +4,7 @@ import ConfirmDialog from '@/components/admin/ConfirmDialog';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Loader2, MailX, RotateCcw, Users, Wand2 } from 'lucide-react';
+import { MailX, RotateCcw, Users, Wand2 } from 'lucide-react';
 import { PortalInlineSpinner } from '@/components/portal/PortalInlineSpinner';
 
 export type DeletedUserRow = {

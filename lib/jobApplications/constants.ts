@@ -12,12 +12,6 @@ export const JOB_APPLICATION_STATUS = [
 
 export type JobApplicationStatus = (typeof JOB_APPLICATION_STATUS)[number];
 
-export const JobApplicationStatusMembers = Object.freeze(
-  Object.fromEntries(
-    JOB_APPLICATION_STATUS.map((status) => [status, status]),
-  ) as { [K in JobApplicationStatus]: K },
-);
-
 export const JOB_APPLICATION_SOURCE = [
   "INDEED",
   "LINKEDIN",

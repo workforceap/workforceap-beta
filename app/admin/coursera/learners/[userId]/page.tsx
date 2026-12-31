@@ -5,7 +5,7 @@ import { buildPageMetadata } from '@/app/seo';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { isSuperAdmin } from '@/lib/auth/roles';
 import { getUser } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
+import { resolveAdminPageTenant, withAdminPageScope } from '@/lib/tenant/adminPageScope';
 import { getProfileRole } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
 import { MEMBER_HISTORY_CAP } from '@/lib/db/queryCaps';

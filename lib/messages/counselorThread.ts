@@ -161,10 +161,6 @@ export async function assertStaffCanAccessThread(staffUserId: string, threadId: 
   return null;
 }
 
-export async function assertMemberCanPost(userId: string, threadId: string) {
-  return assertMemberCanAccessThread(userId, threadId);
-}
-
 export async function assertStaffCanPost(staffUserId: string, threadId: string) {
   return assertStaffCanAccessThread(staffUserId, threadId);
 }

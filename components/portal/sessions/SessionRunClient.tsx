@@ -280,7 +280,7 @@ export default function SessionRunClient({
   const hasAnyOutput = !!(resumeState.output || coverState.output || interviewState.output ||
     resumeAnalysisState.output || gapState.output || jobMatchState.output ||
     headlineState.output || aboutState.output || salaryState.output || pitchState.output);
-  const allRun = !!(resumeState.output && coverState.output && interviewState.output);
+  const _allRun = !!(resumeState.output && coverState.output && interviewState.output);
   const usesSavedDraftContext = sharedContextIsSavedDraft && resumeText.trim().length > 50;
   const rewriterDiffersFromSharedContext = rewriterSourceText !== resumeText && resumeText.trim().length > 50;
   const rewriterContextNotice = usesSavedDraftContext
@@ -1370,35 +1370,3 @@ function InterviewOutput({ body, savedTo }: { body: string; savedTo: string }) {
     </div>
   );
 }
-
-function LinkedInHeadlinesOutput({ body, savedTo }: { body: string; savedTo: string }) {
-  let headlines: string[] = [];
-  try {
-    headlines = JSON.parse(body);
-  } catch {
-    return <OutputPanel label="LinkedIn Headlines" body={body} savedTo={savedTo} />;
-  }
-  if (!Array.isArray(headlines)) {
-    return <OutputPanel label="LinkedIn Headlines" body={body} savedTo={savedTo} />;
-  }
-  return (
-    <div style={{ marginTop: '1rem', background: 'var(--surface-container-low)', borderRadius: '0.75rem', padding: '1rem 1.25rem' }}>
-      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.5rem' }}>
-        <strong style={{ fontSize: '0.85rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--color-on-surface-variant)' }}>
-          LinkedIn Headlines
-        </strong>
-        <span style={{ fontSize: '0.8125rem', color: 'var(--wa-success-dark)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-          <CheckCircle2 size={14} aria-hidden /> Saved to {savedTo.split(' ')[0]}
-        </span>
-      </header>
-      <ol style={{ margin: 0, paddingLeft: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-        {headlines.map((h, i) => (
-          <li key={i} style={{ color: 'var(--color-on-surface)' }}>
-            {h}
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-

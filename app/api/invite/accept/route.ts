@@ -576,13 +576,13 @@ async function acceptExistingUser(
     );
   }
 
-  let txStep = 'start';
+  let _txStep = 'start';
   try {
     await prisma.$transaction(async (tx) => {
-      txStep = 'assert_existing_profile_role';
+      _txStep = 'assert_existing_profile_role';
       const profileDecision = await assertInviteAcceptProfileRole(tx, user.id, invitation.role);
 
-      txStep = 'resolve_existing_program';
+      _txStep = 'resolve_existing_program';
       const programAssignment = await loadInviteAcceptProgramAssignment(tx, user.id);
       const programDecision = decideInviteAcceptExistingProgram({
         invitationRole: invitation.role,
@@ -594,7 +594,7 @@ async function acceptExistingUser(
         throw new InviteAcceptAlreadyEnrolledError();
       }
 
-      txStep = 'resolve_existing_affiliation';
+      _txStep = 'resolve_existing_affiliation';
       if (invitation.role === 'partner' && invitation.subgroupId) {
         const partner = await tx.subgroup.findUnique({
           where: { id: invitation.subgroupId },
@@ -633,10 +633,10 @@ async function acceptExistingUser(
         }
       }
 
-      txStep = 'claim_invitation_existing';
+      _txStep = 'claim_invitation_existing';
       await claimPendingInvitationForAccept(tx, invitation.id, user.id);
 
-      txStep = 'update_existing_user';
+      _txStep = 'update_existing_user';
       await tx.user.update({
         where: { id: user.id },
         data: buildInviteAcceptExistingUserUpdate({
@@ -646,7 +646,7 @@ async function acceptExistingUser(
       });
 
       // Ensure the user has a profile row (may be missing for older/imported accounts)
-      txStep = 'ensure_existing_profile';
+      _txStep = 'ensure_existing_profile';
       await ensureProfileRow(tx, user.id, {
         role: profileRoleForInvitation(invitation.role),
         preserveExistingRole: profileDecision === 'keep',
@@ -655,10 +655,10 @@ async function acceptExistingUser(
       });
 
       if (invitation.role === 'admin') {
-        txStep = 'find_admin_role_existing';
+        _txStep = 'find_admin_role_existing';
         const adminRole = await findRoleByName(tx, 'admin');
         if (adminRole) {
-          txStep = 'ensure_admin_role_existing';
+          _txStep = 'ensure_admin_role_existing';
           await tx.userRole.upsert({
             where: { userId_roleId: { userId: user.id, roleId: adminRole.id } },
             create: { userId: user.id, roleId: adminRole.id },
@@ -668,16 +668,16 @@ async function acceptExistingUser(
       }
 
       if (invitation.role === 'partner' && invitation.subgroupId) {
-        txStep = 'load_partner_subgroup_existing';
+        _txStep = 'load_partner_subgroup_existing';
         const partner = await tx.subgroup.findUnique({
           where: { id: invitation.subgroupId },
           select: { partnerId: true },
         });
         if (partner?.partnerId) {
-          txStep = 'ensure_partner_user_existing';
+          _txStep = 'ensure_partner_user_existing';
           await ensurePartnerUserLink(tx, user.id, partner.partnerId);
         }
-        txStep = 'ensure_member_subgroup_existing';
+        _txStep = 'ensure_member_subgroup_existing';
         await ensureMemberSubgroupLink(tx, user.id, invitation.subgroupId, invitation.invitedById);
       }
 
@@ -688,7 +688,7 @@ async function acceptExistingUser(
           if (!invitation.programSlug) {
             throw new Error('invite-accept assign requires a program slug');
           }
-          txStep = 'update_member_program_existing';
+          _txStep = 'update_member_program_existing';
           await tx.user.update({
             where: { id: user.id },
             data: {
@@ -698,7 +698,7 @@ async function acceptExistingUser(
             },
             select: { id: true },
           });
-          txStep = 'sync_course_enrollment_existing';
+          _txStep = 'sync_course_enrollment_existing';
           const existingUserOrg = await tx.user.findUnique({
             where: { id: user.id },
             select: { organizationId: true },
@@ -721,17 +721,17 @@ async function acceptExistingUser(
       }
 
       if (invitation.role === 'counselor') {
-        txStep = 'find_counselor_role_existing';
+        _txStep = 'find_counselor_role_existing';
         const counselorRoleRow = await findRoleByName(tx, 'counselor');
         if (counselorRoleRow) {
-          txStep = 'ensure_counselor_role_existing';
+          _txStep = 'ensure_counselor_role_existing';
           await tx.userRole.upsert({
             where: { userId_roleId: { userId: user.id, roleId: counselorRoleRow.id } },
             create: { userId: user.id, roleId: counselorRoleRow.id },
             update: {},
           });
         }
-        txStep = 'ensure_counselor_row_existing';
+        _txStep = 'ensure_counselor_row_existing';
         await ensureCounselorRow(tx, user.id, invitation.partnerId ?? null, invitation.counselorAffiliation);
       }
 
@@ -928,16 +928,16 @@ async function finishNewUserDbSetup(
   }
 
   const invitationId = invitation.id;
-  let txStep = 'start';
+  let _txStep = 'start';
   let assignedOrganizationId = organizationId;
   try {
     await prisma.$transaction(async (tx) => {
       inviteAcceptLog('tx:start', { invitationId });
 
-      txStep = 'assert_existing_profile_role';
+      _txStep = 'assert_existing_profile_role';
       const profileDecision = await assertInviteAcceptProfileRole(tx, authUserId, invitation.role);
 
-      txStep = 'resolve_existing_program';
+      _txStep = 'resolve_existing_program';
       const programAssignment = await loadInviteAcceptProgramAssignment(tx, authUserId);
       const programDecision = decideInviteAcceptExistingProgram({
         invitationRole: invitation.role,
@@ -950,19 +950,19 @@ async function finishNewUserDbSetup(
       }
       const assignProgram = programDecision === 'assign' && Boolean(invitation.programSlug);
 
-      txStep = 'claim_invitation';
+      _txStep = 'claim_invitation';
       await claimPendingInvitationForAccept(tx, invitation.id, authUserId);
 
-      txStep = 'find_member_role';
+      _txStep = 'find_member_role';
       let memberRole = await findRoleByName(tx, 'member');
       if (!memberRole) {
-        txStep = 'create_member_role';
+        _txStep = 'create_member_role';
         inviteAcceptLog('tx:role_member_create', { invitationId });
         memberRole = await tx.role.create({ data: { name: 'member' } });
       }
 
       const inviteEmailNorm = String(invitation.email).trim().toLowerCase();
-      txStep = 'ensure_app_user';
+      _txStep = 'ensure_app_user';
       inviteAcceptLog('tx:ensure_app_user', { invitationId });
       const stampedOrganizationId = await ensureAppUserForInvite(tx, authUserId, {
         organizationId,
@@ -977,14 +977,14 @@ async function finishNewUserDbSetup(
       assignedOrganizationId = stampedOrganizationId;
 
       if (assignProgram && invitation.programSlug) {
-        txStep = 'sync_course_enrollment_new';
+        _txStep = 'sync_course_enrollment_new';
         await ensureCourseEnrollmentForInvite(
           tx, authUserId, stampedOrganizationId, invitation.programSlug, invitation.invitedById
         );
       }
 
       if (invitation.role !== 'counselor') {
-        txStep = 'ensure_member_role';
+        _txStep = 'ensure_member_role';
         inviteAcceptLog('tx:user_role_member_upsert', { invitationId });
         await tx.userRole.upsert({
           where: { userId_roleId: { userId: authUserId, roleId: memberRole.id } },
@@ -993,7 +993,7 @@ async function finishNewUserDbSetup(
         });
       }
 
-      txStep = 'ensure_profile';
+      _txStep = 'ensure_profile';
       inviteAcceptLog('tx:ensure_profile', { invitationId });
       await ensureProfileRow(tx, authUserId, {
         role: profileRoleForInvitation(invitation.role),
@@ -1002,10 +1002,10 @@ async function finishNewUserDbSetup(
       });
 
       if (invitation.role === 'admin') {
-        txStep = 'find_admin_role';
+        _txStep = 'find_admin_role';
         const adminRole = await findRoleByName(tx, 'admin');
         if (adminRole) {
-          txStep = 'ensure_admin_role';
+          _txStep = 'ensure_admin_role';
           inviteAcceptLog('tx:user_role_admin_upsert', { invitationId });
           await tx.userRole.upsert({
             where: { userId_roleId: { userId: authUserId, roleId: adminRole.id } },
@@ -1016,25 +1016,25 @@ async function finishNewUserDbSetup(
       }
 
       if (invitation.role === 'partner' && invitation.subgroupId) {
-        txStep = 'load_partner_subgroup';
+        _txStep = 'load_partner_subgroup';
         inviteAcceptLog('tx:partner_subgroup', { invitationId });
         const subgroup = await tx.subgroup.findUnique({
           where: { id: invitation.subgroupId },
           select: { partnerId: true },
         });
         if (subgroup?.partnerId) {
-          txStep = 'ensure_partner_user';
+          _txStep = 'ensure_partner_user';
           await ensurePartnerUserLink(tx, authUserId, subgroup.partnerId);
         }
-        txStep = 'ensure_member_subgroup';
+        _txStep = 'ensure_member_subgroup';
         await ensureMemberSubgroupLink(tx, authUserId, invitation.subgroupId, invitation.invitedById);
       }
 
       if (invitation.role === 'counselor') {
-        txStep = 'find_counselor_role';
+        _txStep = 'find_counselor_role';
         const counselorRoleRow = await findRoleByName(tx, 'counselor');
         if (counselorRoleRow) {
-          txStep = 'ensure_counselor_role';
+          _txStep = 'ensure_counselor_role';
           inviteAcceptLog('tx:user_role_counselor_upsert', { invitationId });
           await tx.userRole.upsert({
             where: { userId_roleId: { userId: authUserId, roleId: counselorRoleRow.id } },
@@ -1042,7 +1042,7 @@ async function finishNewUserDbSetup(
             update: {},
           });
         }
-        txStep = 'ensure_counselor_row';
+        _txStep = 'ensure_counselor_row';
         inviteAcceptLog('tx:ensure_counselor', { invitationId });
         await ensureCounselorRow(tx, authUserId, invitation.partnerId ?? null, invitation.counselorAffiliation);
       }

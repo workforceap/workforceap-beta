@@ -32,8 +32,6 @@ function partialCredit(count: number, fullAt: number, max: number): number {
   return Math.min(max, Math.round((count / fullAt) * max));
 }
 
-export const READINESS_SCORE_MAX = Object.values(WEIGHTS).reduce((sum, w) => sum + w, 0);
-
 export type ScoreBreakdown = {
   completeProfile: { earned: number; max: number; done: boolean };
   setGoals: { earned: number; max: number; done: boolean };

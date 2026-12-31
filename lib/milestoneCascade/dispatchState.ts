@@ -38,7 +38,6 @@ export const CascadeDispatchStateSchema = z.object({
   if (state.entries.some((entry, index) => entry.draftIndex !== index)) ctx.addIssue({ code: 'custom', message: 'Draft indices must be complete and ordered.' });
 });
 export type CascadeDispatchState = z.infer<typeof CascadeDispatchStateSchema>;
-export type CascadeDispatchEntry = CascadeDispatchState['entries'][number];
 export type CascadeDispatchSummary = {
   accepted: number; failed: number; uncertain: number; pending: number; advisory: number;
   canRetry: boolean; canFinalize: boolean; retryAfter: string | null; blockedReason: string | null;

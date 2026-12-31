@@ -2,7 +2,6 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getUser } from '@/lib/auth/server';
 import { resolveAdminPageTenant, withAdminPageScope, inheritLeaderOrg } from '@/lib/tenant/adminPageScope';
-import { prisma } from '@/lib/db/prisma';
 import { getProgramBySlug } from '@/lib/content/programs';
 import { programDisplayTitle } from '@/lib/content/programTitle';
 import PageHeader from '@/components/portal/PageHeader';
@@ -67,7 +66,7 @@ export default async function AdminSubgroupDetailPage({ params }: Props) {
         m.enrolledProgram,
         m.courseEnrollments,
       );
-      const program = assignment.programSlug ? getProgramBySlug(assignment.programSlug) : null;
+      const _program = assignment.programSlug ? getProgramBySlug(assignment.programSlug) : null;
       const pct = memberProgramProgressPct({
         enrolledProgram: assignment.programSlug,
         curriculumVersion: assignment.curriculumVersion,

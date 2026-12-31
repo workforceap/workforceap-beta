@@ -9,7 +9,7 @@ function daysSince(date: Date): number {
   return Math.floor((Date.now() - new Date(date).getTime()) / (1000 * 60 * 60 * 24));
 }
 
-export const GET = withApiGuc(async (req: NextRequest) => {
+export const GET = withApiGuc(async (_req: NextRequest) => {
   try {
     const user = await getUser();
     if (!user || (!(await isAdmin(user.id)) && !(await isCounselor(user.id)))) {

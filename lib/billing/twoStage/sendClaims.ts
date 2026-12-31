@@ -42,8 +42,6 @@ export type DeliveryEventKind = (typeof DELIVERY_EVENT_KINDS)[number];
 
 /** Counts toward completion. */
 export const ACCEPTED: ReadonlySet<SendStatus> = new Set(['provider_accepted', 'reconciled_delivered']);
-/** Definitively not delivered: the only states after which a new attempt (new key) may start. */
-export const DEFINITELY_FAILED: ReadonlySet<SendStatus> = new Set(['failed', 'reconciled_failed']);
 /** Outcome not known yet: holds the stage. */
 export const UNRESOLVED: ReadonlySet<SendStatus> = new Set(['pending', 'ambiguous', 'needs_reconciliation']);
 

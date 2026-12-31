@@ -18,7 +18,7 @@ const PRIVATE_CONTENT = [
   /[\w.+-]+\s*@\s*[\w.-]+\s*\.\s*[a-z]{2,}/i,
   /(?:https?:\/\/|www\.)\S+/i,
   /(?:\+?\d[\s().-]*){7,}/,
-  /\b\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}\b/,
+  /\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/,
   /\b\d{1,6}\s+(?:[a-z0-9]+\s+){1,5}(?:street|st|road|rd|avenue|ave|drive|dr|lane|ln|boulevard|blvd|court|ct|way|place|pl)\b/i,
   /\b[a-z0-9_+/=-]{28,}\b/i,
   /\b(?:diagnos\w*|medical condition|mental health|depress\w*|bipolar|schizophren\w*|anxiety|ptsd|adhd|autis\w*|cancer|hiv|pregnan\w*|disabilit\w*|disabled|medication|therapy|addiction|sobriety)\b/i,

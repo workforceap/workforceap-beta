@@ -16,7 +16,7 @@ export const employerSignupSchema = z.object({
     .string()
     .min(10, 'Please enter a valid phone number')
     .max(20)
-    .regex(/^[\d\s\-\(\)\.\+]+$/, 'Please enter a valid phone number')
+    .regex(/^[\d\s().+-]+$/, 'Please enter a valid phone number')
     .optional()
     .or(z.literal('')),
   industry: z

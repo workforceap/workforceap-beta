@@ -11,4 +11,3 @@ export const salaryNegotiationSchema = z.object({
   sessionId: z.string().uuid().optional(),
 });
 
-export type SalaryNegotiationInput = z.infer<typeof salaryNegotiationSchema>;

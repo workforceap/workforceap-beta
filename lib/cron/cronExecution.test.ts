@@ -109,7 +109,7 @@ test('getCurrentCronExecutionId returns undefined outside context', () => {
   assert.equal(getCurrentCronExecutionId(), undefined);
 });
 
-test('getCurrentCronExecutionId returns id inside context', async (t) => {
+test('getCurrentCronExecutionId returns id inside context', async (_t) => {
   await runWithCronExecution('exec-456', async () => {
     assert.equal(getCurrentCronExecutionId(), 'exec-456');
   });

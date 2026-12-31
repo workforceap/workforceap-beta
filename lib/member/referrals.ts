@@ -76,14 +76,6 @@ export async function getOrCreateReferralCode(userId: string): Promise<string> {
   throw new Error('Could not mint a unique referral code after retries');
 }
 
-/** Resolve a referral code to its owning (referrer) userId, or null. */
-export async function resolveReferralCode(rawCode: string | null | undefined): Promise<string | null> {
-  const code = normalizeReferralCode(rawCode);
-  if (!REFERRAL_CODE_PATTERN.test(code)) return null;
-  const row = await prisma.$transaction(tx => tx.referralCode.findFirst({ where: { code, user: { deletedAt: null } } }));
-  return row?.userId ?? null;
-}
-
 /** Count only conversions with both reward receipts; never expose referee data. */
 export async function getRewardedReferralCount(userId: string): Promise<number> {
   // The second receipt belongs to the friend. Read only this caller's aggregate

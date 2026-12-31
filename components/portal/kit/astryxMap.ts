@@ -49,10 +49,3 @@ export function childrenToLabel(children: ReactNode): string {
   return '';
 }
 
-/** Map pixel avatar sizes from kit callers → Astryx named sizes. */
-export function pixelAvatarSize(size: number): 'xsmall' | 'small' | 'medium' | 'large' {
-  if (size >= 56) return 'large';
-  if (size >= 40) return 'medium';
-  if (size >= 32) return 'small';
-  return 'xsmall';
-}

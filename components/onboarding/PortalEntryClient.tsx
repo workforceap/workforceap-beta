@@ -17,7 +17,7 @@ const PartnerOnboardingWizard = dynamic(
   () => import('@/components/onboarding/PartnerOnboardingWizard'),
 );
 
-type Portal = 'member' | 'employer' | 'partner';
+type _Portal = 'member' | 'employer' | 'partner';
 
 /** Props of the wizard components themselves (avoid `dynamic()` wrapper typing) */
 type MemberWizardProps = ComponentProps<

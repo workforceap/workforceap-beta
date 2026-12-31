@@ -15,16 +15,6 @@ import { createHmac, timingSafeEqual } from 'crypto';
 
 let warnedSecretFallback = false;
 
-/**
- * True when tokens are being signed with a borrowed secret. Rotating that
- * borrowed secret (the natural fix for a cron 401 storm, WAP-177) silently
- * invalidates every unsubscribe link already sent, so operators must set an
- * explicit UNSUBSCRIBE_TOKEN_SECRET first.
- */
-export function usesUnsubscribeSecretFallback(env: NodeJS.ProcessEnv = process.env): boolean {
-  return !env.UNSUBSCRIBE_TOKEN_SECRET && Boolean(env.CRON_SECRET || env.SUPABASE_SERVICE_ROLE_KEY);
-}
-
 function secret(): string {
   const explicit = process.env.UNSUBSCRIBE_TOKEN_SECRET;
   if (explicit) return explicit;

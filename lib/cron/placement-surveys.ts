@@ -18,10 +18,7 @@ import {
 import { createNotification } from '@/lib/notifications/create';
 import type { PlacementSurveyWave, Prisma } from '@prisma/client';
 import { createBulkEmailCronPacer } from '@/lib/email/pacing';
-import {
-  readPlacementSurveyDeliveryPayload,
-  type PlacementSurveyDeliveryPayload,
-} from '@/lib/placement-survey/deliveryPayload';
+import { readPlacementSurveyDeliveryPayload } from '@/lib/placement-survey/deliveryPayload';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.workforceap.org';
 const SURVEY_TOKEN_TTL_MS = 60 * 24 * 60 * 60 * 1000;
@@ -64,13 +61,6 @@ export type DailySurveyRunResult = {
   waves: SurveySendResult[];
   escalations: EscalationResult;
 };
-
-function getSurveyDueDate(placedAt: Date, days: number): Date {
-  const d = new Date(placedAt);
-  d.setDate(d.getDate() + days);
-  return d;
-}
-
 function inWindow(target: Date, windowHours: number): { gte: Date; lte: Date } {
   const half = (windowHours * 60 * 60 * 1000) / 2;
   return {

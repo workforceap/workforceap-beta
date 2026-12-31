@@ -159,13 +159,6 @@ export const canBypassMemberAssessment = cache(async function canBypassMemberAss
   return hasAdminAccess(profileRole, roles);
 });
 
-export async function isCaseManager(userId: string): Promise<boolean> {
-  const profileRole = await getProfileRole(userId);
-  if (profileRole === 'case_manager') return true;
-  const roles = await getUserRoles(userId);
-  return roles.includes('case_manager');
-}
-
 export async function requireAdmin(userId: string): Promise<void> {
   const ok = await isAdmin(userId);
   if (!ok) {
@@ -326,36 +319,6 @@ export async function getCounselorForUser(
   };
 }
 
-export async function hasMultiplePortalRoles(userId: string): Promise<{
-  isCounselor: boolean;
-  isPartner: boolean;
-  isEmployer: boolean;
-  isAdmin: boolean;
-}> {
-  const [counselor, partner, employer, admin] = await Promise.all([
-    isCounselor(userId),
-    isPartner(userId),
-    isEmployer(userId),
-    isAdmin(userId),
-  ]);
-  
-  return {
-    isCounselor: counselor,
-    isPartner: partner,
-    isEmployer: employer,
-    isAdmin: admin,
-  };
-}
-
-/** Subgroup leader: user is leader_id of a subgroup or in subgroup_leaders */
-export async function isSubgroupLeader(userId: string): Promise<boolean> {
-  const [led, inLeaders] = await Promise.all([
-    prisma.subgroup.findFirst({ where: { leaderId: userId }, select: { id: true } }),
-    prisma.subgroupLeader.findFirst({ where: { userId }, select: { id: true } }),
-  ]);
-  return !!led || !!inLeaders;
-}
-
 /** Get subgroups this user can view (as leader or secondary leader) */
 export async function getSubgroupsForUser(
   userId: string
@@ -383,14 +346,6 @@ export async function getSubgroupsForUser(
     }
   }
   return result;
-}
-
-export async function requireSubgroupLeader(userId: string): Promise<{ subgroupId: string; subgroup: { id: string; name: string; type: string } }[]> {
-  const subgroups = await getSubgroupsForUser(userId);
-  if (subgroups.length === 0) {
-    throw new Error('Forbidden: subgroup leader access required');
-  }
-  return subgroups;
 }
 
 /** Employer: user has an Employer record */
@@ -611,22 +566,12 @@ export async function getEmployerAccountForNav(
   return null;
 }
 
-/** Check if user is an approved mentor */
-export async function isMentor(userId: string): Promise<boolean> {
-  const row = await prisma.mentor.findUnique({
-    where: { userId },
-    select: { id: true, isActive: true, approvedAt: true },
-  });
-  if (!row) return false;
-  return row.isActive && !!row.approvedAt;
-}
-
 /**
  * Require admin or counselor access for an API route.
  * Checks user roles and counselor status.
  * Returns { ok: true, userId: string } or { ok: false, error: string, status: number }.
  */
-export async function requireAdminOrCounselor(req: Request): Promise<
+export async function requireAdminOrCounselor(_req: Request): Promise<
   | { ok: true; userId: string }
   | { ok: false; error: string; status: number }
 > {

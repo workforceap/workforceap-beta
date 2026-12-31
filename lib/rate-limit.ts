@@ -36,12 +36,6 @@ if (isProduction && !upstashConfigured && !allowMissingUpstash && nextPhase !== 
   // with silently-disabled security controls.
   throw new Error(msg);
 }
-
-// Apply/signup use apply-mode policy (open when RATE_LIMIT_ALLOW_MISSING_UPSTASH=1
-// unless WAP_APPLY_RATE_LIMIT_FAIL_CLOSED=1). Contact/confirmation/partner/MFA/
-// bulk-email use security fail-closed. Add UPSTASH_* to enable Redis-backed limits.
-const FAIL_CLOSED = !upstashConfigured;
-
 /**
  * Which posture the security-mode limiters are running in. Surfaced by
  * `/api/health/ready` so operators can prove production is on Redis instead

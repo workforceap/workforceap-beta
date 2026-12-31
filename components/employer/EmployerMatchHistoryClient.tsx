@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import PortalRecordLink from '@/components/portal/PortalRecordLink';
 import { useState, useCallback } from 'react';
-import { Sparkles, ArrowRight } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { requestFailureMessage } from '@/lib/http/requestFailureCopy';
 import { employerMatchPipelineLabel } from '@/lib/employer/aiMatchPipelineLabels';

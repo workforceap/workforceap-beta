@@ -1,12 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
 import { prisma } from '@/lib/db/prisma';
-import { getCacheOrFetch, invalidateCache } from '@/lib/cache';
-
-async function invalidateCourseCatalog(userId: string): Promise<void> {
-  await invalidateCache(`courses:catalog:${userId}*`);
-}
-
+import { getCacheOrFetch } from '@/lib/cache';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
 
 function deriveEnrollmentStatus(progress: { status: string }[]): string {

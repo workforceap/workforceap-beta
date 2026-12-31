@@ -9,10 +9,6 @@ export function isGeminiEmbedConfigured(): boolean {
   return !!apiKey;
 }
 
-export interface EmbedResult {
-  values: number[];
-}
-
 const cache = new Map<string, number[]>();
 const CACHE_MAX = 500;
 

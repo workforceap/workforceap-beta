@@ -2,17 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import {
-  InboxEmpty,
-  InboxHeader,
-  InboxList,
-  InboxPane,
-  InboxRowButton,
-  InboxRowLayout,
-  InboxSearch,
-  InboxShell,
-  InboxUnreadBadge,
-} from '@/components/portal/ui/inbox/InboxPrimitives';
+import { InboxEmpty, InboxHeader, InboxList, InboxPane, InboxRowButton, InboxRowLayout, InboxSearch, InboxShell } from '@/components/portal/ui/inbox/InboxPrimitives';
 import { scrollBehavior } from '@/lib/a11y/scrollBehavior';
 
 type SlaInfo = {
@@ -145,36 +135,7 @@ function threadListTitle(t: ThreadRow): string {
   if (t.kind === 'member') return t.memberName;
   if (t.kind === 'employer') return t.employerCompanyName;
   return t.partnerName;
-}
-
-function getInitials(name: string): string {
-  return name.split(' ').filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-}
-
-function detailTitle(d: ThreadDetail): string {
-  if (d.kind === 'member') return d.member.fullName;
-  if (d.kind === 'employer') return d.employer.companyName;
-  return d.partner.name;
-}
-
-function detailSubtitle(d: ThreadDetail): string {
-  if (d.kind === 'member') return d.member.email;
-  if (d.kind === 'employer') return d.employer.contactEmail;
-  return 'Partner organization';
-}
-
-function kindLabel(kind: string): string {
-  if (kind === 'member') return 'Member';
-  if (kind === 'employer') return 'Employer';
-  return 'Partner';
-}
-
-function isFromPortalUser(d: ThreadDetail, m: ThreadDetail['messages'][number]): boolean {
-  if (d.kind === 'member') return (m as ThreadDetailMember['messages'][number]).isFromMember;
-  return (m as ThreadDetailEmployer['messages'][number]).isFromPortalUser;
-}
-
-export default function AdminSuperMessagesClient() {
+}export default function AdminSuperMessagesClient() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [alertsOnly, setAlertsOnly] = useState(false);
@@ -196,7 +157,7 @@ export default function AdminSuperMessagesClient() {
   const [staffErr, setStaffErr] = useState<string | null>(null);
   const [mobileView, setMobileView] = useState<'list' | 'thread'>('list');
   const [isWide, setIsWide] = useState(false);
-  const [showAdminControls, setShowAdminControls] = useState(false);
+  const [_showAdminControls, setShowAdminControls] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const isMobileThreadView = mobileView === 'thread' && Boolean(selectedId);

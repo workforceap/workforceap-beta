@@ -268,11 +268,6 @@ async function notifyIfNewUnmatchedActorEmail(args: {
     console.error('[COURSERA UNMATCHED ACTOR] alert email failed:', error);
   }
 }
-
-async function getMappingByActor(identity: XapiIdentity): Promise<MappingRow | null> {
-  return getMappingByActorInOrg(identity, null);
-}
-
 async function getMappingByActorInOrg(
   identity: XapiIdentity,
   organizationId: string | null | undefined,
@@ -309,11 +304,6 @@ async function getMappingByActorInOrg(
 
   return rows[0] ?? null;
 }
-
-async function getMappingByEmail(identity: XapiIdentity): Promise<MappingRow | null> {
-  return getMappingByEmailInOrg(identity, null);
-}
-
 async function getMappingByEmailInOrg(
   identity: XapiIdentity,
   organizationId: string | null | undefined,

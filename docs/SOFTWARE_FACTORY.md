@@ -27,7 +27,7 @@ Already enforced before this change, and left in place: direct `memberEvent` and
 
 `npm run lint` now also runs:
 
-- `oxlint` (`oxc-project/oxc`) with `no-debugger`, `no-eval`, and `no-new-func`. The full correctness category flags hundreds of existing findings, so it stays off until those are cleaned up.
+- `oxlint` (`oxc-project/oxc`) with the correctness category denied. Round 2 cleaned the mechanical findings so `no-unused-vars`, `no-constant-binary-expression`, and `no-unsafe-optional-chaining` stay at zero. `no-useless-escape` (22, quiz-string escapes in `lib/content/skillMissionCatalog.ts`) and `no-control-regex` (12, intentional sanitizers) stay warnings.
 - `dependency-cruiser` on `hooks/`
 - `ast-grep scan`
 - client/server boundary check
@@ -41,11 +41,19 @@ Each new failure names the helper or equality check to use instead.
 
 - `knip` was already a CI warning for unused files and a required check for unused dependencies. `npm run deadcode` stays that command.
 - `ast-grep` is installed for structural search and the two rules above.
-- Deleted in this change, after confirming nothing imports them:
-  - `components/admin/SignaturePad.tsx`
-  - `components/portal/kit/pages/member/MemberAiToolsCard.tsx`
-  - `lib/billing/sendPacket.ts` (the send route already returns 410)
-- Left in place because a test still reads the file, or the file is still the documented kit shell: `lib/member/loadProgramCourses.ts`, `components/portal/kit/AppShellSidebar.tsx`, the mobile resume components.
+- Round 1 deleted `components/admin/SignaturePad.tsx`, `components/portal/kit/pages/member/MemberAiToolsCard.tsx`, and `lib/billing/sendPacket.ts`.
+- Round 2 knip, after adding Next convention entries (`middleware.ts`, `instrumentation.ts`, Sentry configs, `next.config.ts`): 4 unused files, 446 unused exports, 930 unused types, 0 unused dependencies. No unused file was deleted. Each remaining file is still read by a source-text test or is the documented kit shell:
+  - `lib/member/loadProgramCourses.ts` — `tests/portal-audit-five-role.test.ts` reads the file; no runtime import.
+  - `components/portal/MobileProfileSkillsResume.tsx` and `components/portal/ResumeMobileResumeTools.tsx` — resume upload contract tests read both files; no runtime import.
+  - `components/portal/kit/AppShellSidebar.tsx` — documented in `docs/KIT_GUIDE.md`; no runtime import.
+- Deleted 95 unused exported values and 28 unused exported types whose names appear only at the declaration. Marketing still imports `DIGITAL_LITERACY_DESCRIPTION` from `shared/digitalLiteracyPathway.ts`, so that export stayed. `PROGRAM_SUBGROUPS` stayed because `lib/content/programSubgroup.ts` is a locked product-stake file. Test-only hooks (`*ForTesting`, `*ForTests`) stayed.
+- Unused exports whose implementation is still used in the defining module stayed exported. Un-exporting 400+ symbols is a later pass.
+- oxlint correctness on `app lib components hooks`: 512 findings before this round (450 `no-unused-vars`, 42 `no-useless-escape`, 12 `no-control-regex`, 7 `no-constant-binary-expression`, 1 `no-unsafe-optional-chaining`). After: 34 warnings, 0 errors. Enabled as errors: correctness category, including `no-unused-vars`, `no-constant-binary-expression`, and `no-unsafe-optional-chaining`. Left as warnings: `no-useless-escape` 22, `no-control-regex` 12.
+- Duplicate helpers found, not refactored in this PR:
+  - Email normalize: `lib/db/exactEmailMatch.ts:20`, `lib/billing/twoStage/recipients.ts:30`, `lib/xapi/mappings.ts:69`, `lib/counselor/soleCounselorOps.ts:77`, `app/api/member/coursera/identity/route.ts:20`, `components/portal/CourseraAccountLinkCard.tsx:12`. Suggested helper: `normalizeEmail` from `lib/db/exactEmailMatch.ts`. Billing keeps its own edge-whitespace trim.
+  - URL validators: `lib/validation/safeHttpUrl.ts:8` `isHttpOrHttpsUrl`, `lib/email/safeHttpHref.ts:39` `safeEmailHttpHref`, `lib/email/safeEmailHref.ts:63` `safeEmailHref`, plus inline copies in `lib/member/trainingWorkspace.ts:25`, `lib/email/template.ts:39`, `lib/counselor/bookingLink.ts:7`, `lib/blog/blogHeroImage.ts:32`. Suggested helper: `isHttpOrHttpsUrl` for checks, `safeEmailHref` for email links.
+  - HTML escape: `lib/email/escapeHtml.ts:5`, with copies at `app/api/mentor/letter/route.ts:7`, `app/admin/outcomes/board.pdf/route.ts:30`, `lib/outcomes/socialProof.ts:48`, `lib/partner/shareLinks.ts:57`, `lib/auth/passwordReset.ts:19` (the last one skips `'`). Suggested helper: `escapeHtml` from `lib/email/escapeHtml.ts`.
+  - Cron auth: canonical wrapper is `authorizeCronRequest` via `withCronLogging`. `app/api/cron/at-risk-check/route.ts:33` still calls `authorizeCronRequest` again inside the handler. `app/api/admin/email-crons/[id]/trigger/route.ts:26` reads `CRON_SECRET` itself.
 - Comment pruning stayed conservative. Most comments in the touched history explain a tenant, auth, or rollback reason. Those stay.
 
 ## Layer 6. Proof

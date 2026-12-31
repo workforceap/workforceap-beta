@@ -55,7 +55,7 @@ interface CheckpointBody {
         },
       }));
   
-      const result = await saveAIToolResult(
+      const _result = await saveAIToolResult(
         user.id,
         toolType,
         inputSummary,

@@ -41,41 +41,10 @@ import { useTranslations } from 'next-intl';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Card } from '@astryxdesign/core/Card';
-import { Button } from '@astryxdesign/core/Button';
 import { Token } from '@astryxdesign/core/Token';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
-import {
-  Mic,
-  MicOff,
-  AudioLines,
-  Sparkles,
-  Target,
-  Headphones,
-  Headset,
-  Briefcase,
-  Zap,
-  FileText,
-  MailOpen,
-  CheckCircle2,
-  Search,
-  Network,
-  Route,
-  Linkedin,
-  UserPen,
-  MessagesSquare,
-  Scale,
-  Clock,
-  PhoneOff,
-  Captions,
-  ArrowRight,
-  Upload,
-  Play,
-  FlaskConical,
-  AlertTriangle,
-  ChevronRight,
-  type LucideIcon,
-} from 'lucide-react';
+import { Mic, MicOff, AudioLines, Sparkles, Target, Headphones, Briefcase, Zap, FileText, MailOpen, CheckCircle2, Search, Network, Route, Linkedin, UserPen, MessagesSquare, Scale, Clock, PhoneOff, Captions, ArrowRight, Upload, Play, FlaskConical, AlertTriangle, ChevronRight, type LucideIcon } from 'lucide-react';
 import type { Conversation } from '@elevenlabs/client';
 import { requestVoiceSession } from '@/lib/portal/requestVoiceSession';
 import { DesignSurface } from '../DesignSurface';
@@ -1003,7 +972,7 @@ function SessionPanel({ agent }: { agent: SessionAgentConfig }) {
     setPhase('ended');
   }, []);
 
-  const reset = useCallback(() => {
+  const _reset = useCallback(() => {
     intentionalRef.current = true;
     convRef.current?.endSession();
     convRef.current = null;

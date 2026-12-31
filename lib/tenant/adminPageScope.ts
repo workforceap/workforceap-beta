@@ -30,7 +30,7 @@ export type { AdminPageTenantOk } from './adminPageScopeFilters';
  */
 export type AdminPageTenant = { ok: false } | AdminPageTenantOk;
 
-type ScopedFn<T> = Parameters<typeof withTenantScope>[1];
+type ScopedFn<_T> = Parameters<typeof withTenantScope>[1];
 type AdminDb = Parameters<ScopedFn<unknown>>[0];
 
 export const resolveAdminPageTenant = cache(async function resolveAdminPageTenant(

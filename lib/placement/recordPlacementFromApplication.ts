@@ -90,11 +90,6 @@ export const EMPLOYER_HIRED_NOTE =
 /** Prefix of the note line appended when an employer confirms a member-reported hire. Also the repeat guard. */
 export const EMPLOYER_CORROBORATION_MARKER = 'Employer confirmed this hire';
 
-export const PLACEMENT_SOURCE_LABEL: Record<PlacementSource, string> = {
-  member_self_report: 'member self-report',
-  employer_hired: 'employer marked hired',
-};
-
 /**
  * True for a row this writer created from the member's own confirmation and
  * that no counselor/admin has since verified. Staff lists use it to tell a

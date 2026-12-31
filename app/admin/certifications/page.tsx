@@ -3,9 +3,8 @@ import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import { buildPageMetadataAsync } from '@/app/seo';
 import { getUser } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
+import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg } from '@/lib/tenant/adminPageScope';
 import { getCertificationsCohortStats, cohortLabel } from '@/lib/admin/cohortAnalytics';
-import { prisma } from '@/lib/db/prisma';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import PageHeader from '@/components/portal/PageHeader';
 import {

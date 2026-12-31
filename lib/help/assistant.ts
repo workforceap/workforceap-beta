@@ -240,4 +240,3 @@ export function fallbackAnswer(
 
 /** Suggested first questions for the panel's empty state; plain English keys the UI translates. */
 export const HELP_STARTER_KEYS = ['whereAmI', 'howToMessage', 'whatCanIDo'] as const;
-export type HelpStarterKey = (typeof HELP_STARTER_KEYS)[number];

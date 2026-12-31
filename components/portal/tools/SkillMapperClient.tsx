@@ -750,7 +750,7 @@ export default function SkillMapperClient({ initialRun = null, initialTarget, se
         );
         setSelectedTitle(useSales ? 'Sales Representative (Demo)' : 'Software Developer (Demo)');
       }
-    } catch (err) {
+    } catch {
       if (requestId !== searchSequence.current) return;
       const useSales = isSalesQuery(query);
       setError('');
@@ -793,7 +793,7 @@ export default function SkillMapperClient({ initialRun = null, initialTarget, se
         setDemoFallbackReason('Unable to load occupation details. Showing sample data for demonstration.');
       }
       if (data.matchedPrograms?.length) setMatchedPrograms(data.matchedPrograms);
-    } catch (err) {
+    } catch {
       if (requestId !== lookupSequence.current) return;
       const useSales = isSalesQuery(title);
       setRadarData(useSales ? DEMO_SALES_RADAR : DEMO_RADAR);

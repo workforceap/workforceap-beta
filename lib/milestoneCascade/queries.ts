@@ -173,38 +173,3 @@ export async function countAwaitingApprovalCascades(opts?: {
   });
 }
 
-/**
- * Single-cascade fetch for the future detail / approve view. Returns null
- * (not throws) when missing — caller decides how to surface "gone".
- */
-export async function getCascadeForReview(
-  cascadeId: string,
-): Promise<CascadeCardData | null> {
-  const row = await prisma.milestoneCascade.findUnique({
-    where: { id: cascadeId },
-    include: {
-      user: { select: { fullName: true, email: true } },
-    },
-  });
-  if (!row) return null;
-  const { drafts, invalid } = parseDrafts(row.drafts);
-  return {
-    id: row.id,
-    status: row.status,
-    dispatch: row.status === 'approved' ? summarizeCascadeDispatch(row.dispatchState) : null,
-    userId: row.userId,
-    userFullName: row.user?.fullName ?? null,
-    userEmail: row.user?.email ?? '(unknown)',
-    milestoneType: row.milestoneType,
-    milestoneRef: row.milestoneRef,
-    programSlug: row.programSlug,
-    counselorBrief: row.counselorBrief,
-    drafts,
-    invalidDraftCount: invalid,
-    draftModel: row.draftModel,
-    draftPromptVersion: row.draftPromptVersion,
-    draftedAt: row.draftedAt,
-    expiresAt: row.expiresAt,
-    createdAt: row.createdAt,
-  };
-}
