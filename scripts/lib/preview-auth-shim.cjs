@@ -30,11 +30,15 @@ function createShim(env, port) {
   assertLocalOnly(env);
   const secret = env.PREVIEW_JWT_SECRET;
   if (!secret) throw new Error('PREVIEW_JWT_SECRET is required for the auth shim');
-  const users = [
-    { id: env.PREVIEW_ADMIN_ID, email: env.PREVIEW_ADMIN_EMAIL, password: env.PREVIEW_ADMIN_PASSWORD },
-    { id: env.PREVIEW_STUDENT_ID, email: env.PREVIEW_STUDENT_EMAIL, password: env.PREVIEW_STUDENT_PASSWORD },
-  ];
-  if (users.some((u) => !u.id || !u.email || !u.password || !u.email.endsWith('@example.test'))) {
+  const roleKeys = ['ADMIN', 'STUDENT', 'COUNSELOR', 'EMPLOYER', 'LEADER', 'PARTNER'];
+  const users = roleKeys.flatMap((role) => {
+    const id = env[`PREVIEW_${role}_ID`];
+    const email = env[`PREVIEW_${role}_EMAIL`];
+    const password = env[`PREVIEW_${role}_PASSWORD`];
+    if (!id && !email && !password) return [];
+    return [{ id, email: String(email || '').trim().toLowerCase(), password }];
+  });
+  if (users.length < 2 || users.some((u) => !u.id || !u.email || !u.password || !u.email.endsWith('@example.test'))) {
     throw new Error('Preview users must define id, example.test email and password');
   }
   const publicUser = (u) => ({

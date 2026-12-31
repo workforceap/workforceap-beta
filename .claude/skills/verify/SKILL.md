@@ -12,18 +12,22 @@ This skill follows the public shape of [poteto/verification-skill-example](https
 ## Before you claim done
 
 1. Name the flow from [`references/features/README.md`](references/features/README.md).
-2. Show the check failing on the bug, or on the tree before the fix. A test that never failed is not evidence.
-3. Make the same check pass.
-4. Run the app and record the user path:
+2. Fill [`references/pr-proof-checklist.md`](references/pr-proof-checklist.md) into the PR.
+3. Show the check failing on the bug, or on the tree before the fix. A test that never failed is not evidence.
+4. Make the same check pass.
+5. Start the seeded local proof environment when the flow needs a session:
 
 ```bash
-node scripts/control-app.mjs doctor
-node scripts/control-app.mjs open <flow> --out tmp/control-app
-node scripts/control-app.mjs record <flow> --out tmp/control-app
+npm run proof:env
+PLAYWRIGHT_BASE_URL=http://localhost:3100 node scripts/control-app.mjs doctor
+PLAYWRIGHT_BASE_URL=http://localhost:3100 node scripts/control-app.mjs open <flow> --out tmp/control-app
+PLAYWRIGHT_BASE_URL=http://localhost:3100 node scripts/control-app.mjs record <flow> --out tmp/control-app
 ```
 
-5. Keep the screenshot or video. `record` writes a Playwright video under the output directory.
-6. If the flow needs a session and `PLAYWRIGHT_STORAGE_STATE` is missing, say the signed-in path was not proved. A login redirect is evidence of the gate, not of the signed-in page.
+6. Keep the screenshot or video. `record` writes a Playwright video under the output directory.
+7. If sign-in fails, say the signed-in path was not proved. A login redirect is evidence of the gate, not of the signed-in page.
+
+Nightly-style sweep: `npm run proof:smoke`. That command is not a required CI check.
 
 ## Proof bar
 
@@ -31,6 +35,7 @@ node scripts/control-app.mjs record <flow> --out tmp/control-app
 - Capture the action and the resulting page.
 - For a bug fix, the failing evidence and the passing evidence both belong in the PR.
 - `npm run build` is not a user-flow proof.
+- The PR checklist must show the failing check, the passing check, and a recording or screenshot.
 
 ## Map
 

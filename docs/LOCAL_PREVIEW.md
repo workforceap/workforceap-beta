@@ -14,6 +14,12 @@ Needs Docker running and `pnpm install` done. Open `http://localhost:3100/login`
 | --- | --- | --- |
 | Admin | `preview-admin@example.test` | `Preview-Admin-1!` |
 | Student | `preview-student@example.test` | `Preview-Student-1!` |
+| Counselor | `preview-counselor@example.test` | `Preview-Counselor-1!` |
+| Employer | `preview-employer@example.test` | `Preview-Employer-1!` |
+| Leader | `preview-leader@example.test` | `Preview-Leader-1!` |
+| Partner | `preview-partner@example.test` | `Preview-Partner-1!` |
+
+`npm run proof:env` is the same guarded stack plus native Postgres when Docker is absent, and it is the environment `control-app` uses for signed-in role flows.
 
 Admin attendance: `/admin/attendance/draft`. Fake enrollment ids are in `prisma/fixtures/preview-attendance.ts`.
 

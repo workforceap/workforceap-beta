@@ -2,20 +2,20 @@
 
 ## Sub-features
 
-- Open `/dashboard/coursera`
+- Sign in as the seeded member
+- Open `/dashboard/coursera` (forwards to `/dashboard/program`)
 
 ## How to get to it (user POV)
 
-Open /dashboard/coursera.
+Sign in, then open Coursera learning.
 
 ## Driving it with control-app
 
 ```bash
-node scripts/control-app.mjs open coursera-hours --out tmp/control-app
+npm run proof:env
+PLAYWRIGHT_BASE_URL=http://localhost:3100 node scripts/control-app.mjs record coursera-hours --out tmp/control-app
 ```
-
-Signed out: login gate. Signed in: the member Coursera page.
 
 ## Gotchas
 
-Hours snapshots are a nightly job; the page proof is the member view, not the cron.
+Hours snapshots are a nightly job; the page proof is the member view, not the cron. Coursera HTTP stays on the local stub.

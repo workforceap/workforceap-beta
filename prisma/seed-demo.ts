@@ -698,8 +698,8 @@ async function seedPreviewAttendance(orgId: string) {
   for (const learner of PREVIEW_LEARNERS) {
     const user = await prisma.user.upsert({
       where: { email: learner.email },
-      create: { id: learner.id, organizationId: orgId, email: learner.email, fullName: learner.fullName, phone: learner.phone },
-      update: { fullName: learner.fullName },
+      create: { id: learner.id, organizationId: orgId, email: learner.email, fullName: learner.fullName, phone: learner.phone, assessmentCompleted: true, assessmentCompletedAt: new Date() },
+      update: { fullName: learner.fullName, assessmentCompleted: true },
       select: { id: true },
     });
     await prisma.profile.upsert({
@@ -732,6 +732,184 @@ async function seedPreviewAttendance(orgId: string) {
     }
   }
   console.log(`Seeded local preview: 1 fake admin, ${PREVIEW_LEARNERS.length} fake learners with enrollments and Coursera progress`);
+  await seedProofRoles(orgId);
+}
+
+/**
+ * Extra example.test accounts so control-app can sign in as counselor, employer,
+ * leader and partner. No-ops when those PREVIEW_* vars are unset.
+ */
+async function seedProofRoles(orgId: string) {
+  const env = process.env;
+  const counselor = { id: env.PREVIEW_COUNSELOR_ID, email: env.PREVIEW_COUNSELOR_EMAIL };
+  const employerUser = { id: env.PREVIEW_EMPLOYER_ID, email: env.PREVIEW_EMPLOYER_EMAIL };
+  const leader = { id: env.PREVIEW_LEADER_ID, email: env.PREVIEW_LEADER_EMAIL };
+  const partnerUser = { id: env.PREVIEW_PARTNER_ID, email: env.PREVIEW_PARTNER_EMAIL };
+  const extras = [counselor, employerUser, leader, partnerUser];
+  if (extras.every((row) => !row.id && !row.email)) return;
+  for (const row of extras) {
+    if (!row.id || !row.email?.endsWith('@example.test')) {
+      throw new Error('Proof seed requires PREVIEW_* id and example.test email for counselor, employer, leader and partner');
+    }
+  }
+
+  const member = PREVIEW_LEARNERS[0];
+  const counselorRole = await prisma.role.findUniqueOrThrow({ where: { name: 'counselor' } });
+  const employerRole = await prisma.role.findUniqueOrThrow({ where: { name: 'employer' } });
+  const partnerRole = await prisma.role.findUniqueOrThrow({ where: { name: 'partner' } });
+  const memberRole = await prisma.role.findUniqueOrThrow({ where: { name: 'member' } });
+
+  async function upsertPerson(person: { id: string; email: string }, fullName: string, roleName: string, roleId: string) {
+    const user = await prisma.user.upsert({
+      where: { email: person.email },
+      create: { id: person.id, organizationId: orgId, email: person.email, fullName, phone: '5550100099' },
+      update: { fullName },
+      select: { id: true },
+    });
+    await prisma.profile.upsert({
+      where: { userId: user.id },
+      create: { userId: user.id, zip: '00000', consentTerms: true, role: roleName },
+      update: { role: roleName },
+    });
+    await prisma.userRole.upsert({
+      where: { userId_roleId: { userId: user.id, roleId } },
+      create: { userId: user.id, roleId },
+      update: {},
+    });
+    return user;
+  }
+
+  const counselorUser = await upsertPerson(counselor as { id: string; email: string }, 'Preview Counselor', 'counselor', counselorRole.id);
+  const counselorRow = await prisma.counselor.upsert({
+    where: { userId: counselorUser.id },
+    create: { userId: counselorUser.id, affiliation: 'wap_staff', title: 'Preview counselor', active: true },
+    update: { active: true },
+  });
+  await prisma.counselorAssignment.upsert({
+    where: { counselorId_memberId: { counselorId: counselorRow.id, memberId: member.id } },
+    create: { counselorId: counselorRow.id, memberId: member.id, active: true },
+    update: { active: true },
+  });
+  const existingAlert = await prisma.atRiskAlert.findFirst({ where: { userId: member.id, status: 'open' } });
+  if (!existingAlert) {
+    await prisma.atRiskAlert.create({
+      data: {
+        userId: member.id,
+        counselorId: counselorRow.id,
+        score: 72,
+        status: 'open',
+        factors: [{ name: 'inactivity', weight: 40, description: 'Synthetic proof alert' }],
+      },
+    });
+  }
+
+  const employerAccount = await upsertPerson(employerUser as { id: string; email: string }, 'Preview Employer', 'employer', employerRole.id);
+  const employer = await prisma.employer.upsert({
+    where: { userId: employerAccount.id },
+    create: {
+      id: '00000000-0000-4000-8000-0000000ee002',
+      organizationId: orgId,
+      userId: employerAccount.id,
+      companyName: 'Preview Employer Co',
+      contactName: 'Preview Employer',
+      contactEmail: employerUser.email!,
+      status: 'active',
+      hiringPipelineActive: true,
+    },
+    update: { status: 'active', hiringPipelineActive: true },
+  });
+  const job = await prisma.job.upsert({
+    where: { id: '00000000-0000-4000-8000-0000000ee003' },
+    create: {
+      id: '00000000-0000-4000-8000-0000000ee003',
+      organizationId: orgId,
+      employerId: employer.id,
+      title: 'Preview Support Technician',
+      description: 'Synthetic job for local proof.',
+      location: 'Austin, TX',
+      status: 'live',
+      approvedAt: new Date(),
+    },
+    update: { status: 'live', title: 'Preview Support Technician' },
+  });
+  await prisma.jobPostingApplication.upsert({
+    where: { jobId_studentId: { jobId: job.id, studentId: member.id } },
+    create: { jobId: job.id, studentId: member.id, status: 'pending', coverLetter: 'Synthetic application for local proof.' },
+    update: {},
+  });
+  await prisma.employerHiringIntent.upsert({
+    where: { id: '00000000-0000-4000-8000-0000000ee004' },
+    create: {
+      id: '00000000-0000-4000-8000-0000000ee004',
+      employerId: employer.id,
+      programSlug: PREVIEW_PROGRAM_SLUG,
+      seatCount: 3,
+      notes: 'Synthetic hiring intent for local proof.',
+    },
+    update: { seatCount: 3 },
+  });
+  const existingMemberApp = await prisma.jobApplication.findFirst({ where: { userId: member.id, role: 'Preview Support Technician' } });
+  if (!existingMemberApp) {
+    await prisma.jobApplication.create({
+      data: {
+        userId: member.id,
+        company: 'Preview Employer Co',
+        role: 'Preview Support Technician',
+        status: 'APPLIED',
+        curatedJobId: job.id,
+        appliedAt: new Date(),
+      },
+    });
+  }
+
+  const partnerAccount = await upsertPerson(partnerUser as { id: string; email: string }, 'Preview Partner', 'partner', partnerRole.id);
+  const partner = await prisma.partner.upsert({
+    where: { slug: 'preview-partner' },
+    create: {
+      id: '00000000-0000-4000-8000-0000000ff002',
+      organizationId: orgId,
+      name: 'Preview Partner Org',
+      slug: 'preview-partner',
+      referralCode: 'preview-partner',
+      status: 'active',
+      contactEmail: partnerUser.email,
+    },
+    update: { status: 'active' },
+  });
+  await prisma.partnerUser.upsert({
+    where: { userId: partnerAccount.id },
+    create: { partnerId: partner.id, userId: partnerAccount.id },
+    update: { partnerId: partner.id },
+  });
+  await prisma.partnerReferral.upsert({
+    where: { partnerId_memberId: { partnerId: partner.id, memberId: member.id } },
+    create: { partnerId: partner.id, memberId: member.id },
+    update: {},
+  });
+
+  const leaderAccount = await upsertPerson(leader as { id: string; email: string }, 'Preview Leader', 'member', memberRole.id);
+  await prisma.chapter.upsert({
+    where: { slug: 'preview-chapter' },
+    create: {
+      id: '00000000-0000-4000-8000-0000000ab002',
+      organizationId: orgId,
+      name: 'Preview Chapter',
+      slug: 'preview-chapter',
+      city: 'Austin',
+      state: 'TX',
+      leaderId: leaderAccount.id,
+      status: 'active',
+    },
+    update: { leaderId: leaderAccount.id },
+  });
+  const chapter = await prisma.chapter.findUniqueOrThrow({ where: { slug: 'preview-chapter' } });
+  await prisma.chapterMember.upsert({
+    where: { chapterId_userId: { chapterId: chapter.id, userId: member.id } },
+    create: { chapterId: chapter.id, userId: member.id, status: 'active' },
+    update: { status: 'active' },
+  });
+
+  console.log('Seeded proof roles: counselor, employer, leader, partner');
 }
 
 async function main() {

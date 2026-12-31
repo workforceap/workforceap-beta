@@ -2,20 +2,20 @@
 
 ## Sub-features
 
+- Sign in as the seeded member
 - Open `/dashboard`
 
 ## How to get to it (user POV)
 
-Open /dashboard.
+Sign in, then open /dashboard.
 
 ## Driving it with control-app
 
 ```bash
-node scripts/control-app.mjs open member-home --out tmp/control-app
+npm run proof:env
+PLAYWRIGHT_BASE_URL=http://localhost:3100 node scripts/control-app.mjs record member-home --out tmp/control-app
 ```
-
-Signed out: redirect to login. Signed in: the member dashboard.
 
 ## Gotchas
 
-Without PLAYWRIGHT_STORAGE_STATE, only the gate is proved.
+Without the proof environment, only the login gate is proved.

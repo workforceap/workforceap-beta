@@ -102,3 +102,10 @@ stateDiagram-v2
 - Status graph: unit tests on `canTransitionJobApplicationStatus`.
 - Placement: the `(c2)` / `(c3)` tests. A hire screenshot is not enough.
 - URL fields: reject `javascript:alert(1)` on the same schema the route uses.
+
+## Driving it with control-app
+
+```bash
+npm run proof:env
+PLAYWRIGHT_BASE_URL=http://localhost:3100 node scripts/control-app.mjs record employer-jobs --out tmp/control-app
+```

@@ -59,17 +59,28 @@ Each new failure names the helper or equality check to use instead.
 ## Layer 6. Proof
 
 ```bash
-node scripts/control-app.mjs doctor
-node scripts/control-app.mjs map
-node scripts/control-app.mjs open member-sign-in --out tmp/control-app
-node scripts/control-app.mjs record public-home --out tmp/control-app
+npm run proof:env
+PLAYWRIGHT_BASE_URL=http://localhost:3100 node scripts/control-app.mjs doctor
+PLAYWRIGHT_BASE_URL=http://localhost:3100 node scripts/control-app.mjs record admin-today --out tmp/control-app
+npm run proof:smoke
+npm run proof:env:down
 ```
 
-Local proof on this change: `doctor` got HTTP 200 from `/en/login`. `open member-sign-in` and `open apply` landed on those pages. `open member-home` without a session landed on the login gate and exited 2. `record member-sign-in` wrote a Playwright video. `/en` and `/en/programs` returned 404 on the Next-only server because those pages come from the Astro marketing build.
+`npm run proof:env` starts loopback Postgres from `schema.prisma`, seeds fake accounts for member, counselor, admin, employer, leader and partner, and brings up the local auth shim, mail sink, Coursera stub and AI stub. control-app signs in as each role. No production, preview DB, real email, Coursera, or paid AI.
 
-The flow map lives in `.cursor/skills/verify/references/features/`. The verify skill is in `.cursor/skills/verify/` and `.claude/skills/verify/`. A PR is not done until the failing check, the passing check, and a recording or screenshot are in hand.
+The flow map lives in `.cursor/skills/verify/references/features/`. The verify skill is in `.cursor/skills/verify/` and `.claude/skills/verify/`. Copy `.cursor/skills/verify/references/pr-proof-checklist.md` into the PR: failing check, passing check, and a recording or screenshot.
 
-`factory-check` is the lightweight CI piece: it confirms the skill, the map, and the driver exist. It does not boot the app. Nightly Playwright workflows stay as they are.
+`factory-check` is the lightweight CI piece: it confirms the skill, the map, the proof scripts, and the driver exist. It does not boot the app.
+
+`npm run proof:smoke` runs every role flow headless and exits non-zero on any failure. It is **not** a required CI check. To schedule it later without making it required:
+
+1. Add a `workflow_dispatch` + nightly `schedule` workflow on `ubuntu-24.04`.
+2. Install Node, pnpm, Postgres (or Docker), and Playwright Chromium.
+3. Run `npm run proof:smoke`.
+4. Upload `tmp/proof-smoke` as an artifact.
+5. Leave the workflow off the required-check ruleset until the smoke is routine.
+
+`/en` and `/en/programs` still 404 on the Next-only server because those pages come from the Astro marketing build.
 
 ```mermaid
 flowchart LR
@@ -79,9 +90,22 @@ flowchart LR
   visitor --> login[Sign-in]
   login --> member[Member home]
   login --> admin[Staff admin]
+  login --> counselor[Counselor]
   login --> employer[Employer portal]
+  login --> leader[Leader dashboard]
+  login --> partner[Partner portal]
   member --> tools[AI Career Tools]
   member --> coursera[Coursera learning]
+  member --> apps[Applications]
+  admin --> today[Today]
+  admin --> students[Students]
+  admin --> detail[Member detail]
+  admin --> exports[Exports]
+  counselor --> roster[Students]
+  counselor --> risk[At-risk]
+  employer --> jobs[Jobs]
+  employer --> applicants[Applicants]
+  employer --> intents[Hiring intents]
 ```
 
 ## Layer 7. Math, one pilot

@@ -131,3 +131,6 @@ docs/knowledge-base/generated/
 
 # Local preview runtime state (npm run preview:local)
 .local-preview/
+
+# Local proof runtime state (npm run proof:env)
+.local-proof/
