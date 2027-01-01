@@ -5,7 +5,7 @@
  * without SQL. Placement and member reads use actor organizationId plus
  * MEMBER_ONLY_WHERE. avgSalary is null when no salaries exist.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   getUser: vi.fn(),
@@ -81,6 +81,8 @@ function getRequest() {
 describe('GET /api/admin/outcomes/pdf', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Year-to-date counts depend on the clock. The fixtures are placements in 2026.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T12:00:00.000Z') });
     h.getUser.mockResolvedValue({ id: ADMIN_ID, email: 'admin@example.test' });
     h.isAdmin.mockResolvedValue(true);
     h.getActorOrganizationId.mockResolvedValue(ORG_ID);
@@ -104,6 +106,10 @@ describe('GET /api/admin/outcomes/pdf', () => {
     h.profileGroupBy.mockResolvedValue([{ veteranStatus: 'veteran', _count: { _all: 1 } }]);
     h.auditLog.mockResolvedValue(undefined);
     h.logAuditEvent.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('returns 401 before isAdmin when unsigned', async () => {

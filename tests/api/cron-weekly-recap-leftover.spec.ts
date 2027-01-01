@@ -2,15 +2,15 @@
 /**
  * GET /api/cron/weekly-recap leftover writes. Recipients currently stay
  * eligible until emailedAt is set (pinned). Success currently emails the
- * stored address and interpolates the stored name (pinned), then stamps
- * emailedAt. MEMBER_ONLY / opt-in / 500 stay in cron-weekly-recap.spec.ts;
+ * stored address and interpolates the stored name (pinned). The run claims
+ * emailedAt before it sends, so an overlapping run cannot send twice. MEMBER_ONLY / opt-in / 500 stay in cron-weekly-recap.spec.ts;
  * Coursera training wins stay in weekly-recap-training.spec.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   findMany: vi.fn(),
-  recapUpdate: vi.fn(),
+  recapUpdateMany: vi.fn(),
   sendWeeklyRecapEmail: vi.fn(),
   generateWeeklyRecaps: vi.fn(),
   buildWeeklyRecapEmailSummary: vi.fn(),
@@ -25,7 +25,7 @@ vi.mock('@/lib/db/prisma', () => ({
         : Promise.all(arg as unknown[]);
     }),
     user: { findMany: h.findMany },
-    weeklyRecap: { update: h.recapUpdate },
+    weeklyRecap: { updateMany: h.recapUpdateMany },
   },
 }));
 
@@ -58,7 +58,7 @@ describe('GET /api/cron/weekly-recap leftover writes', () => {
     h.generateWeeklyRecaps.mockResolvedValue([{ userId: 'user-1', recapData: { coursesCompleted: 1 } }]);
     h.buildWeeklyRecapEmailSummary.mockReturnValue('Recap summary text');
     h.sendWeeklyRecapEmail.mockResolvedValue({ ok: true });
-    h.recapUpdate.mockResolvedValue({ id: 'recap-1' });
+    h.recapUpdateMany.mockResolvedValue({ count: 1 });
   });
 
   it('currently keeps a generated-but-unsent recap eligible (emailedAt not null)', async () => {
@@ -77,7 +77,7 @@ describe('GET /api/cron/weekly-recap leftover writes', () => {
     );
   });
 
-  it('emails the stored address, currently interpolates the stored name, and stamps emailedAt', async () => {
+  it('emails the stored address, currently interpolates the stored name, and claims emailedAt first', async () => {
     const res = await GET(new Request('http://localhost/api/cron/weekly-recap'));
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ sent: 1, failed: 0, total: 1 });
@@ -88,11 +88,18 @@ describe('GET /api/cron/weekly-recap leftover writes', () => {
         recapSummary: 'Recap summary text',
       }),
     );
-    expect(h.recapUpdate).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        where: { userId_weekStartDate: expect.objectContaining({ userId: 'user-1' }) },
-        data: { emailedAt: expect.any(Date) },
-      }),
-    );
+    expect(h.recapUpdateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { userId: 'user-1', weekStartDate: expect.any(Date), emailedAt: null },
+      data: { emailedAt: expect.any(Date) },
+    });
+    expect(h.recapUpdateMany.mock.invocationCallOrder[0])
+      .toBeLessThan(h.sendWeeklyRecapEmail.mock.invocationCallOrder[0]);
+  });
+
+  it('does not send when another run already claimed the recap', async () => {
+    h.recapUpdateMany.mockResolvedValue({ count: 0 });
+    const res = await GET(new Request('http://localhost/api/cron/weekly-recap'));
+    expect(await res.json()).toMatchObject({ sent: 0, failed: 0, total: 1, skipped: 1 });
+    expect(h.sendWeeklyRecapEmail).not.toHaveBeenCalled();
   });
 });

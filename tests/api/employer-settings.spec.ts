@@ -2,8 +2,7 @@
 /**
  * PATCH /api/employer/settings writes the caller employer row only.
  * Unsigned is 401 before the employer lookup. A non-employer is 403 before
- * parse. companyWebsite must be http(s); javascript: is 400. logoUrl
- * currently still accepts javascript: (pinned).
+ * parse. companyWebsite and logoUrl must be http(s); javascript: is 400.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -147,13 +146,10 @@ describe('PATCH /api/employer/settings', () => {
     },
   );
 
-  it('currently stores a javascript: logoUrl (pinned)', async () => {
+  it('refuses a javascript: logoUrl without a write', async () => {
     const res = await PATCH(patchRequest({ ...VALID, logoUrl: 'javascript:alert(1)' }) as never);
-    expect(res.status).toBe(200);
-    expect(h.update).toHaveBeenCalledWith({
-      where: { id: EMPLOYER_ID },
-      data: expect.objectContaining({ logoUrl: 'javascript:alert(1)' }),
-    });
+    expect(res.status).toBe(400);
+    expect(h.update).not.toHaveBeenCalled();
   });
 
   it('updates the caller employerId row and trims website/phone', async () => {

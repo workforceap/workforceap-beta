@@ -31,6 +31,11 @@ vi.mock('@/lib/auth/server', () => ({
   getUser: h.getUser,
 }));
 
+// Who may use the tool is covered in tests/lib/member-ai-self-serve.spec.ts.
+vi.mock('@/lib/auth/requireMemberAiAccess', () => ({
+  denyUnlessMemberAiSelfServe: vi.fn(async () => null),
+}));
+
 vi.mock('@/lib/rate-limit', () => ({
   checkAIToolRateLimit: h.checkAIToolRateLimit,
 }));
