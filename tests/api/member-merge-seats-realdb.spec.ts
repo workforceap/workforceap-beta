@@ -156,29 +156,35 @@ describe.skipIf(process.env.TEST_REAL_DB?.trim() !== '1')('member merge and seat
 
   async function previewAndMerge() {
     const preview = await prisma.$transaction((tx) => buildMergePreview(tx, survivor, duplicate));
-    await merge();
+    const result = await merge();
     return {
+      preview, result,
       approvalChanges: preview.scalarFieldsToMerge.filter((field) => field.startsWith('courseraEnrollmentApproved')),
       saved: await member(),
     };
   }
 
-  it('moves the admin assignment but requires fresh approval on both enrollment routes after refusal', async () => {
-    await assignApprovedProgram();
-    await review(survivor, 'not_eligible');
-    const { approvalChanges, saved } = await previewAndMerge();
+  async function expectRoutesBlocked(code: string) {
+    buildB4BPort.mockClear();
+    const staff = await adminEnroll(request('POST', { memberId: survivor }));
+    expect(staff.status).toBe(409);
+    expect(await staff.json()).toMatchObject({ code });
+    Object.assign(session, { userId: survivor, role: 'member' });
+    const self = await memberEnroll(request('POST', { courseraCourseId: '-N8vIjSrEeuqnBLYBE3j1Q' }));
+    expect(self.status).toBe(403);
+    expect(await self.json()).toMatchObject({ code });
+    expect(buildB4BPort).not.toHaveBeenCalled();
+  }
+
+  async function expectFreshApprovalRequired(wasApproved: boolean) {
+    const { approvalChanges, saved, preview, result } = await previewAndMerge();
     expect(saved).toMatchObject({ ...lockedSeat, enrolledProgram: previous, wioaReviewStatus: 'not_eligible',
       courseEnrollments: [{ programSlug: previous, isPrimary: true, enrolledByAdminId: admin }],
     });
+    expect(preview.seatApprovalRemoved).toBe(wasApproved);
     expect(approvalChanges).toEqual([]);
-    const staff = await adminEnroll(request('POST', { memberId: survivor }));
-    expect(staff.status).toBe(409);
-    expect(await staff.json()).toMatchObject({ code: 'NOT_APPROVED' });
-    Object.assign(session, { userId: survivor, role: 'member' });
-    const self = await memberEnroll(request('POST', { courseraCourseId: 'aws-cloud-practitioner-essentials' }));
-    expect(self.status).toBe(403);
-    expect(await self.json()).toMatchObject({ code: 'NOT_APPROVED' });
-    expect(buildB4BPort).not.toHaveBeenCalled();
+    if (wasApproved) expect(result.mergedFields).toEqual(expect.arrayContaining(Object.keys(lockedSeat)));
+    await expectRoutesBlocked('NOT_APPROVED');
 
     Object.assign(session, { userId: admin, role: 'admin' });
     expect(await setCourseraEnrollmentApproval({ memberId: survivor, approved: true, orgId: organizationId,
@@ -192,6 +198,12 @@ describe.skipIf(process.env.TEST_REAL_DB?.trim() !== '1')('member merge and seat
     const input = { wioaReviewStatus: approved.wioaReviewStatus, lastStaffDecision };
     expect(isMemberWioaVerified(input)).toEqual({ ok: false, code: 'WIOA_NOT_ELIGIBLE' });
     expect(isMemberWioaVerified({ ...input, enrolledByAdminId: approved.courseEnrollments[0].enrolledByAdminId })).toEqual({ ok: true });
+  }
+
+  it('moves the admin assignment but requires fresh approval on both enrollment routes after refusal', async () => {
+    await assignApprovedProgram();
+    await review(survivor, 'not_eligible');
+    await expectFreshApprovalRequired(false);
   });
 
   it('does not inherit approval when the duplicate has the newer refusal', async () => {
@@ -224,14 +236,65 @@ describe.skipIf(process.env.TEST_REAL_DB?.trim() !== '1')('member merge and seat
     expect(approvalChanges).toContain('courseraEnrollmentApproved');
   });
 
-  it('does not revoke or restamp an existing approval after refusal', async () => {
+  const existing = () => ({ courseraEnrollmentApproved: true, courseraEnrollmentApprovedAt: new Date('2026-11-15'),
+    courseraEnrollmentApprovedById: admin });
+
+  async function approveSurvivor() {
     await assignApprovedProgram();
+    await prisma.user.update({ where: { id: survivor }, data: existing() });
+  }
+
+  it('removes existing approval when the survivor was refused and an admin assignment moves', async () => {
+    await approveSurvivor();
     await review(survivor, 'not_eligible');
-    const existing = { courseraEnrollmentApproved: true, courseraEnrollmentApprovedAt: new Date('2026-11-15'),
-      courseraEnrollmentApprovedById: admin };
-    await prisma.user.update({ where: { id: survivor }, data: existing });
-    const { approvalChanges, saved } = await previewAndMerge();
-    expect(saved).toMatchObject({ ...existing, wioaReviewStatus: 'not_eligible' });
+    await expectFreshApprovalRequired(true);
+  });
+
+  it('removes existing approval when the duplicate carries the newer refusal and admin assignment', async () => {
+    await approveSurvivor();
+    await review(survivor, 'verified', new Date('2026-12-02'));
+    await review(duplicate, 'not_eligible');
+    await expectFreshApprovalRequired(true);
+  });
+
+  async function expectApprovalKept() {
+    const { preview, result, saved, approvalChanges } = await previewAndMerge();
+    expect(saved).toMatchObject(existing());
+    expect(preview.seatApprovalRemoved).toBe(false);
     expect(approvalChanges).toEqual([]);
+    expect(result.mergedFields.filter((field) => field.startsWith('courseraEnrollmentApproved'))).toEqual([]);
+    return saved;
+  }
+
+  it('keeps approval but both routes refuse a self-enrolled program after refusal', async () => {
+    await approveSurvivor();
+    await review(survivor, 'not_eligible');
+    await prisma.courseEnrollment.updateMany({ where: { userId: duplicate }, data: { enrolledByAdminId: null } });
+    const saved = await expectApprovalKept();
+    expect(saved.courseEnrollments).toMatchObject([{ programSlug: previous, enrolledByAdminId: null }]);
+    await expectRoutesBlocked('WIOA_NOT_ELIGIBLE');
+  });
+
+  it('keeps approval when the assigned program stays on the duplicate after a collision', async () => {
+    await approveSurvivor();
+    await review(survivor, 'not_eligible');
+    await prisma.user.update({ where: { id: survivor }, data: { enrolledProgram: previous } });
+    await upsertEquivalentCourseEnrollment(prisma, { userId: survivor, programSlug: previous,
+      create: { organizationId, isPrimary: true, curriculumVersion: 'legacy-v1' }, update: {},
+    });
+    const saved = await expectApprovalKept();
+    expect(saved.courseEnrollments).toMatchObject([{ programSlug: previous, enrolledByAdminId: null }]);
+    expect(await prisma.courseEnrollment.findMany({ where: { userId: duplicate } }))
+      .toMatchObject([{ programSlug: previous, enrolledByAdminId: admin }]);
+    await expectRoutesBlocked('WIOA_NOT_ELIGIBLE');
+  });
+
+  it('keeps the original approval stamps when the winning review is verified', async () => {
+    await approveSurvivor();
+    await review(survivor, 'not_eligible', new Date('2026-12-02'));
+    await review(duplicate, 'verified');
+    const saved = await expectApprovalKept();
+    expect(saved.wioaReviewStatus).toBe('verified');
+    expect(saved.courseEnrollments).toMatchObject([{ programSlug: previous, enrolledByAdminId: admin }]);
   });
 });

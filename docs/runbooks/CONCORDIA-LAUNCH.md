@@ -67,7 +67,7 @@ Review daily during launch week, then settle into a Tue/Fri cadence. Each review
 1. Review pending CHS applications (filter by the CHS partner / `partner_ref:chs2026`). The partner detail funnel strip is the at-a-glance view.
 2. Cross-check **each** applicant against the school's consent roster, or send a tokenized guardian link from the member consent panel.
 3. Bulk-approve **ONLY** consented students. For this cohort, the attestation checkbox means **"consent verified."**
-4. Flip `courseraEnrollmentApproved` **ONLY** for students who are both approved **and** consented. The admin toggle refuses a minor without `parentalConsentGiven`. Member merge keeps existing approval but will not copy a duplicate's approval for a minor without consent or when the winning WIOA review blocks a seat without an override.
+4. Flip `courseraEnrollmentApproved` **ONLY** for students who are both approved **and** consented. The admin toggle refuses a minor without `parentalConsentGiven`. Member merge will not copy a duplicate's approval for a minor without consent or when the winning WIOA review blocks a seat without an override. If that review blocks a seat and an admin-assigned enrollment moves, the merge clears existing approval and both stamps. Approve the survivor again if appropriate.
 
 ## Consent Rules
 

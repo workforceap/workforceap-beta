@@ -37,7 +37,7 @@ defaults):
    surfaced as `<MemberCourseraEnrollmentApproval>` on the admin member
    detail page. Both directions (`approved → revoked` and back) write
    audit rows.
-3. **Member merge** — `lib/admin/memberMerge.ts` keeps existing approval.
+3. **Member merge** — `lib/admin/memberMerge.ts` clears existing approval and both stamps only when the winning review returns `WIOA_NOT_ELIGIBLE` without an override and an admin-assigned enrollment moves. A program the survivor already holds stays on the duplicate and does not count.
    `nextCourseraEnrollmentApprovedForMerge` does not copy a duplicate's approval
    for a minor without guardian consent or when the winning WIOA review blocks
    a seat without an override. This includes a pending resubmission after a

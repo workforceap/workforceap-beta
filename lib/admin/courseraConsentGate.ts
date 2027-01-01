@@ -19,12 +19,21 @@ export type CourseraConsentProfile = {
 export function nextCourseraEnrollmentApprovedForMerge(input: {
   primaryApproved: boolean;
   secondaryApproved: boolean;
+  incomingAdminAssignment: boolean;
   profile: CourseraConsentProfile;
   review: { wioaReviewStatus: string | null; lastStaffDecision: string | null };
-}): boolean {
-  if (input.primaryApproved) return true;
-  if (!input.secondaryApproved || courseraApprovalBlockedByConsent(input.profile)) return false;
+}): { approved: boolean; clearStamps: boolean } {
   const { wioaReviewStatus, lastStaffDecision } = input.review;
   const gate = isMemberWioaVerified({ wioaReviewStatus, lastStaffDecision });
-  return gate.ok || gate.code !== 'WIOA_NOT_ELIGIBLE';
+  if (!gate.ok && gate.code === 'WIOA_NOT_ELIGIBLE') {
+    // An incoming assignment would turn an existing approval into a WAP-165 override.
+    return {
+      approved: input.primaryApproved && !input.incomingAdminAssignment,
+      clearStamps: input.incomingAdminAssignment,
+    };
+  }
+  return {
+    approved: input.primaryApproved || (input.secondaryApproved && !courseraApprovalBlockedByConsent(input.profile)),
+    clearStamps: false,
+  };
 }

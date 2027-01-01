@@ -40,33 +40,45 @@ describe('nextCourseraEnrollmentApprovedForMerge', () => {
     assert.equal(
       nextCourseraEnrollmentApprovedForMerge({
         review: { wioaReviewStatus: null, lastStaffDecision: null },
-        primaryApproved: false,
+        incomingAdminAssignment: false, primaryApproved: false,
         secondaryApproved: true,
         profile: minorWithoutConsent,
-      }),
+      }).approved,
       false,
     );
   });
 
   it('distinguishes an outstanding refusal from a request for more information after resubmission', () => {
     const pending = (lastStaffDecision: string) => nextCourseraEnrollmentApprovedForMerge({
-      primaryApproved: false,
+      incomingAdminAssignment: false, primaryApproved: false,
       secondaryApproved: true,
       profile: minorWithConsent,
       review: { wioaReviewStatus: 'pending', lastStaffDecision },
-    });
+    }).approved;
     assert.equal(pending('not_eligible'), false);
     assert.equal(pending('needs_info'), true);
+  });
+
+  it('clears approval stamps only for an incoming admin assignment under a blocking review', () => {
+    const decision = (incomingAdminAssignment: boolean, primaryApproved: boolean, lastStaffDecision: string) =>
+      nextCourseraEnrollmentApprovedForMerge({
+        incomingAdminAssignment, primaryApproved, secondaryApproved: false, profile: null,
+        review: { wioaReviewStatus: 'pending', lastStaffDecision },
+      });
+    assert.deepEqual(decision(true, true, 'not_eligible'), { approved: false, clearStamps: true });
+    assert.deepEqual(decision(true, false, 'not_eligible'), { approved: false, clearStamps: true });
+    assert.deepEqual(decision(false, true, 'not_eligible'), { approved: true, clearStamps: false });
+    assert.deepEqual(decision(true, true, 'needs_info'), { approved: true, clearStamps: false });
   });
 
   it('copies a duplicate approval onto a consented minor', () => {
     assert.equal(
       nextCourseraEnrollmentApprovedForMerge({
         review: { wioaReviewStatus: null, lastStaffDecision: null },
-        primaryApproved: false,
+        incomingAdminAssignment: false, primaryApproved: false,
         secondaryApproved: true,
         profile: minorWithConsent,
-      }),
+      }).approved,
       true,
     );
   });
@@ -75,10 +87,10 @@ describe('nextCourseraEnrollmentApprovedForMerge', () => {
     assert.equal(
       nextCourseraEnrollmentApprovedForMerge({
         review: { wioaReviewStatus: null, lastStaffDecision: null },
-        primaryApproved: true,
+        incomingAdminAssignment: false, primaryApproved: true,
         secondaryApproved: false,
         profile: minorWithoutConsent,
-      }),
+      }).approved,
       true,
     );
   });
@@ -87,10 +99,10 @@ describe('nextCourseraEnrollmentApprovedForMerge', () => {
     assert.equal(
       nextCourseraEnrollmentApprovedForMerge({
         review: { wioaReviewStatus: null, lastStaffDecision: null },
-        primaryApproved: false,
+        incomingAdminAssignment: false, primaryApproved: false,
         secondaryApproved: true,
         profile: null,
-      }),
+      }).approved,
       true,
     );
   });
@@ -99,10 +111,10 @@ describe('nextCourseraEnrollmentApprovedForMerge', () => {
     assert.equal(
       nextCourseraEnrollmentApprovedForMerge({
         review: { wioaReviewStatus: null, lastStaffDecision: null },
-        primaryApproved: false,
+        incomingAdminAssignment: false, primaryApproved: false,
         secondaryApproved: true,
         profile: { isMinor: false, parentalConsentGiven: false },
-      }),
+      }).approved,
       true,
     );
   });

@@ -4,6 +4,7 @@ import { memberReportedFactors } from '@/lib/member/counselorEscalation';
 import { getLevelForPoints } from '@/lib/member/pointsConfig';
 import { interactiveTransactionsGuaranteed } from '@/lib/db/transactionPolicy';
 import { MAX_ASSESSMENT_ATTEMPTS } from '@/lib/assessment/attempts';
+import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { normalizeRoleName, ROLE_PRECEDENCE } from '@/lib/auth/roleAccess';
 import { nextCourseraEnrollmentApprovedForMerge } from './courseraConsentGate';
 import {
@@ -41,23 +42,33 @@ async function loadMergePair(tx: TxClient, primaryId: string, secondaryId: strin
   const survivingProfile = primaryProfile ? { ...primaryProfile, ...profileUpdate } : profileToMove;
   // Rank the accounts before repointing their history, but copy the winner's live state, not its snapshot.
   const { review, lastStaffDecision } = await wioaReviewForMerge(tx, primary, secondary);
-  return { primary, secondary, profileToMove, profileUpdate, survivingProfile, review, lastStaffDecision };
+  // Match the repoint plan: only an exact programSlug collision leaves a row on the duplicate.
+  const enrollments = await withTenantScope(primary.organizationId, (db) => db.courseEnrollment.findMany({
+    where: { userId: { in: [primaryId, secondaryId] } },
+    select: { userId: true, programSlug: true, enrolledByAdminId: true },
+  }), tx);
+  const held = new Set(enrollments.filter((row) => row.userId === primaryId).map((row) => row.programSlug));
+  const incomingAdminAssignment = enrollments.some((row) =>
+    row.userId === secondaryId && row.enrolledByAdminId !== null && !held.has(row.programSlug),
+  );
+  const seat = nextCourseraEnrollmentApprovedForMerge({
+    primaryApproved: primary.courseraEnrollmentApproved,
+    secondaryApproved: secondary.courseraEnrollmentApproved,
+    incomingAdminAssignment,
+    profile: survivingProfile,
+    review: { wioaReviewStatus: review.wioaReviewStatus, lastStaffDecision },
+  });
+  return { primary, secondary, profileToMove, profileUpdate, review, seat };
 }
 
 type MergePair = Awaited<ReturnType<typeof loadMergePair>>;
 
-function mergeCourseraApprovalScalars({ primary, secondary, survivingProfile, review, lastStaffDecision }: MergePair) {
-  const approved = nextCourseraEnrollmentApprovedForMerge({
-    primaryApproved: primary.courseraEnrollmentApproved,
-    secondaryApproved: secondary.courseraEnrollmentApproved,
-    profile: survivingProfile,
-    review: { wioaReviewStatus: review.wioaReviewStatus, lastStaffDecision },
-  });
-  if (!approved) {
+function mergeCourseraApprovalScalars({ primary, secondary, seat }: MergePair) {
+  if (!seat.approved) {
     return {
-      courseraEnrollmentApproved: primary.courseraEnrollmentApproved,
-      courseraEnrollmentApprovedAt: primary.courseraEnrollmentApprovedAt,
-      courseraEnrollmentApprovedById: primary.courseraEnrollmentApprovedById,
+      courseraEnrollmentApproved: false,
+      courseraEnrollmentApprovedAt: seat.clearStamps ? null : primary.courseraEnrollmentApprovedAt,
+      courseraEnrollmentApprovedById: seat.clearStamps ? null : primary.courseraEnrollmentApprovedById,
     };
   }
   return {
@@ -144,7 +155,7 @@ function scalarMergeData(pair: MergePair) {
     'courseraEnrollmentApprovedById',
   ] as const) {
     const value = courseraMerged[key];
-    if (value !== null && value !== undefined && value !== primary[key]) {
+    if (value !== primary[key]) {
       updateData[key] = value;
     }
   }
@@ -207,6 +218,7 @@ export interface MergePreview {
     changes: boolean;
   };
   scalarFieldsToMerge: string[];
+  seatApprovalRemoved: boolean;
 }
 
 export interface MergeResult {
@@ -1045,7 +1057,9 @@ export async function buildMergePreview(
     changes: primaryTotal !== mergedTotal,
   };
 
-  const scalarFieldsToMerge = Object.keys(scalarMergeData(pair));
+  const scalarFieldsToMerge = Object.keys(scalarMergeData(pair)).filter(
+    (field) => !pair.seat.clearStamps || !field.startsWith('courseraEnrollmentApproved'),
+  );
 
   return {
     points,
@@ -1068,6 +1082,7 @@ export async function buildMergePreview(
     conflicts,
     relationsToRepoint,
     scalarFieldsToMerge,
+    seatApprovalRemoved: primary.courseraEnrollmentApproved && !pair.seat.approved,
   };
 }
 
@@ -1156,6 +1171,11 @@ export async function executeMemberMerge(
   await tx.$queryRaw(Prisma.sql`
     SELECT id FROM profiles WHERE user_id IN (${Prisma.join([primaryId, secondaryId])})
     ORDER BY user_id FOR UPDATE
+  `);
+  // Keep assignment and collision keys stable between the seat decision and the repoint.
+  await tx.$queryRaw(Prisma.sql`
+    SELECT id FROM course_enrollments WHERE user_id IN (${Prisma.join([primaryId, secondaryId])})
+    ORDER BY id FOR UPDATE
   `);
   const pair = await loadMergePair(tx, primaryId, secondaryId);
   const { primary, secondary, profileToMove, profileUpdate } = pair;
