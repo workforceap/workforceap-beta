@@ -856,12 +856,11 @@ export async function buildMergePreview(
 }
 
 /**
- * A member should hold one `open` at-risk alert. The partial unique index that
- * enforces it (`at_risk_alerts_one_open_per_user_idx`) ships in a follow-up
- * migration and is not in the Prisma schema, so the repoint plan cannot know
- * about it. When both accounts have an open alert, keep the primary's, carry
- * over anything the member reported, and resolve the duplicate before the rows
- * move.
+ * A member may hold one `open` at-risk alert (partial unique index
+ * `at_risk_alerts_one_open_per_user_idx`, which the Prisma schema cannot
+ * express, so the repoint plan does not know about it). When both accounts have
+ * one, keep the primary's, carry over anything the member reported, and resolve
+ * the duplicate before the rows move.
  */
 async function foldDuplicateOpenAlert(tx: TxClient, primaryId: string, secondaryId: string): Promise<boolean> {
   const select = { id: true, score: true, factors: true };
