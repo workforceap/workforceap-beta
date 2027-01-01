@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   getUser: vi.fn(),
+  denyMemberAi: vi.fn(),
   ifAiUnconfigured: vi.fn(),
   checkAIToolRateLimit: vi.fn(),
   findJob: vi.fn(),
@@ -38,7 +39,7 @@ vi.mock('@/lib/auth/server', () => ({
 
 // Who may use the tool is covered in tests/lib/member-ai-self-serve.spec.ts.
 vi.mock('@/lib/auth/requireMemberAiAccess', () => ({
-  denyUnlessMemberAiSelfServe: vi.fn(async () => null),
+  denyUnlessMemberAiSelfServe: h.denyMemberAi,
 }));
 
 vi.mock('@/lib/ai/aiUnavailableResponse', () => ({
@@ -101,6 +102,7 @@ describe('POST /api/ai/job-tailor/[jobId]', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.getUser.mockResolvedValue({ id: USER_ID, email: 'pat@example.test' });
+    h.denyMemberAi.mockResolvedValue(null);
     h.ifAiUnconfigured.mockReturnValue(null);
     h.checkAIToolRateLimit.mockResolvedValue({ success: true });
     h.findJob.mockResolvedValue(JOB);
@@ -122,6 +124,18 @@ describe('POST /api/ai/job-tailor/[jobId]', () => {
     expect(await res.json()).toEqual({ ok: false, error: 'Unauthorized' });
     expect(h.ifAiUnconfigured).not.toHaveBeenCalled();
     expect(h.findJob).not.toHaveBeenCalled();
+  });
+
+  it('stops at a member-access refusal before quota or spend', async () => {
+    h.denyMemberAi.mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 }),
+    );
+    const res = await POST(postRequest() as never, ctx());
+    expect(res.status).toBe(403);
+    expect(h.denyMemberAi).toHaveBeenCalledWith(USER_ID);
+    expect(h.checkAIToolRateLimit).not.toHaveBeenCalled();
+    expect(h.findJob).not.toHaveBeenCalled();
+    expect(h.tailorResumeForJob).not.toHaveBeenCalled();
   });
 
   it('returns 503 before rate-limit when AI is unconfigured', async () => {

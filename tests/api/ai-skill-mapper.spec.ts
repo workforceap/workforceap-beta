@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   getUser: vi.fn(),
+  denyMemberAi: vi.fn(),
   checkAIToolRateLimit: vi.fn(),
   isOnetConfigured: vi.fn(),
   getOccupationSkills: vi.fn(),
@@ -44,7 +45,7 @@ vi.mock('@/lib/auth/server', () => ({
 
 // Who may use the tool is covered in tests/lib/member-ai-self-serve.spec.ts.
 vi.mock('@/lib/auth/requireMemberAiAccess', () => ({
-  denyUnlessMemberAiSelfServe: vi.fn(async () => null),
+  denyUnlessMemberAiSelfServe: h.denyMemberAi,
 }));
 
 vi.mock('@/lib/auth/ensureUser', () => ({
@@ -113,6 +114,7 @@ describe('GET /api/ai/skill-mapper', () => {
     vi.clearAllMocks();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     h.getUser.mockResolvedValue({ id: USER_ID, email: 'pat@example.test' });
+    h.denyMemberAi.mockResolvedValue(null);
     h.checkAIToolRateLimit.mockResolvedValue({ success: true });
     h.isOnetConfigured.mockReturnValue(false);
     h.findMany.mockResolvedValue([]);
@@ -126,6 +128,18 @@ describe('GET /api/ai/skill-mapper', () => {
     const res = await GET(request(`?code=${DEMO_CODE}`) as never);
     expect(res.status).toBe(401);
     expect(h.checkAIToolRateLimit).not.toHaveBeenCalled();
+    expect(h.saveAIToolResult).not.toHaveBeenCalled();
+  });
+
+  it('stops at a member-access refusal before quota or spend', async () => {
+    h.denyMemberAi.mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 }),
+    );
+    const res = await GET(request(`?code=${DEMO_CODE}`) as never);
+    expect(res.status).toBe(403);
+    expect(h.denyMemberAi).toHaveBeenCalledWith(USER_ID);
+    expect(h.checkAIToolRateLimit).not.toHaveBeenCalled();
+    expect(h.searchOccupations).not.toHaveBeenCalled();
     expect(h.saveAIToolResult).not.toHaveBeenCalled();
   });
 

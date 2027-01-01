@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   getUser: vi.fn(),
+  denyMemberAi: vi.fn(),
   ifAiUnconfigured: vi.fn(),
   checkAIToolRateLimit: vi.fn(),
   chatCompletion: vi.fn(),
@@ -38,7 +39,7 @@ vi.mock('@/lib/auth/server', () => ({
 
 // Who may use the tool is covered in tests/lib/member-ai-self-serve.spec.ts.
 vi.mock('@/lib/auth/requireMemberAiAccess', () => ({
-  denyUnlessMemberAiSelfServe: vi.fn(async () => null),
+  denyUnlessMemberAiSelfServe: h.denyMemberAi,
 }));
 
 vi.mock('@/lib/ai/aiUnavailableResponse', () => ({
@@ -91,6 +92,7 @@ describe('POST /api/ai/interview/start leftover gates', () => {
     _setInterviewSessionRedisForTesting(null);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     h.getUser.mockResolvedValue({ id: USER_ID, email: 'pat@example.test' });
+    h.denyMemberAi.mockResolvedValue(null);
     h.ifAiUnconfigured.mockReturnValue(null);
     h.checkAIToolRateLimit.mockResolvedValue({ success: true });
     h.findUnique.mockResolvedValue({
@@ -115,6 +117,18 @@ describe('POST /api/ai/interview/start leftover gates', () => {
     expect(res.status).toBe(401);
     expect(h.ifAiUnconfigured).not.toHaveBeenCalled();
     expect(h.checkAIToolRateLimit).not.toHaveBeenCalled();
+    expect(h.chatCompletion).not.toHaveBeenCalled();
+  });
+
+  it('stops at a member-access refusal before quota or spend', async () => {
+    h.denyMemberAi.mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 }),
+    );
+    const res = await POST(postRequest({ role: 'Help desk' }) as never);
+    expect(res.status).toBe(403);
+    expect(h.denyMemberAi).toHaveBeenCalledWith(USER_ID);
+    expect(h.checkAIToolRateLimit).not.toHaveBeenCalled();
+    expect(h.findUnique).not.toHaveBeenCalled();
     expect(h.chatCompletion).not.toHaveBeenCalled();
   });
 

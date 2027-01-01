@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   getUser: vi.fn(),
+  denyMemberAi: vi.fn(),
   checkAIToolRateLimit: vi.fn(),
   generateSpeech: vi.fn(),
   requireElevenLabsVoiceId: vi.fn((value: string) => value.trim()),
@@ -33,7 +34,7 @@ vi.mock('@/lib/auth/server', () => ({
 
 // Who may use the tool is covered in tests/lib/member-ai-self-serve.spec.ts.
 vi.mock('@/lib/auth/requireMemberAiAccess', () => ({
-  denyUnlessMemberAiSelfServe: vi.fn(async () => null),
+  denyUnlessMemberAiSelfServe: h.denyMemberAi,
 }));
 
 vi.mock('@/lib/rate-limit', () => ({
@@ -73,6 +74,7 @@ describe('POST /api/ai/interview-voice leftover gates', () => {
     vi.clearAllMocks();
     process.env.ELEVENLABS_API_KEY = 'test-elevenlabs-key';
     h.getUser.mockResolvedValue({ id: USER_ID, email: 'pat@example.test' });
+    h.denyMemberAi.mockResolvedValue(null);
     h.checkAIToolRateLimit.mockResolvedValue({ success: true });
     h.generateSpeech.mockResolvedValue(AUDIO);
   });
@@ -87,6 +89,17 @@ describe('POST /api/ai/interview-voice leftover gates', () => {
     const res = await POST(postRequest({ text: 'Tell me about a ticket backlog.' }) as never);
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect(h.checkAIToolRateLimit).not.toHaveBeenCalled();
+    expect(h.generateSpeech).not.toHaveBeenCalled();
+  });
+
+  it('stops at a member-access refusal before quota or spend', async () => {
+    h.denyMemberAi.mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 }),
+    );
+    const res = await POST(postRequest({ text: 'Tell me about a ticket backlog.' }) as never);
+    expect(res.status).toBe(403);
+    expect(h.denyMemberAi).toHaveBeenCalledWith(USER_ID);
     expect(h.checkAIToolRateLimit).not.toHaveBeenCalled();
     expect(h.generateSpeech).not.toHaveBeenCalled();
   });

@@ -17,6 +17,7 @@ const h = vi.hoisted(() => {
   }
   return {
     getUser: vi.fn(),
+    denyMemberAi: vi.fn(),
     checkAIToolRateLimit: vi.fn(),
     prepareResumeUpload: vi.fn(),
     ResumeUploadValidationError,
@@ -42,7 +43,7 @@ vi.mock('@/lib/auth/server', () => ({
 
 // Who may use the tool is covered in tests/lib/member-ai-self-serve.spec.ts.
 vi.mock('@/lib/auth/requireMemberAiAccess', () => ({
-  denyUnlessMemberAiSelfServeOrAdmin: vi.fn(async () => null),
+  denyUnlessMemberAiSelfServeOrAdmin: h.denyMemberAi,
 }));
 
 vi.mock('@/lib/rate-limit', () => ({
@@ -77,6 +78,7 @@ describe('POST /api/ai/extract-resume-text leftover gates', () => {
     vi.clearAllMocks();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     h.getUser.mockResolvedValue({ id: USER_ID, email: 'pat@example.test' });
+    h.denyMemberAi.mockResolvedValue(null);
     h.checkAIToolRateLimit.mockResolvedValue({ success: true });
     h.prepareResumeUpload.mockResolvedValue({
       text: 'Pat Rivera\nHelp desk specialist.',
@@ -89,6 +91,17 @@ describe('POST /api/ai/extract-resume-text leftover gates', () => {
     const res = await POST(postRequest() as never);
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ error: 'Unauthorized' });
+    expect(h.checkAIToolRateLimit).not.toHaveBeenCalled();
+    expect(h.prepareResumeUpload).not.toHaveBeenCalled();
+  });
+
+  it('stops at a member-access refusal before quota or spend', async () => {
+    h.denyMemberAi.mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 }),
+    );
+    const res = await POST(postRequest() as never);
+    expect(res.status).toBe(403);
+    expect(h.denyMemberAi).toHaveBeenCalledWith(USER_ID);
     expect(h.checkAIToolRateLimit).not.toHaveBeenCalled();
     expect(h.prepareResumeUpload).not.toHaveBeenCalled();
   });
