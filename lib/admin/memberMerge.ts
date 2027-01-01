@@ -4,6 +4,10 @@ import { getLevelForPoints } from '@/lib/member/pointsConfig';
 import { interactiveTransactionsGuaranteed } from '@/lib/db/transactionPolicy';
 import { MAX_ASSESSMENT_ATTEMPTS } from '@/lib/assessment/attempts';
 import {
+  nextCourseraEnrollmentApprovedForMerge,
+  type CourseraConsentProfile,
+} from './courseraConsentGate';
+import {
   MEMBER_MERGE_PREVIEW_ONLY,
   MEMBER_MERGE_REPOINT_PLAN,
   type CollisionResolution,
@@ -13,6 +17,47 @@ import {
 } from './memberMergeRepointPlan';
 
 type TxClient = Prisma.TransactionClient;
+
+async function loadMergeConsentProfile(
+  tx: TxClient,
+  primaryId: string,
+  secondaryId?: string,
+): Promise<CourseraConsentProfile> {
+  const primaryProfile = await tx.profile.findUnique({
+    where: { userId: primaryId },
+    select: { isMinor: true, parentalConsentGiven: true },
+  });
+  if (primaryProfile || !secondaryId) return primaryProfile;
+  // Unique-constrained Profile follows the survivor when the primary has none.
+  return tx.profile.findUnique({
+    where: { userId: secondaryId },
+    select: { isMinor: true, parentalConsentGiven: true },
+  });
+}
+
+function mergeCourseraApprovalScalars(
+  primary: Pick<User, 'courseraEnrollmentApproved' | 'courseraEnrollmentApprovedAt' | 'courseraEnrollmentApprovedById'>,
+  secondary: Pick<User, 'courseraEnrollmentApproved' | 'courseraEnrollmentApprovedAt' | 'courseraEnrollmentApprovedById'>,
+  profile: CourseraConsentProfile,
+) {
+  const approved = nextCourseraEnrollmentApprovedForMerge({
+    primaryApproved: primary.courseraEnrollmentApproved,
+    secondaryApproved: secondary.courseraEnrollmentApproved,
+    profile,
+  });
+  if (!approved) {
+    return {
+      courseraEnrollmentApproved: primary.courseraEnrollmentApproved,
+      courseraEnrollmentApprovedAt: primary.courseraEnrollmentApprovedAt,
+      courseraEnrollmentApprovedById: primary.courseraEnrollmentApprovedById,
+    };
+  }
+  return {
+    courseraEnrollmentApproved: true,
+    courseraEnrollmentApprovedAt: primary.courseraEnrollmentApprovedAt ?? secondary.courseraEnrollmentApprovedAt,
+    courseraEnrollmentApprovedById: primary.courseraEnrollmentApprovedById ?? secondary.courseraEnrollmentApprovedById,
+  };
+}
 
 export interface MergeConflict {
   field: string;
@@ -803,9 +848,6 @@ export async function buildMergePreview(
     'wioaQualificationJson',
     'careerRecommendationJson',
     'coursesCompleted',
-    'courseraEnrollmentApproved',
-    'courseraEnrollmentApprovedAt',
-    'courseraEnrollmentApprovedById',
     'wioaReviewStatus',
     'wioaReviewedAt',
     'wioaReviewedByUserId',
@@ -827,6 +869,15 @@ export async function buildMergePreview(
     if (pVal == null && sVal != null) {
       scalarFieldsToMerge.push(key);
     }
+  }
+  const survivingProfile = await loadMergeConsentProfile(tx, primaryId, secondaryId);
+  const courseraMerged = mergeCourseraApprovalScalars(primary, secondary, survivingProfile);
+  for (const key of [
+    'courseraEnrollmentApproved',
+    'courseraEnrollmentApprovedAt',
+    'courseraEnrollmentApprovedById',
+  ] as const) {
+    if (courseraMerged[key] !== primary[key]) scalarFieldsToMerge.push(key);
   }
   scalarFieldsToMerge.push(...Object.keys(assessmentMergeData(primary, secondary)));
 
@@ -1063,6 +1114,11 @@ export async function executeMemberMerge(
   }
 
   // 5. Merge scalar fields (secondary fills gaps where primary is null)
+  // Coursera seat unlock: the duplicate's approval does not land on a minor
+  // without guardian consent. Profile may have just moved onto the survivor
+  // in step 4, so read it after that unique-constrained attach.
+  const survivingProfile = await loadMergeConsentProfile(tx, primaryId);
+  const courseraMerged = mergeCourseraApprovalScalars(lockedPrimary, lockedSecondary, survivingProfile);
   const scalarFieldDefs: Array<{ key: string; merge: (p: User, s: User) => unknown }> = [
     { key: 'phone', merge: (p, s) => p.phone ?? s.phone },
     { key: 'programInterest', merge: (p, s) => p.programInterest ?? s.programInterest },
@@ -1076,9 +1132,6 @@ export async function executeMemberMerge(
     { key: 'wioaQualificationJson', merge: (p, s) => p.wioaQualificationJson ?? s.wioaQualificationJson },
     { key: 'careerRecommendationJson', merge: (p, s) => p.careerRecommendationJson ?? s.careerRecommendationJson },
     { key: 'coursesCompleted', merge: (p, s) => p.coursesCompleted ?? s.coursesCompleted },
-    { key: 'courseraEnrollmentApproved', merge: (p, s) => p.courseraEnrollmentApproved || s.courseraEnrollmentApproved },
-    { key: 'courseraEnrollmentApprovedAt', merge: (p, s) => p.courseraEnrollmentApprovedAt ?? s.courseraEnrollmentApprovedAt },
-    { key: 'courseraEnrollmentApprovedById', merge: (p, s) => p.courseraEnrollmentApprovedById ?? s.courseraEnrollmentApprovedById },
     { key: 'wioaReviewStatus', merge: (p, s) => p.wioaReviewStatus ?? s.wioaReviewStatus },
     { key: 'wioaReviewedAt', merge: (p, s) => p.wioaReviewedAt ?? s.wioaReviewedAt },
     { key: 'wioaReviewedByUserId', merge: (p, s) => p.wioaReviewedByUserId ?? s.wioaReviewedByUserId },
@@ -1098,6 +1151,17 @@ export async function executeMemberMerge(
   for (const { key, merge } of scalarFieldDefs) {
     const value = merge(primary, secondary);
     if (value !== null && value !== undefined && value !== primary[key as keyof User]) {
+      updateData[key] = value;
+      mergedFields.push(key);
+    }
+  }
+  for (const key of [
+    'courseraEnrollmentApproved',
+    'courseraEnrollmentApprovedAt',
+    'courseraEnrollmentApprovedById',
+  ] as const) {
+    const value = courseraMerged[key];
+    if (value !== null && value !== undefined && value !== lockedPrimary[key]) {
       updateData[key] = value;
       mergedFields.push(key);
     }

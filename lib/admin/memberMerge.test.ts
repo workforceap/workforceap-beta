@@ -229,6 +229,9 @@ type MockTxExtras = {
   user: {
     findUnique: (args: { where: Record<string, unknown> }) => Promise<ReturnType<typeof makeMockUser> | null>;
   };
+  profile: {
+    findUnique: (args: { where: Record<string, unknown> }) => Promise<Record<string, unknown> | null>;
+  };
 };
 
 afterEach(() => vi.unstubAllEnvs());
@@ -740,5 +743,90 @@ describe('collision planning (the duplicate key never reaches PostgreSQL)', () =
     await expect(executeMemberMerge(tx, 'primary', 'secondary', 'admin-1')).rejects.not.toThrow(
       /constraint conflict/,
     );
+  });
+});
+
+describe('coursera enrollment approval merge', () => {
+  const approvedAt = new Date('2026-09-05T12:00:00Z');
+  const minorWithoutConsent = { isMinor: true, parentalConsentGiven: false };
+  const minorWithConsent = { isMinor: true, parentalConsentGiven: true };
+
+  async function mergeApproval(args: {
+    primary: Record<string, unknown>;
+    secondary: Record<string, unknown>;
+    primaryProfile?: { isMinor: boolean; parentalConsentGiven: boolean } | null;
+    secondaryProfile?: { isMinor: boolean; parentalConsentGiven: boolean } | null;
+  }) {
+    const tx = makeMockTx();
+    const extras = tx as unknown as MockTxExtras;
+    extras.user.findUnique = async ({ where }) =>
+      makeMockUser({
+        id: String(where.id),
+        email: `${where.id}@example.com`,
+        ...(where.id === 'primary' ? args.primary : args.secondary),
+      });
+    extras.profile.findUnique = async ({ where }) => {
+      if (where.userId === 'primary') return args.primaryProfile ?? null;
+      if (where.userId === 'secondary') return args.secondaryProfile ?? null;
+      return null;
+    };
+    const preview = await buildMergePreview(tx, 'primary', 'secondary');
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+    const call = extras.calls.find((entry) =>
+      entry.startsWith('user.update({"where":{"id":"primary"}'),
+    );
+    const data = call ? JSON.parse(call.slice('user.update('.length, -1)).data as Record<string, unknown> : {};
+    return { data, result, preview };
+  }
+
+  it('does not copy a duplicate approval onto a minor without guardian consent', async () => {
+    const { data, preview, result } = await mergeApproval({
+      primary: { courseraEnrollmentApproved: false },
+      secondary: {
+        courseraEnrollmentApproved: true,
+        courseraEnrollmentApprovedAt: approvedAt,
+        courseraEnrollmentApprovedById: 'admin-2',
+      },
+      primaryProfile: minorWithoutConsent,
+    });
+    expect(data).not.toHaveProperty('courseraEnrollmentApproved');
+    expect(data).not.toHaveProperty('courseraEnrollmentApprovedAt');
+    expect(data).not.toHaveProperty('courseraEnrollmentApprovedById');
+    expect(preview.scalarFieldsToMerge).not.toContain('courseraEnrollmentApproved');
+    expect(result.mergedFields).not.toContain('courseraEnrollmentApproved');
+  });
+
+  it('copies a duplicate approval onto a consented minor', async () => {
+    const { data, preview, result } = await mergeApproval({
+      primary: { courseraEnrollmentApproved: false },
+      secondary: {
+        courseraEnrollmentApproved: true,
+        courseraEnrollmentApprovedAt: approvedAt,
+        courseraEnrollmentApprovedById: 'admin-2',
+      },
+      primaryProfile: minorWithConsent,
+    });
+    expect(data.courseraEnrollmentApproved).toBe(true);
+    expect(data.courseraEnrollmentApprovedAt).toBe(approvedAt.toISOString());
+    expect(data.courseraEnrollmentApprovedById).toBe('admin-2');
+    expect(preview.scalarFieldsToMerge).toEqual(expect.arrayContaining([
+      'courseraEnrollmentApproved',
+      'courseraEnrollmentApprovedAt',
+      'courseraEnrollmentApprovedById',
+    ]));
+    expect(result.mergedFields).toEqual(expect.arrayContaining(preview.scalarFieldsToMerge));
+  });
+
+  it('leaves an already-approved survivor approved even without consent', async () => {
+    const { data } = await mergeApproval({
+      primary: {
+        courseraEnrollmentApproved: true,
+        courseraEnrollmentApprovedAt: approvedAt,
+        courseraEnrollmentApprovedById: 'admin-1',
+      },
+      secondary: { courseraEnrollmentApproved: false },
+      primaryProfile: minorWithoutConsent,
+    });
+    expect(data).not.toHaveProperty('courseraEnrollmentApproved');
   });
 });

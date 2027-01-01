@@ -29,8 +29,14 @@ defaults):
    surfaced as `<MemberCourseraEnrollmentApproval>` on the admin member
    detail page. Both directions (`approved → revoked` and back) write
    audit rows.
-3. **Future: counselor self-service enroll** — not implemented in this
-   PR. When added, it should follow the same pattern as #1.
+3. **Member merge** — `lib/admin/memberMerge.ts` may OR the duplicate's
+   approval onto the survivor. That is a seat unlock, so it uses
+   `courseraApprovalBlockedByConsent` / `nextCourseraEnrollmentApprovedForMerge`
+   and will not copy the flag onto a minor without guardian consent. An
+   already-approved survivor is left approved.
+
+Every writer that sets the flag true must call `courseraApprovalBlockedByConsent`.
+Member self-enroll does not re-check consent.
 
 `super_admin` users **do not auto-approve themselves** by visiting their
 own dashboard — the flag is row-state on `users`, not derived from role.
