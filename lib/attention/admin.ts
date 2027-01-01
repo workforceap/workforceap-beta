@@ -42,7 +42,7 @@ const loadAdminAttention = cache(async (scope: AdminPageTenantOk): Promise<Atten
     // the cap its totals already cover everyone. At the cap, recount Active
     // Students and at-risk over the whole roster with the same rules.
     if (members.length >= ADMIN_ATTENTION_ROSTER_CAP) {
-      const headlines = await countAdminAttentionHeadlines(db);
+      const headlines = await countAdminAttentionHeadlines(scope);
       queue.totals.enrolled = headlines.enrolled;
       queue.totals.byReason.risk_alert = headlines.atRisk;
     }

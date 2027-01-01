@@ -49,6 +49,6 @@ describe('getAdminAttention headline totals', () => {
 
     expect(queue.totals.enrolled).toBe(5003);
     expect(queue.totals.byReason.risk_alert).toBe(2000);
-    expect(mocks.countAdminAttentionHeadlines).toHaveBeenCalledExactlyOnceWith({ user: { findMany: mocks.findMany } });
+    expect(mocks.countAdminAttentionHeadlines).toHaveBeenCalledExactlyOnceWith(scope);
   });
 });
