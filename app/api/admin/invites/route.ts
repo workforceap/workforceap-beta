@@ -172,16 +172,32 @@ export const GET = withApiGuc(_GET);async function _POST(request: NextRequest) {
     }
   }
 
-  if (inviteRole === 'partner' && subgroupId) {
+  if (inviteRole === 'partner') {
+    if (!subgroupId) {
+      return respondError(
+        'Partner invites need a subgroup linked to a partner. Invite from the partner page instead.',
+        400,
+      );
+    }
     const subgroup = await prisma.$transaction((tx) => tx.subgroup.findUnique({
       where: { id: subgroupId },
-      include: { leader: { select: { organizationId: true } } },
+      select: {
+        id: true,
+        partnerId: true,
+        leader: { select: { organizationId: true } },
+      },
     }));
     if (!subgroup) {
       return respondError('Invalid subgroup', 400);
     }
     if (!actorIsSuperAdmin && subgroup.leader?.organizationId !== actorOrgId) {
       return respondError('Invalid subgroup', 400);
+    }
+    if (!subgroup.partnerId) {
+      return respondError(
+        'Partner invites need a subgroup linked to a partner. Invite from the partner page instead.',
+        400,
+      );
     }
   }
 

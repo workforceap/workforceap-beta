@@ -5,6 +5,7 @@ import {
   chooseInviteAcceptOrganizationId,
   decideInviteAcceptExistingCounselorLink,
   decideInviteAcceptExistingPartnerLink,
+  decideInviteAcceptPartnerProvisioning,
   decideInviteAcceptExistingProfileRole,
   decideInviteAcceptExistingProgram,
 } from './resolveInviteAcceptOrg';
@@ -39,6 +40,50 @@ test('invite-accept uses default org only as last resort', () => {
   assert.equal(
     chooseInviteAcceptOrganizationId('', undefined, DEFAULT_ORG),
     DEFAULT_ORG,
+  );
+});
+
+test('invite-accept refuses a partner invite that cannot mint a partner_users row', () => {
+  assert.equal(
+    decideInviteAcceptPartnerProvisioning({
+      invitationRole: 'partner',
+      subgroupPartnerId: null,
+    }),
+    'refuse',
+  );
+  assert.equal(
+    decideInviteAcceptPartnerProvisioning({
+      invitationRole: 'partner',
+      subgroupPartnerId: undefined,
+    }),
+    'refuse',
+  );
+  assert.equal(
+    decideInviteAcceptPartnerProvisioning({
+      invitationRole: 'partner',
+      subgroupPartnerId: '',
+    }),
+    'refuse',
+  );
+});
+
+test('invite-accept links a partner invite when the subgroup has a partner', () => {
+  assert.equal(
+    decideInviteAcceptPartnerProvisioning({
+      invitationRole: 'partner',
+      subgroupPartnerId: 'partner-a',
+    }),
+    'link',
+  );
+});
+
+test('invite-accept skips partner provisioning for non-partner invites', () => {
+  assert.equal(
+    decideInviteAcceptPartnerProvisioning({
+      invitationRole: 'member',
+      subgroupPartnerId: null,
+    }),
+    'skip',
   );
 });
 

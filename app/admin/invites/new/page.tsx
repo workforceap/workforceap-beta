@@ -113,7 +113,7 @@ export default async function AdminNewInvitePage({ searchParams }: InviteFormPag
         <label className="form-group" style={{ margin: 0 }}>
           <span>Subgroup (for partners)</span>
           <select name="subgroupId" defaultValue="">
-            <option value="">None</option>
+            <option value="">Select a subgroup</option>
             {subgroups.map((sg) => (
               <option key={sg.id} value={sg.id}>
                 {sg.name}
