@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
+  isChapterLeader: vi.fn(),
   isSubgroupLeader: vi.fn(),
   isAdmin: vi.fn(),
   redirect: vi.fn((href: string) => {
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth/server', () => ({ getUser: mocks.getUser }));
 vi.mock('@/lib/auth/roles', () => ({
+  isChapterLeader: mocks.isChapterLeader,
   isSubgroupLeader: mocks.isSubgroupLeader,
   isAdmin: mocks.isAdmin,
 }));
@@ -21,6 +23,9 @@ import LeaderLayout from '@/app/(portal)/leader/layout';
 describe('leader layout', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.isChapterLeader.mockResolvedValue(false);
+    mocks.isSubgroupLeader.mockResolvedValue(false);
+    mocks.isAdmin.mockResolvedValue(false);
   });
 
   it('sends signed-out visitors to login', async () => {
@@ -33,6 +38,18 @@ describe('leader layout', () => {
     mocks.isSubgroupLeader.mockResolvedValue(false);
     mocks.isAdmin.mockResolvedValue(false);
     await expect(LeaderLayout({ children: 'ok' })).rejects.toThrow('REDIRECT:/dashboard');
+  });
+
+  it('renders for a chapter leader who leads no subgroup', async () => {
+    mocks.getUser.mockResolvedValue({ id: 'leader-1' });
+    mocks.isChapterLeader.mockResolvedValue(true);
+    await expect(LeaderLayout({ children: 'ok' })).resolves.toBe('ok');
+  });
+
+  it('renders for an admin', async () => {
+    mocks.getUser.mockResolvedValue({ id: 'admin-1' });
+    mocks.isAdmin.mockResolvedValue(true);
+    await expect(LeaderLayout({ children: 'ok' })).resolves.toBe('ok');
   });
 
   it('renders for a subgroup leader', async () => {

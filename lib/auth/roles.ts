@@ -328,6 +328,12 @@ export async function isSubgroupLeader(userId: string): Promise<boolean> {
   return !!led || !!inLeaders;
 }
 
+/** Chapter leader: user is leader_id of a chapter. The leader dashboard lists those chapters. */
+export async function isChapterLeader(userId: string): Promise<boolean> {
+  const led = await prisma.chapter.findFirst({ where: { leaderId: userId }, select: { id: true } });
+  return !!led;
+}
+
 /** Get subgroups this user can view (as leader or secondary leader) */
 export async function getSubgroupsForUser(
   userId: string
