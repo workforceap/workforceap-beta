@@ -129,7 +129,7 @@ stateDiagram-v2
 
 ## Layer 7. Math, round 2
 
-A local pressure test found concurrency bugs that the round-1 snapshot pilot did not cover. Round 2 models those invariants. The lock, claim-then-send, and skip-bad-row fixes from #3086 are in this tree. Alert writers handle the unique violation; the index itself ships in a follow-up migration once this code is live.
+A local pressure test found concurrency bugs that the round-1 snapshot pilot did not cover. Round 2 models those invariants. The lock, unique-index, claim-then-send, and skip-bad-row fixes from #3086 are in this tree.
 
 Required CI check: `lib/formal/layer7Round2.property.test.ts`. TLC is local: `node scripts/run-layer7-round2-tlc.mjs`.
 
