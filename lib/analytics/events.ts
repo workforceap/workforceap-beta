@@ -139,27 +139,6 @@ export function trackEmployerImport(
   });
 }
 
-export function trackLicenseRequest(benefitName: string) {
-  pushEvent({
-    event: 'license_request',
-    benefit_name: benefitName,
-  });
-}
-
-export function trackBriefOpen(briefId: string, briefTitle: string) {
-  pushEvent({
-    event: 'brief_open',
-    brief_id: briefId,
-    brief_title: briefTitle,
-  });
-}
-
-export function trackApplicationTrackerOpen() {
-  pushEvent({
-    event: 'application_tracker_open',
-  });
-}
-
 export function trackConversionRouteView(route: string) {
   pushEvent({
     event: 'conversion_route_view',

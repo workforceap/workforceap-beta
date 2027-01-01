@@ -6,4 +6,3 @@ export const benefitRequestSchema = z.object({
   benefit: z.enum(BENEFITS),
 });
 
-export type BenefitRequestInput = z.infer<typeof benefitRequestSchema>;

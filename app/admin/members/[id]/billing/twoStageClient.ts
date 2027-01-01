@@ -164,13 +164,6 @@ async function requestPreviewPdf(path: string, body: DraftPatch & { caseId?: str
 export function mockJ5PreviewPath(memberId: string, caseId: string, recordId: string, versionHash: string): string {
   return `${draftPreviewPath(memberId, caseId, 'j5', recordId, versionHash)}&mode=mock`;
 }
-
-function pdfForm(file: File): FormData {
-  const form = new FormData();
-  form.append('file', file, file.name);
-  return form;
-}
-
 function signatureForm(file: File, attestation: SignatureUploadAttestation): FormData {
   const form = new FormData();
   form.append('file', file, file.name);

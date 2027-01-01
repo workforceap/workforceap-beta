@@ -58,9 +58,6 @@ const tooltipStyle = {
   labelStyle: { fontWeight: 700, color: 'var(--color-on-surface)', marginBottom: '0.25rem' },
   itemStyle: { color: 'var(--color-on-surface-variant)', paddingTop: '0.15rem' },
 };
-
-const axisTick = { fontSize: 13, fill: MUTED };
-
 function ActivityLegend({ payload }: { payload?: Array<{ color?: string; value?: string }> }) {
   if (!payload?.length) return null;
 

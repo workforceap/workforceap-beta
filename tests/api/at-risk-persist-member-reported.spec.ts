@@ -187,7 +187,48 @@ describe('persistAtRiskAlert keeps member-reported escalations', () => {
     ]);
   });
 
+  it('updates the winner when a concurrent create hits the unique index', async () => {
+    const { Prisma } = await import('@prisma/client');
+    vi.mocked(prisma.atRiskAlert.findFirst)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 'alert-raced',
+        userId: 'user-1',
+        score: 40,
+        factors: [newScorerFactor],
+        status: 'open',
+      } as any);
+    vi.mocked(prisma.atRiskAlert.create).mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+
+    await persistAtRiskAlert(score({ score: 55, factors: [newScorerFactor] }));
+
+    expect(prisma.atRiskAlert.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'alert-raced' },
+    }));
+  });
+
+  it('keeps a member-reported factor and its floor when the race is lost to an escalation', async () => {
+    const { Prisma } = await import('@prisma/client');
+    vi.mocked(prisma.atRiskAlert.findFirst)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'alert-raced', userId: 'user-1', score: 75, factors: [trouble], status: 'open' } as any);
+    vi.mocked(prisma.atRiskAlert.create).mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' }),
+    );
+
+    await persistAtRiskAlert(score({ score: 40, factors: [newScorerFactor] }));
+
+    const args = vi.mocked(prisma.atRiskAlert.update).mock.calls[0]![0] as any;
+    expect(args.data).toMatchObject({ score: 75, factors: [newScorerFactor, trouble] });
+  });
+
   it('create branch is unchanged', async () => {
+    vi.mocked(prisma.atRiskAlert.create).mockResolvedValue({} as never);
     vi.mocked(prisma.atRiskAlert.findFirst).mockResolvedValue(null);
 
     await persistAtRiskAlert(score({ score: 55, factors: [newScorerFactor] }));

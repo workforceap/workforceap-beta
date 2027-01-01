@@ -83,7 +83,10 @@ vi.mock('@/lib/auth/mfaTrust', () => ({
   issueAdminMfaTrustToken: vi.fn(async () => 'token'),
 }));
 vi.mock('@/lib/supabase/env', () => ({ getSupabaseEnv: vi.fn(() => ({ url: 'http://supabase.test', anonKey: 'anon' })) }));
-vi.mock('@/lib/supabaseCookieOptions', () => ({ getSupabaseCookieOptions: vi.fn(() => ({})) }));
+vi.mock('@/lib/supabaseCookieOptions', () => ({
+  mergeSupabaseAuthCookieWrite: (_value: string, options?: Record<string, unknown>) => options ?? {},
+  getSupabaseCookieOptions: vi.fn(() => ({})),
+}));
 vi.mock('@supabase/ssr', () => ({ createServerClient: vi.fn(() => { throw new Error('createServerClient must not be reached'); }) }));
 vi.mock('@/lib/events/track', () => ({ trackEvent: vi.fn(async () => undefined) }));
 vi.mock('@/lib/security/placementSurveyToken', () => ({

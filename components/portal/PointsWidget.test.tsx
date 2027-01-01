@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import PointsWidget from './PointsWidget';
-import type { LevelName } from '@/lib/member/pointsConfig';
-
 describe('PointsWidget', () => {
   it('renders points and level badge in full mode', () => {
     render(<PointsWidget total={350} level="builder" />);

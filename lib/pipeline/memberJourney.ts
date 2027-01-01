@@ -24,46 +24,6 @@ export type MemberJourneyStage =
   | 'ready'
   | 'placed';
 
-export const JOURNEY_STAGE_LABELS: Record<MemberJourneyStage, string> = {
-  holding: 'Holding Room',
-  funding: 'Funding Evaluated',
-  coursera: 'Coursera Enrolled',
-  paid: 'Payment Received',
-  complete: 'Training Complete',
-  ready: 'Workforce Ready',
-  placed: 'Placed',
-};
-
-export const JOURNEY_STAGE_COLORS: Record<MemberJourneyStage, string> = {
-  holding: '#6b7280',
-  funding: '#d97706',
-  coursera: '#2563eb',
-  paid: '#16a34a',
-  complete: '#7c3aed',
-  ready: '#0d9488',
-  placed: '#d97706',
-};
-
-export const JOURNEY_STAGE_BG: Record<MemberJourneyStage, string> = {
-  holding: '#f3f4f6',
-  funding: '#fffbeb',
-  coursera: '#eff6ff',
-  paid: '#f0fdf4',
-  complete: '#faf5ff',
-  ready: '#f0fdfa',
-  placed: '#fffbeb',
-};
-
-export const JOURNEY_STAGE_ORDER: MemberJourneyStage[] = [
-  'holding',
-  'funding',
-  'coursera',
-  'paid',
-  'complete',
-  'ready',
-  'placed',
-];
-
 export interface JourneyMemberData {
   id: string;
   fullName: string;
@@ -216,21 +176,3 @@ export function computeDaysInStage(
   }
 }
 
-export function toJourneyMember(member: JourneyMemberData): JourneyMember {
-  const stage = computeJourneyStage(member);
-  const counselorName =
-    member.counselorAssignments[0]?.counselor?.user?.fullName ?? null;
-  const lastActivityAt = member.memberEvents[0]?.createdAt ?? null;
-
-  return {
-    id: member.id,
-    fullName: member.fullName,
-    email: member.email,
-    phone: member.phone,
-    stage,
-    daysInStage: computeDaysInStage(member, stage),
-    counselorName,
-    lastActivityAt,
-    enrolledProgram: member.enrolledProgram,
-  };
-}

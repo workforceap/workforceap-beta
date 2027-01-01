@@ -193,10 +193,6 @@ export const HELP_KNOWLEDGE: Readonly<Record<HelpPersona, PersonaKnowledge>> = {
   admin: ADMIN,
 };
 
-export function isHelpPersona(value: unknown): value is HelpPersona {
-  return typeof value === 'string' && (HELP_PERSONAS as readonly string[]).includes(value);
-}
-
 export function getPersonaKnowledge(persona: HelpPersona): PersonaKnowledge {
   return HELP_KNOWLEDGE[persona];
 }

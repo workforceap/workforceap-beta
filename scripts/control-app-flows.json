@@ -1,0 +1,210 @@
+{
+  "flows": [
+    {
+      "id": "public-home",
+      "title": "Public entry",
+      "path": "/en/login",
+      "auth": false,
+      "proves": "A signed-out visitor reaches a Next page. The marketing home is an Astro build and is outside this Next-only proof."
+    },
+    {
+      "id": "programs",
+      "title": "Apply, standing in for the public catalog",
+      "path": "/en/apply",
+      "auth": false,
+      "proves": "A public Next journey opens. /en/programs is served by the Astro marketing build, which this local Next server does not include."
+    },
+    {
+      "id": "program-comparison",
+      "title": "Sign-in, used when comparison needs the marketing build",
+      "path": "/en/login",
+      "auth": false,
+      "proves": "The Next app answers. Program comparison lives on the Astro marketing surface."
+    },
+    {
+      "id": "member-sign-in",
+      "title": "Member sign-in",
+      "path": "/en/login",
+      "auth": false,
+      "proves": "The sign-in form is reachable."
+    },
+    {
+      "id": "apply",
+      "title": "Apply",
+      "path": "/en/apply",
+      "auth": false,
+      "proves": "The public application flow opens."
+    },
+    {
+      "id": "member-home",
+      "title": "Member home",
+      "role": "member",
+      "path": "/dashboard",
+      "steps": ["/dashboard"],
+      "auth": true,
+      "expectPath": "/dashboard",
+      "proves": "A signed-in member reaches the dashboard."
+    },
+    {
+      "id": "ai-tools",
+      "title": "AI Career Tools",
+      "role": "member",
+      "path": "/dashboard/ai-tools",
+      "steps": ["/dashboard/ai-tools"],
+      "auth": true,
+      "expectPath": "/dashboard/ai-tools",
+      "proves": "A signed-in member opens AI Career Tools. Paid models stay on the local stub."
+    },
+    {
+      "id": "coursera-hours",
+      "title": "Coursera learning",
+      "role": "member",
+      "path": "/dashboard/coursera",
+      "steps": ["/dashboard/coursera"],
+      "auth": true,
+      "expectPath": "/dashboard/program",
+      "proves": "A signed-in member opens Coursera learning. /dashboard/coursera forwards to My Program. Provider calls stay on the local stub."
+    },
+    {
+      "id": "member-applications",
+      "title": "Member applications",
+      "role": "member",
+      "path": "/dashboard/job-applications",
+      "steps": ["/dashboard/job-applications"],
+      "auth": true,
+      "expectPath": "/dashboard/job-applications",
+      "proves": "A signed-in member opens the applications tracker."
+    },
+    {
+      "id": "staff-admin",
+      "title": "Staff admin",
+      "role": "admin",
+      "path": "/admin",
+      "steps": ["/admin"],
+      "auth": true,
+      "expectPath": "/admin",
+      "proves": "A signed-in admin reaches the admin surface."
+    },
+    {
+      "id": "admin-today",
+      "title": "Admin Today",
+      "role": "admin",
+      "path": "/admin",
+      "steps": ["/admin"],
+      "auth": true,
+      "expectPath": "/admin",
+      "proves": "A signed-in admin opens Today / command center."
+    },
+    {
+      "id": "admin-students",
+      "title": "Admin Students",
+      "role": "admin",
+      "path": "/admin/students",
+      "steps": ["/admin/students"],
+      "auth": true,
+      "expectPath": "/admin/students",
+      "proves": "A signed-in admin opens the Students roster."
+    },
+    {
+      "id": "admin-member-detail",
+      "title": "Admin member detail",
+      "role": "admin",
+      "path": "/admin/members/00000000-0000-4000-8000-0000000bb001",
+      "steps": ["/admin/students", "/admin/members/00000000-0000-4000-8000-0000000bb001"],
+      "auth": true,
+      "expectPath": "/admin/members/",
+      "proves": "A signed-in admin opens a seeded member record."
+    },
+    {
+      "id": "admin-exports",
+      "title": "Admin exports",
+      "role": "admin",
+      "path": "/admin/exports",
+      "steps": ["/admin/exports"],
+      "auth": true,
+      "expectPath": "/admin/reporting",
+      "proves": "A signed-in admin opens the export form. The proof captures the page; it does not download a file."
+    },
+    {
+      "id": "counselor-students",
+      "title": "Counselor students",
+      "role": "counselor",
+      "path": "/counselor/students",
+      "steps": ["/counselor/students"],
+      "auth": true,
+      "expectPath": "/counselor/students",
+      "proves": "A signed-in counselor opens the student roster."
+    },
+    {
+      "id": "counselor-at-risk",
+      "title": "Counselor at-risk",
+      "role": "counselor",
+      "path": "/counselor/at-risk",
+      "steps": ["/counselor/at-risk"],
+      "auth": true,
+      "expectPath": "/counselor",
+      "proves": "A signed-in counselor opens the at-risk list."
+    },
+    {
+      "id": "employer-sign-in",
+      "title": "Employer portal",
+      "role": "employer",
+      "path": "/employer",
+      "steps": ["/employer"],
+      "auth": true,
+      "expectPath": "/employer",
+      "proves": "A signed-in employer reaches the employer portal."
+    },
+    {
+      "id": "employer-jobs",
+      "title": "Employer jobs",
+      "role": "employer",
+      "path": "/employer/jobs",
+      "steps": ["/employer/jobs"],
+      "auth": true,
+      "expectPath": "/employer/jobs",
+      "proves": "A signed-in employer opens jobs."
+    },
+    {
+      "id": "employer-applicants",
+      "title": "Employer applicants",
+      "role": "employer",
+      "path": "/employer/applications",
+      "steps": ["/employer/applications"],
+      "auth": true,
+      "expectPath": "/employer/applications",
+      "proves": "A signed-in employer opens applicants."
+    },
+    {
+      "id": "employer-hiring-intents",
+      "title": "Employer hiring intents",
+      "role": "employer",
+      "path": "/employer",
+      "steps": ["/employer"],
+      "auth": true,
+      "expectPath": "/employer",
+      "reveal": "text=Sponsor a cohort (hiring intent)",
+      "proves": "A signed-in employer opens the home surface that holds hiring intents."
+    },
+    {
+      "id": "leader-dashboard",
+      "title": "Leader dashboard",
+      "role": "leader",
+      "path": "/leader/dashboard",
+      "steps": ["/leader/dashboard"],
+      "auth": true,
+      "expectPath": "/leader/dashboard",
+      "proves": "A signed-in chapter leader opens the leader dashboard."
+    },
+    {
+      "id": "partner-home",
+      "title": "Partner home",
+      "role": "partner",
+      "path": "/partner",
+      "steps": ["/partner"],
+      "auth": true,
+      "expectPath": "/partner",
+      "proves": "A signed-in partner reaches the partner portal."
+    }
+  ]
+}

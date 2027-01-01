@@ -106,4 +106,3 @@ export const jobMatchScorerSchema = z.object({
   path: ['jobUrl'],
 });
 
-export type JobMatchScorerInput = z.infer<typeof jobMatchScorerSchema>;

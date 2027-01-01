@@ -39,12 +39,6 @@ export const PARTNER_EMPTY = {
 
 export type PartnerEmptyVariant = keyof typeof PARTNER_EMPTY;
 
-/** Variants whose primary action is a callback the parent owns (clear a filter, retry a fetch). */
-export type PartnerEmptyCallbackVariant = Extract<
-  PartnerEmptyVariant,
-  'referralsFiltered' | 'attentionFiltered' | 'attentionUnavailable' | 'milestonesUnavailable'
->;
-
 /** Which attention-queue state zero rows put the partner in, given the tier chip. */
 export function partnerAttentionEmptyVariant(tier: string): Extract<PartnerEmptyVariant, 'attentionClear' | 'attentionFiltered'> {
   return tier === 'all' ? 'attentionClear' : 'attentionFiltered';

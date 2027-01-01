@@ -118,9 +118,9 @@ legitimately runs to two pages, with real content on the second.
   `packetSchema.ts` (zod), `packetText.ts` (client-safe helpers, default letter),
   `packetDefaults.ts` (pricing + default rows), `packetNumber.ts`,
   `packetPdf.ts` (J5/J6 renderers), `packetAccess.ts` (authorization +
-  serializer), `sendPacket.ts` (emails).
-- `emails/billing-packet.ts`, `components/admin/SignaturePad.tsx`,
-  `components/billing/BillingPacketList.tsx`.
+  serializer). The retired send helper and unused signature pad were removed
+  after the combined send route started returning 410.
+- `emails/billing-packet.ts`, `components/billing/BillingPacketList.tsx`.
 - Routes: `app/api/admin/members/[id]/billing-packets` (GET/POST),
   `app/api/billing-packets/[packetId]/pdf`, `app/api/billing-packets/[packetId]/send`.
 

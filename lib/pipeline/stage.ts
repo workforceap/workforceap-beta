@@ -80,16 +80,6 @@ export const PIPELINE_STAGE_LABELS: Record<PipelineStage, string> = {
   closed: 'Closed',
 };
 
-export const PIPELINE_STAGE_COLORS: Record<PipelineStage, string> = {
-  applied: '#6b7280',
-  enrolled: '#2563eb',
-  in_training: '#7c3aed',
-  certified: '#059669',
-  job_searching: '#d97706',
-  placed: '#16a34a',
-  closed: '#9ca3af',
-};
-
 export const PIPELINE_STAGES_ORDERED: PipelineStage[] = [
   'applied',
   'enrolled',

@@ -171,36 +171,8 @@ export const READINESS_SECTIONS: ReadinessSection[] = [
   },
 ];
 
-/** All item keys that are checkboxes (for progress calculation) */
-export function getCheckboxItemKeys(): string[] {
-  const keys: string[] = [];
-  for (const sec of READINESS_SECTIONS) {
-    for (const item of sec.items) {
-      if (item.type === 'checkbox') keys.push(item.key);
-      if (item.type === 'sites' && item.sites) {
-        item.sites.forEach((s) => keys.push(`site_${s.replace(/\s+/g, '_').toLowerCase()}`));
-      }
-    }
-  }
-  return keys;
-}
-
 /** Get item key for a job site checkbox */
 export function getJobSiteItemKey(siteName: string): string {
   return `site_${siteName.replace(/\s+/g, '_').toLowerCase()}`;
 }
 
-/** All item keys including job sites (for total count) */
-export function getAllItemKeys(): string[] {
-  const keys: string[] = [];
-  for (const sec of READINESS_SECTIONS) {
-    for (const item of sec.items) {
-      if (item.type === 'checkbox') keys.push(item.key);
-      if (item.type === 'text' || item.type === 'textarea') keys.push(item.key);
-      if (item.type === 'sites' && item.sites) {
-        item.sites.forEach((s) => keys.push(getJobSiteItemKey(s)));
-      }
-    }
-  }
-  return keys;
-}

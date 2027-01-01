@@ -220,7 +220,7 @@ function deriveBulletSuggestions(
   return suggestions;
 }
 
-function extractSkillsFromAnalysis(parsed: ParsedMatchOutput | null, resumeText: string, jobDesc: string): { matched: string[]; missing: string[] } {
+function extractSkillsFromAnalysis(parsed: ParsedMatchOutput | null, _resumeText: string, _jobDesc: string): { matched: string[]; missing: string[] } {
   if (!parsed) return { matched: [], missing: [] };
   
   // Use strengths as matched skills (extract key terms)
@@ -274,7 +274,7 @@ export default function JobMatchScorerForm({
   const [output, setOutput] = useState(previewOutput);
   const [parsedOutput, setParsedOutput] = useState<ParsedMatchOutput | null>(previewParsed);
   const [loading, setLoading] = useState(false);
-  const [scrapingUrl, setScrapingUrl] = useState(false);
+  const [scrapingUrl, _setScrapingUrl] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [extractionWarning, setExtractionWarning] = useState<string | null>(null);
   const [error, setError] = useState(previewError);

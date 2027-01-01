@@ -21,4 +21,3 @@ export const quizAnswersSchema = z.object({
   ipRiasec: ipRiasecSchema.optional(),
 });
 
-export type QuizAnswersInput = z.infer<typeof quizAnswersSchema>;

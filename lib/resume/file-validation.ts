@@ -1,12 +1,5 @@
 import { Buffer } from 'node:buffer';
 
-export const ALLOWED_MIME_TYPES = new Set([
-  'application/pdf',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'text/plain',
-]);
-
 export const ALLOWED_EXTENSIONS = new Set(['pdf', 'doc', 'docx', 'txt']);
 
 const MAX_DOCX_ENTRIES = 8192;

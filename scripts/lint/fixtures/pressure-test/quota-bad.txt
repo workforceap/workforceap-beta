@@ -1,0 +1,6 @@
+export async function claimSeat(tx: { courseEnrollment: { count: Function; create: Function } }, sponsorPartner: { id: string }) {
+  const usedSeats = await tx.courseEnrollment.count({ where: { sponsorPartnerId: sponsorPartner.id } });
+  if (usedSeats < 25) {
+    await tx.courseEnrollment.create({ data: { sponsorPartnerId: sponsorPartner.id } });
+  }
+}

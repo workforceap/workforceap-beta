@@ -137,7 +137,7 @@ const config = [
     // Keep handwritten public scripts in lint; ignore only generated chunks.
     // game-lab/vendor and the arcade's kit/vendor are vendored three.js builds.
     // ESLint reads the minified "use…" identifiers as React hooks.
-    ignores: [".next/**", "marketing/dist/**", "public/_astro/**", "node_modules/**", ".claude/**", "assets/game-lab/vendor/**", "assets/game-lab/practice-arcade/kit/vendor/**"],
+    ignores: [".next/**", "marketing/dist/**", "public/_astro/**", "node_modules/**", ".claude/**", ".cursor/skills/**", "assets/game-lab/vendor/**", "assets/game-lab/practice-arcade/kit/vendor/**"],
   },
   ...nextVitals,
   tseslint.configs.base,

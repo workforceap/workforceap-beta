@@ -15,6 +15,7 @@ vi.mock('@/lib/db/prisma', () => ({
     user: { count: vi.fn() },
     placementRecord: { count: vi.fn() },
     application: { count: vi.fn() },
+    cronSendMarker: { create: vi.fn(), delete: vi.fn() },
   },
 }));
 
@@ -70,6 +71,8 @@ beforeEach(() => {
   vi.mocked(prisma.placementRecord.count).mockResolvedValue(1);
   vi.mocked(prisma.application.count).mockResolvedValue(4);
   vi.mocked(sendAdminWeeklyRecapEmail).mockResolvedValue({ ok: true });
+  vi.mocked(prisma.cronSendMarker.create).mockResolvedValue({} as never);
+  vi.mocked(prisma.cronSendMarker.delete).mockResolvedValue({} as never);
 });
 
 afterEach(() => {
@@ -131,6 +134,37 @@ describe('GET /api/cron/weekly-recap-email', () => {
       'error',
     );
     expect(captureApiError).not.toHaveBeenCalled();
+  });
+
+  it('skips a second send for the same Friday', async () => {
+    const { Prisma } = await import('@prisma/client');
+    vi.mocked(prisma.cronSendMarker.create).mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+
+    const res = await GET(request());
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({ ok: true, skipped: true, reason: 'already_sent' });
+    expect(sendAdminWeeklyRecapEmail).not.toHaveBeenCalled();
+  });
+
+  it('keeps the marker when something fails after the email was accepted', async () => {
+    vi.mocked(setCronRecordsProcessed).mockRejectedValueOnce(new Error('log store down'));
+    const res = await GET(request());
+    expect(res.status).toBe(500);
+    expect(sendAdminWeeklyRecapEmail).toHaveBeenCalledTimes(1);
+    expect(prisma.cronSendMarker.delete).not.toHaveBeenCalled();
+  });
+
+  it('does not release a marker it never claimed', async () => {
+    vi.mocked(prisma.cronSendMarker.create).mockRejectedValue(new Error('db down'));
+    const res = await GET(request());
+    expect(res.status).toBe(500);
+    expect(prisma.cronSendMarker.delete).not.toHaveBeenCalled();
   });
 
   it('answers 500 and logs error when a count query throws', async () => {

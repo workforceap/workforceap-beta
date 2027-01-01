@@ -1,0 +1,16 @@
+id: no-zod-string-url
+language: TypeScript
+severity: error
+message: Do not validate a user-supplied link with z.string().url(). Use httpUrl or optionalHttpUrl from lib/validation/httpUrl.ts (isHttpOrHttpsUrl).
+rule:
+  pattern: z.string().url($$$ARGS)
+files:
+  - app/**/*.ts
+  - app/**/*.tsx
+  - lib/**/*.ts
+ignores:
+  - lib/validation/httpUrl.ts
+  - lib/validation/jobMatchScorer.ts
+  - lib/agents/knowledge/manifest.ts
+  - "**/*.test.ts"
+  - "**/*.spec.ts"

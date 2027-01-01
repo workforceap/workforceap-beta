@@ -85,14 +85,6 @@ function tryParseJson(raw: string): unknown {
     return null;
   }
 }
-
-function formatMarkdownProse(text: string): string {
-  return text
-    .replace(/^#+\s+/gm, '') // strip heading markers — we'll handle them via styling
-    .replace(/\*\*([^*]+)\*\*/g, '$1') // strip bold markers for clean text
-    .trim();
-}
-
 // ─── Tool-specific renderers ─────────────────────────────────────────────────
 
 function SkillAssessmentRenderer({ raw }: { raw: string }) {
@@ -359,7 +351,7 @@ function JobMatchRenderer({ raw }: { raw: string }) {
   );
 }
 
-function ProseSectionRenderer({ raw, toolLabel }: { raw: string; toolLabel?: string }) {
+function ProseSectionRenderer({ raw, toolLabel: _toolLabel }: { raw: string; toolLabel?: string }) {
   const parsed = tryParseJson(raw) as ElevatorPitchOutput | null;
   if (parsed && parsed.type === 'elevator_pitch' && parsed.pitch) {
     return (

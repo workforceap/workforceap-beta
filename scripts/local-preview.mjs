@@ -109,7 +109,7 @@ function killByCommandLine() {
 async function down({ purge } = {}) {
   const state = readState();
   const env = buildPreviewEnv();
-  const portOf = { web: Number(env.PREVIEW_WEB_PORT), authShim: Number(env.PREVIEW_AUTH_PORT), mailSink: Number(env.PREVIEW_MAIL_PORT) };
+  const portOf = { web: Number(env.PREVIEW_WEB_PORT), authShim: Number(env.PREVIEW_AUTH_PORT), mailSink: Number(env.PREVIEW_MAIL_PORT), coursera: Number(env.PREVIEW_COURSERA_PORT || 54333), ai: Number(env.PREVIEW_AI_PORT || 54334) };
   for (const [name, pid] of Object.entries(state.pids || {})) {
     log('stopping ' + name + ' (pid ' + pid + (portOf[name] ? ', port ' + portOf[name] : '') + ')');
     killTree(pid);
@@ -130,7 +130,7 @@ async function up() {
   const t0 = Date.now();
   // 1. Guard FIRST, on the environment we are about to hand to children.
   const env = buildPreviewEnv();
-  const ports = { db: Number(env.PREVIEW_DB_PORT), auth: Number(env.PREVIEW_AUTH_PORT), mail: Number(env.PREVIEW_MAIL_PORT) };
+  const ports = { db: Number(env.PREVIEW_DB_PORT), auth: Number(env.PREVIEW_AUTH_PORT), mail: Number(env.PREVIEW_MAIL_PORT), coursera: Number(env.PREVIEW_COURSERA_PORT || 54333), ai: Number(env.PREVIEW_AI_PORT || 54334) };
   const verdict = checkLocalOnly(env, { ports });
   if (!verdict.ok) { console.error(new LocalOnlyGuardError(verdict).message); process.exit(2); }
   const shellVars = ['DATABASE_URL', 'POSTGRES_PRISMA_URL', 'POSTGRES_URL_NON_POOLING', 'NEXT_PUBLIC_SUPABASE_URL', 'VERCEL', 'VERCEL_ENV'].filter((k) => process.env[k]);
@@ -174,6 +174,16 @@ async function up() {
   state.pids.authShim = startDetached('auth-shim', process.execPath, ['scripts/lib/preview-auth-shim.cjs'], env);
   writeState(state);
   await waitFor('auth shim', async () => (await fetch('http://127.0.0.1:' + ports.auth + '/auth/v1/health')).ok, 20000);
+  if (env.PREVIEW_COURSERA_PORT) {
+    state.pids.coursera = startDetached('coursera-stub', process.execPath, ['scripts/lib/preview-coursera-stub.cjs'], env);
+    writeState(state);
+    await waitFor('Coursera stub', async () => (await fetch('http://127.0.0.1:' + ports.coursera + '/__stub/health')).ok, 20000);
+  }
+  if (env.PREVIEW_AI_PORT) {
+    state.pids.ai = startDetached('ai-stub', process.execPath, ['scripts/lib/preview-ai-stub.cjs'], env);
+    writeState(state);
+    await waitFor('AI stub', async () => (await fetch('http://127.0.0.1:' + ports.ai + '/__stub/health')).ok, 20000);
+  }
   state.pids.web = startDetached('web', process.execPath, [join(ROOT, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '-H', 'localhost', '-p', env.PREVIEW_WEB_PORT], env);
   writeState(state);
   // Next 15 dev answers a 308 loop on /en/login when bound to 127.0.0.1, so bind the loopback name `localhost`.

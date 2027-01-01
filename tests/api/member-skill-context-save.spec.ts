@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({ getUser: vi.fn(), save: vi.fn(), ensure: vi.fn(), skills: vi.fn(), results: vi.fn(), careers: vi.fn(), limit: vi.fn() }));
+vi.mock('@/lib/auth/requireMemberAiAccess', () => ({ denyUnlessMemberAiSelfServe: async () => null }));
 vi.mock('next/server', () => ({ NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) } }));
 vi.mock('@/lib/db/withRequestGuc', () => ({ withApiGuc: (handler: unknown) => handler }));
 vi.mock('@/lib/auth/server', () => ({ getUser: mocks.getUser }));

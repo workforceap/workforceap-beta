@@ -3,7 +3,6 @@ import { getUser } from '@/lib/auth/server';
 import { isAdmin } from '@/lib/auth/roles';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
-import { prisma } from '@/lib/db/prisma';
 import { WIOA_DEMOGRAPHICS_CAP, isListTruncated } from '@/lib/db/queryCaps';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 

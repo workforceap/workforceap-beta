@@ -133,10 +133,6 @@ const legacyAliases: ReadonlyMap<string, EventName> = new Map(
   Object.entries(LEGACY_EVENT_NAME_ALIASES),
 );
 
-export function isLegacyEventNameAlias(value: string): value is LegacyEventNameAlias {
-  return legacyAliases.has(value);
-}
-
 /**
  * Resolve any accepted spelling to the canonical vocabulary name, or `null`
  * when the value is neither a current name nor a known historical alias.

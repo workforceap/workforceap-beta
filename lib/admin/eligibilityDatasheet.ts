@@ -78,6 +78,3 @@ export const eligibilityCampaignSelect = {
   organizationId: true,
 } satisfies Prisma.UserSelect;
 
-export type EligibilityCampaignMember = Prisma.UserGetPayload<{
-  select: typeof eligibilityCampaignSelect;
-}>;

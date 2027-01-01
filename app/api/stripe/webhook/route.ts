@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
     try {
       // Try platform webhook secret first (checkout, subscription, invoice events)
       event = getStripe().webhooks.constructEvent(payload, sig, getStripeWebhookSecret());
-    } catch (platformErr: unknown) {
+    } catch {
       // Platform secret failed — try Connect secret (account, transfer, payout events)
       try {
         event = getStripe().webhooks.constructEvent(payload, sig, getStripeConnectWebhookSecret());

@@ -12,10 +12,7 @@ import {
 } from '@/lib/email';
 import { auditLog } from '@/lib/audit';
 import { withApiGuc } from '@/lib/db/withRequestGuc';
-import {
-  readPlacementSurveyDeliveryPayload,
-  type PlacementSurveyDeliveryPayload,
-} from '@/lib/placement-survey/deliveryPayload';
+import { readPlacementSurveyDeliveryPayload } from '@/lib/placement-survey/deliveryPayload';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.workforceap.org';
 const SURVEY_TOKEN_TTL_MS = 60 * 24 * 60 * 60 * 1000;

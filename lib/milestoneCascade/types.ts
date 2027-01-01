@@ -23,8 +23,6 @@ export const MILESTONE_CASCADE_STATUSES = [
   'dismissed',
   'expired',
 ] as const;
-export type MilestoneCascadeStatus = (typeof MILESTONE_CASCADE_STATUSES)[number];
-
 /**
  * Allow-listed milestone types. Adding a new type means:
  *   1. extend this union,
@@ -97,8 +95,6 @@ export const ActionDraftSchema = z.discriminatedUnion('type', [
   FlagForCounselorCallDraftSchema,
 ]);
 export type ActionDraft = z.infer<typeof ActionDraftSchema>;
-export type ActionDraftType = ActionDraft['type'];
-
 export const CASCADE_DRAFT_RESPONSE_SCHEMA = z.object({
   /** One-sentence counselor brief, ≤280 chars. Used as the card headline
    *  in /admin/agent-inbox. */

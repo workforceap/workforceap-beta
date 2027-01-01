@@ -4,6 +4,7 @@ import { getEmployerForUser } from '@/lib/auth/roles';
 import { prisma } from '@/lib/db/prisma';
 import { sendJobSubmittedEmail } from '@/lib/email';
 import { z } from 'zod';
+import { optionalHttpUrl } from '@/lib/validation/httpUrl';
 import { trackEvent } from '@/lib/events/track';
 import { recordEmployerWorkflowEvent } from '@/lib/portal/workflowEvents';
 import { invalidateJobListings } from '@/lib/jobs/listingCache';
@@ -20,7 +21,7 @@ const jobUpdateSchema = z.object({
   salaryMin: z.number().int().min(0).optional().nullable(),
   salaryMax: z.number().int().min(0).optional().nullable(),
   description: z.string().min(1).max(10000).optional(),
-  sourceUrl: z.string().url().optional().nullable(),
+  sourceUrl: optionalHttpUrl(2000),
   importProvider: z.string().max(100).optional().nullable(),
   importMethod: z.string().max(100).optional().nullable(),
   requirements: z.array(z.string().max(500)).max(50).optional(),

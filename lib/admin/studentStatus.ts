@@ -3,14 +3,6 @@ import { MEMBER_ACTIVITY_EVENT_WHERE } from '@/lib/admin/healthScore';
 
 export type StudentStatus = 'enrolled' | 'active' | 'completed' | 'dropped' | 'stale';
 
-export const STUDENT_STATUS_LABELS: Record<StudentStatus, string> = {
-  enrolled: 'Enrolled',
-  active: 'Active',
-  completed: 'Completed',
-  dropped: 'Dropped',
-  stale: 'Stale Training',
-};
-
 export interface StudentStatusContext {
   enrolledAt: Date | null;
   enrolledProgram: string | null;

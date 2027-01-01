@@ -56,8 +56,9 @@ describe('GET /api/cron/coursera-hours-snapshot', () => {
     expect(mocks.logCronRun).toHaveBeenCalledWith('cron_coursera_hours_snapshot', CLEAN, 'ok');
   });
 
-  it('sends program errors to captureApiError', async () => {
-    await run({ ...CLEAN, programErrors: 1 });
+  it('sends program errors to captureApiError and answers 500', async () => {
+    const { response } = await run({ ...CLEAN, programErrors: 1 });
+    expect(response.status).toBe(500);
     expect(reportedMessages()).toEqual(['Coursera hours snapshot had program fetch failures']);
   });
 

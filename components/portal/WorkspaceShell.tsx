@@ -8,19 +8,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Menu, ShieldHalf,
 import LegacyGlyph from '@/components/icons/LegacyGlyph';
 import { getBestActiveHref } from '@/lib/nav/activeRoute';
 import { PRODUCT_COPY } from '@/lib/nav/workspaceCopy';
-import {
-  type PortalNavItem,
-  type PortalRole,
-  type NavBadgeKey,
-  type NavTab,
-  NAV_GROUP_LABELS,
-  GROUP_ORDER,
-  NAV_TAB_META,
-  NAV_TAB_ORDER,
-  navItemsForActiveRoute,
-  badgeTotalForItem,
-  getActiveTab,
-} from '@/lib/nav/portalNav';
+import { type PortalNavItem, type PortalRole, type NavBadgeKey, NAV_GROUP_LABELS, GROUP_ORDER, NAV_TAB_META, NAV_TAB_ORDER, navItemsForActiveRoute, badgeTotalForItem, getActiveTab } from '@/lib/nav/portalNav';
 import { withContextualToolRow } from '@/lib/nav/memberToolRoutes';
 import WorkspaceSidebarSections, { navSectionsStorageKey } from './WorkspaceSidebarSections';
 import { useTour } from '@/components/onboarding/TourContext';

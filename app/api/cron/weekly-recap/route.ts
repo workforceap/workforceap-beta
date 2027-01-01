@@ -80,6 +80,15 @@ async function handle(_request: Request) {
   const waitForSendSlot = emailPacer.waitForSendSlot;
 
   for (const [index, member] of members.entries()) {
+    // Set once this run owns the send, so a failure never clears another run's claim.
+    let claimedAt: Date | null = null;
+    const releaseClaim = async () => {
+      if (!claimedAt) return;
+      await prisma.weeklyRecap.updateMany({
+        where: { userId: member.id, weekStartDate: weekStart, emailedAt: claimedAt },
+        data: { emailedAt: null },
+      });
+    };
     try {
       const recapData = recapByUserId.get(member.id) as Parameters<typeof buildWeeklyRecapEmailSummary>[0] | undefined;
       if (!recapData) { failed++; continue; }
@@ -91,6 +100,17 @@ async function handle(_request: Request) {
         skipReason = pace.reason;
         break;
       }
+
+      const claimTime = new Date();
+      const claimed = await prisma.weeklyRecap.updateMany({
+        where: { userId: member.id, weekStartDate: weekStart, emailedAt: null },
+        data: { emailedAt: claimTime },
+      });
+      if (claimed.count === 0) {
+        skipped++;
+        continue;
+      }
+      claimedAt = claimTime;
 
       const result = await sendWeeklyRecapEmail({
         to: member.email,
@@ -106,6 +126,7 @@ async function handle(_request: Request) {
       // making the metric meaningless and hiding deliverability
       // regressions from the cron dashboard.
       if (result?.ok === false) {
+        await releaseClaim();
         if (result.skipped) {
           skipped++;
           skipReason = result.error === 'suppressed_recipient' ? 'suppressed_recipient' : 'fixture_recipient';
@@ -125,14 +146,11 @@ async function handle(_request: Request) {
         });
         failed++;
       } else {
-        await prisma.weeklyRecap.update({
-          where: { userId_weekStartDate: { userId: member.id, weekStartDate: weekStart } },
-          data: { emailedAt: new Date() },
-        });
         // Do not set openedAt here — that field means the member opened the recap in the portal.
         sent++;
       }
     } catch (e) {
+      await releaseClaim().catch((error) => captureApiError(error, { route: 'cron/weekly-recap', extra: { phase: 'release_claim' } }));
       captureApiError(e, { route: 'cron/weekly-recap', extra: { userId: member.id } });
       failed++;
     }

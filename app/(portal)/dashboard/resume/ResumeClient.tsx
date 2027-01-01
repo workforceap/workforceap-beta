@@ -346,7 +346,7 @@ export default function ResumeClient({
   const hasEnhanced = resumeData?.hasEnhanced ?? initialHasEnhanced;
   // Screen-reader hint for target=_blank links. The /dev fixture sets a download attribute, so it stays silent there.
   const newTabHint = previewData ? "" : " (opens in a new tab)";
-  const newTabNote = newTabHint ? <SrOnly>{newTabHint.trim()}</SrOnly> : null;
+  const _newTabNote = newTabHint ? <SrOnly>{newTabHint.trim()}</SrOnly> : null;
 
   // ── Section elements ──────────────────────────────────────────────────────
 

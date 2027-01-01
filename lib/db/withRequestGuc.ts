@@ -6,28 +6,9 @@ import {
   ANONYMOUS_GUC_CONTEXT,
   SYSTEM_GUC_CONTEXT,
 } from './gucContext';
-import type { GucContext } from './gucContext';
 import { resolveAuthGucContext } from '@/lib/auth/server';
 import { captureApiError, captureApiResponseError } from '@/lib/observability/captureApiError';
 import { apiRouteLabel, runWithApiErrorScope } from '@/lib/observability/apiErrorScope';
-
-/**
- * Resolve the minimal GucContext from a Supabase User object.
- *
- * This is a lightweight helper for request handlers that already have the
- * user in hand.  It does NOT hit the database — callers that need the
- * profile role, orgId, employerId, or partnerId must resolve those first
- * (e.g. via `getProfileRole`, `getActorOrganizationId`, `getEmployerForUser`,
- * `getPartnerForUser`).
- */
-export function buildGucContextFromUser(user: User | null): GucContext {
-  if (!user) return ANONYMOUS_GUC_CONTEXT;
-  return buildGucContext({
-    userId: user.id,
-    orgId: null, // caller should fill if known
-    profileRole: null, // caller should fill if known
-  });
-}
 
 /**
  * Run `fn` with a GUC context derived from an authenticated user.

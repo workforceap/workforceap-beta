@@ -1,10 +1,10 @@
+import { isUniqueViolation } from '@/lib/db/uniqueViolation';
 import { prisma } from '@/lib/db/prisma';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { memberReportedFactors } from '@/lib/member/counselorEscalation';
 import { DISCOVERED_COURSERA_PROGRAMS } from '@/lib/content/courseraDiscoveredCatalog';
 import { fetchLearnerProgressFromB4B } from '@/lib/coursera/learnerProgress';
 import { getMemberEngagementSignals } from '@/lib/member/memberEngagementSignals';
-import type { MemberEngagementSignals } from '@/lib/member/memberEngagementSignals';
 import { loadMemberProgramTrainingView } from '@/lib/member/memberProgramTrainingView';
 import { resolveTrainingProgressAssignment } from '@/lib/member/trainingProgress';
 
@@ -570,7 +570,7 @@ function canonicalJson(value: unknown): string {
   );
 }
 
-export async function persistAtRiskAlert(score: AtRiskScore): Promise<void> {
+export async function persistAtRiskAlert(score: AtRiskScore, retryOnConflict = true): Promise<void> {
   const existing = await prisma.atRiskAlert.findFirst({
     where: {
       userId: score.userId,
@@ -616,14 +616,22 @@ export async function persistAtRiskAlert(score: AtRiskScore): Promise<void> {
       });
     }
   } else {
-    await prisma.atRiskAlert.create({
-      data: {
-        userId: score.userId,
-        score: score.score,
-        factors: score.factors as any,
-        status: 'open',
-      },
-    });
+    try {
+      await prisma.atRiskAlert.create({
+        data: {
+          userId: score.userId,
+          score: score.score,
+          factors: score.factors as any,
+          status: 'open',
+        },
+      });
+    } catch (error) {
+      // Concurrent writers can both miss the open alert. Once the one-open-alert
+      // index is applied it rejects the loser, which then takes the normal
+      // update path so a member-reported factor and its score floor survive.
+      if (!retryOnConflict || !isUniqueViolation(error)) throw error;
+      await persistAtRiskAlert(score, false);
+    }
   }
 }
 

@@ -8,7 +8,7 @@ import { withApiGuc } from '@/lib/db/withRequestGuc';
 const LEADER_CHAPTERS_LIMIT = 50;
 
 /** List chapters the current user leads (with members, meetings, curriculum) */
-async function _GET(request: NextRequest) {
+async function _GET(_request: NextRequest) {
   try {
     const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

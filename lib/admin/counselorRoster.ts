@@ -14,7 +14,7 @@ export async function loadCounselorRoster(
   db: Pick<PrismaClient, 'counselor' | 'counselorAssignment' | '$queryRaw'>,
   scope: AdminPageTenantOk,
   query: ReturnType<typeof parseCounselorRosterQuery>,
-  now = new Date(),
+  _now = new Date(),
 ) {
   const cohort: Prisma.CounselorWhereInput = { active: true, ...inheritUserOrg(scope) };
   const where: Prisma.CounselorWhereInput = query.search ? {

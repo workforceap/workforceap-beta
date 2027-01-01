@@ -41,9 +41,9 @@ test('fetchCronSummary computes success rates correctly', async (t) => {
     (prisma as any).$queryRaw = originalQueryRaw;
   });
 
-  let countCalls = 0;
+  let _countCalls = 0;
   cronDelegate.count = async (args: any) => {
-    countCalls++;
+    _countCalls++;
     const where = args?.where;
     if (!where) return 20; // totalJobs
     if (where.status === 'RUNNING') return 0;

@@ -6,6 +6,7 @@ import { prisma } from '@/lib/db/prisma';
 import { withTenantScope, crossTenantOK } from '@/lib/tenant/withTenantScope';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { z } from 'zod';
+import { optionalHttpUrl } from '@/lib/validation/httpUrl';
 import { syncPartnerProgramCatalog } from '@/lib/partner/syncProgramCatalog';
 import {
   sponsorshipStampFields,
@@ -45,7 +46,7 @@ const partnerSchema = z.object({
     .max(100)
     .regex(/^[a-z0-9-]+$/, 'Referral code must be lowercase letters, numbers, and hyphens only')
     .optional(),
-  logoUrl: z.string().url().optional().nullable(),
+  logoUrl: optionalHttpUrl(2048),
   contactName: z.string().max(200).optional().nullable(),
   contactEmail: z.string().email().optional().nullable(),
   contactPhone: z.string().max(50).optional().nullable(),

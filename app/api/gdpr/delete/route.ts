@@ -4,7 +4,7 @@ import { logAuditEvent } from '@/lib/audit/log';
 import { createServerClient } from '@supabase/ssr';
 import { prisma } from '@/lib/db/prisma';
 import { getUser } from '@/lib/auth/server';
-import { getSupabaseCookieOptions } from '@/lib/supabaseCookieOptions';
+import { getSupabaseCookieOptions, mergeSupabaseAuthCookieWrite } from '@/lib/supabaseCookieOptions';
 import { cookies } from 'next/headers';
 import { getSupabaseEnv } from '@/lib/supabase/env';
 import { deleteSupabaseAuthUser } from '@/lib/gdpr/deleteAuthUser';
@@ -57,7 +57,7 @@ export const POST = withApiGuc(async (request: Request) => {
         getAll() { return cookieStore.getAll(); },
         setAll(cookiesToSet: { name: string; value: string; options?: Record<string, unknown> }[]) {
           cookiesToSet.forEach(({ name, value, options }) => {
-            cookieStore.set(name, value, options as Parameters<typeof cookieStore.set>[2]);
+            cookieStore.set(name, value, mergeSupabaseAuthCookieWrite(value, options) as Parameters<typeof cookieStore.set>[2]);
           });
         },
       },

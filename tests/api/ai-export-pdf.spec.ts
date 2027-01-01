@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   getUser: vi.fn(),
 }));
 
+vi.mock('@/lib/auth/requireMemberAiAccess', () => ({ denyUnlessMemberAiSelfServe: async () => null }));
 vi.mock('next/server', () => {
   class MockNextResponse extends Response {
     static json(body: unknown, init?: ResponseInit) {

@@ -63,7 +63,7 @@ export function deriveLocalPart(input: ProvisionInput): string {
     .toLowerCase()
     .replace(/[^a-z0-9.-]+/g, '.')
     .replace(/\.{2,}/g, '.')
-    .replace(/^[.\-]+|[.\-]+$/g, '');
+    .replace(/^[.-]+|[.-]+$/g, '');
 
   return cleaned || `user.${input.user.id.slice(0, 8)}`;
 }

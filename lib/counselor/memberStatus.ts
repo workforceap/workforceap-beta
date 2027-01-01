@@ -2,17 +2,6 @@ import type { BadgeVariant } from '@/components/portal/StatusBadge';
 
 type StatusStyle = { background: string; color: string };
 
-/** Counselor roster / student header: enrolled in a program ⇒ on track; otherwise at risk. */
-export function counselorEnrollmentStatusBadge(enrolledProgram: string | null): {
-  label: string;
-  style: StatusStyle;
-} {
-  return counselorStudentStatusBadge({
-    enrolledProgram,
-    assessmentScorePct: null,
-  });
-}
-
 /**
  * Roster + detail: enrollment plus optional assessment score % (0–100) when present.
  */

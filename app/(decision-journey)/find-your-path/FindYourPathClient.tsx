@@ -5,7 +5,7 @@ import { ArrowLeft, Clock } from 'lucide-react';
 import LegacyGlyph from '@/components/icons/LegacyGlyph';
 import LocalizedLink from '@/components/LocalizedLink';
 import { trackFunnelEvent } from '@/lib/analytics/events';
-import { PROGRAMS, getProgramBySlug } from '@/lib/content/programs';
+import { getProgramBySlug } from '@/lib/content/programs';
 import { programDisplayTitle } from '@/lib/content/programTitle';
 import type { Program } from '@/lib/content/programs';
 import { ProgramIcon } from '@/components/ProgramIcon';

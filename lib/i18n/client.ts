@@ -41,11 +41,6 @@ export function useLocalizedHref(href: string): string {
 
 export const localizeHref = localizeHrefPure;
 
-export function parseLocaleFromPathname(pathname: string): AppLocale {
-  const { locale } = splitLocalePrefix(pathname);
-  return locale ?? DEFAULT_LOCALE;
-}
-
 export function setLocaleCookie(locale: AppLocale) {
   if (typeof document === 'undefined') return;
   const maxAge = 60 * 60 * 24 * 365;

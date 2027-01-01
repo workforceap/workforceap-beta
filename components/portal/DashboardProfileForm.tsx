@@ -76,7 +76,7 @@ export default function DashboardProfileForm({
   const [referralOther, setReferralOther] = useState('');
   const [linkedin, setLinkedin] = useState(defaultLinkedin);
   const [bio, setBio] = useState(defaultBio);
-  const [hasEmploymentBarrier, setHasEmploymentBarrier] = useState(defaultHasEmploymentBarrier);
+  const [_hasEmploymentBarrier, _setHasEmploymentBarrier] = useState(defaultHasEmploymentBarrier);
   const [barrierTypes, setBarrierTypes] = useState<string[]>(defaultBarrierTypes);
   const [employmentStatusAtEnroll, setEmploymentStatusAtEnroll] = useState<string>(defaultEmploymentStatusAtEnroll ?? '');
 

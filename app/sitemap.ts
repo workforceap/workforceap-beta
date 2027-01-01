@@ -1,10 +1,9 @@
 import type { MetadataRoute } from 'next';
 import { LEADERS } from '@/lib/content/leadership';
-import { prisma } from '@/lib/db/prisma';
 import { shouldSkipOptionalDbQueriesAtBuild } from '@/lib/db/optionalBuildDb';
 import { getActiveProgramSlugsForSitemap } from '@/lib/seo/activeProgramSlugs';
 import { getSiteUrl } from '@/lib/seo/siteEnvironment';
-import { getPublicImpactStats, hasPublicImpactLiveData, EMPTY_PUBLIC_IMPACT_STATS } from '@/lib/marketing/publicImpactStats';
+import { getPublicImpactStats, hasPublicImpactLiveData } from '@/lib/marketing/publicImpactStats';
 import { getDefaultOrganizationId } from '@/lib/tenant/organization';
 import { loadPublicBlogSitemapEntries } from '@/lib/blog/publicPosts';
 

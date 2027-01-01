@@ -1,8 +1,6 @@
 'use server';
-
-import { prisma } from '@/lib/db/prisma';
 import { getUser } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
+import { resolveAdminPageTenant } from '@/lib/tenant/adminPageScope';
 import { revalidatePath } from 'next/cache';
 import { getOrCreateEmployerMessageThread } from '@/lib/messages/portalThreads';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';

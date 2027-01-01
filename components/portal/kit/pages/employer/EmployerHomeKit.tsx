@@ -2,19 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import { Briefcase, Users, CalendarClock, Award, SquarePen } from 'lucide-react';
 import { Card } from '@astryxdesign/core/Card';
 import { KitLinkButton } from '@/components/portal/kit/KitLinkButton';
-import {
-  DataTable,
-  DesignSurface,
-  PageOpener,
-  StatSparkTile,
-  StageTrack,
-  StatusTag,
-  Avatar,
-  type Column,
-  type KitColor,
-  type KitTone,
-  type SparkStat,
-} from '@/components/portal/kit';
+import { DataTable, DesignSurface, PageOpener, StatSparkTile, StageTrack, StatusTag, Avatar, type Column, type KitTone, type SparkStat } from '@/components/portal/kit';
 import {
   StaffCard,
   StaffDisclosure,

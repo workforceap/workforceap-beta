@@ -1,7 +1,7 @@
 import type { User } from '@supabase/supabase-js';
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
-import { getSupabaseCookieOptions, SESSION_ONLY_COOKIE } from '@/lib/supabaseCookieOptions';
+import { getSupabaseCookieOptions, mergeSupabaseAuthCookieWrite, SESSION_ONLY_COOKIE } from '@/lib/supabaseCookieOptions';
 import { getAdminMfaTrustCookieName, verifyAdminMfaTrustToken } from '@/lib/auth/mfaTrust';
 import { isStaffMfaEnforcementEnabled } from '@/lib/auth/mfaConfig';
 import { getClientIpFromRequest } from '@/lib/http/clientIp';
@@ -81,6 +81,7 @@ const PORTAL_PATHS = [
   '/partner',
   '/employer',
   '/counselor',
+  '/leader',
   // '/jobs' is not a portal prefix: next.config redirects it to /dashboard/jobs
 ];
 const ADMIN_PATHS = ['/admin'];
@@ -427,12 +428,7 @@ export async function middleware(request: NextRequest) {
         cookiesToSet.forEach(({ name, value, options }) => {
           // Session validation must not consume a separate in-progress PKCE flow.
           if (isSupabasePkceCookieName(name)) return;
-          if (sessionOnly) {
-            const { maxAge: _drop1, expires: _drop2, ...rest } = (options ?? {}) as Record<string, unknown>;
-            response.cookies.set(name, value, rest);
-          } else {
-            response.cookies.set(name, value, options ?? {});
-          }
+          response.cookies.set(name, value, mergeSupabaseAuthCookieWrite(value, options, sessionOnly));
         });
       },
     },

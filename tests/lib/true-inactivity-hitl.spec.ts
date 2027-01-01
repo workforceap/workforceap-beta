@@ -17,7 +17,7 @@ vi.mock('@/lib/db/prisma', () => ({
     $transaction: vi.fn(),
     $executeRaw: vi.fn(),
     user: { findUnique: vi.fn(), findFirst: vi.fn() },
-    atRiskAlert: { findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
+    atRiskAlert: { findFirst: vi.fn(), createMany: vi.fn(), updateMany: vi.fn() },
     memberNudgeLog: { findFirst: vi.fn() },
     memberEvent: { findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     counselorAssignment: { findFirst: vi.fn() },
@@ -344,7 +344,7 @@ describe('HITL outreach queue & live re-verification', () => {
     }) as never);
     vi.mocked(prisma.atRiskAlert.findFirst).mockImplementation((async ({ where }: { where: { id?: string } }) =>
       where.id === decision.alertId ? { id: decision.alertId } : null) as never);
-    vi.mocked(prisma.atRiskAlert.create).mockResolvedValue({ id: 'alert-1' } as never);
+    vi.mocked(prisma.atRiskAlert.createMany).mockResolvedValue({ count: 1 });
     vi.mocked(prisma.atRiskAlert.updateMany).mockResolvedValue({ count: 1 });
     vi.mocked(prisma.memberNudgeLog.findFirst).mockResolvedValue(null);
     vi.mocked(prisma.counselorAssignment.findFirst).mockResolvedValue(null);
@@ -463,6 +463,9 @@ describe('HITL outreach queue & live re-verification', () => {
 
   it('queues true_inactivity once within 7 days', async () => {
     latest = null;
+    vi.mocked(prisma.atRiskAlert.findFirst)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'alert-1' } as never);
     const res = await queueHitlOutreachCandidate({
       userId: 'm-1',
       organizationId: 'org-1',
@@ -480,9 +483,10 @@ describe('HITL outreach queue & live re-verification', () => {
     expect(prisma.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ organizationId: 'org-1', id: 'm-1' }),
     }));
-    expect(prisma.atRiskAlert.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ userId: 'm-1', status: 'open' }),
-    }));
+    expect(prisma.atRiskAlert.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ userId: 'm-1', status: 'open' })],
+      skipDuplicates: true,
+    });
     expect(mocks.persistEvent).toHaveBeenCalledWith(
       expect.objectContaining({ eventName: HITL_EVENT_QUEUED, userId: 'm-1', entityId: 'alert-1' }),
       expect.anything(),

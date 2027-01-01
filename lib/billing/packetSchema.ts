@@ -41,8 +41,6 @@ export const createPacketSchema = z
     path: ['signatureImage'],
   });
 
-export type CreatePacketInput = z.infer<typeof createPacketSchema>;
-
 /** Round to cents so JSON storage and PDF totals agree. */
 export function roundMoney(n: number): number {
   return Math.round(n * 100) / 100;

@@ -9,8 +9,6 @@ export const ROSTER_SCOPE_ALL = 'all';
 export const ROSTER_SCOPE_UNASSIGNED = 'unassigned';
 export const ROSTER_SCOPE_MINE = 'mine';
 
-export type RosterScopeKind = 'self' | 'all' | 'unassigned' | 'counselor';
-
 export type ResolvedRosterScope =
   | { kind: 'self' }
   | { kind: 'all' }

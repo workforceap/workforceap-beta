@@ -57,14 +57,6 @@ export type EnrollResult = {
   events: EnrollAuditEvent[];
 };
 
-export type EnrollAuditError = {
-  status: 'error';
-  /** B4B HTTP status, or 0 for a transport failure. */
-  httpStatus: number;
-  message: string;
-  step: 'invite' | 'membership' | 'enroll';
-};
-
 export type EnrollAuditEvent =
   | {
       step: 'invite';

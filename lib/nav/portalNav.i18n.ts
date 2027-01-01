@@ -1,40 +1,5 @@
 import type { PortalNavItem } from './portalNav';
-import {
-  Activity,
-  AlertTriangle,
-  ArrowLeftRight,
-  Award,
-  BarChart3,
-  BookOpen,
-  Briefcase,
-  Building2,
-  CheckCircle,
-  ClipboardCheck,
-  ClipboardList,
-  Compass,
-  Download,
-  FileText,
-  Flag,
-  GitBranch,
-  GraduationCap,
-  Handshake,
-  HelpCircle,
-  Home,
-  Layers,
-  LayoutDashboard,
-  LineChart,
-  Library,
-  ListChecks,
-  MessageSquare,
-  PlusCircle,
-  Shield,
-  Sparkles,
-  Target,
-  Upload,
-  User,
-  Users,
-  UsersRound,
-} from 'lucide-react';
+import { Award, BarChart3, BookOpen, Briefcase, CheckCircle, ClipboardCheck, ClipboardList, Compass, FileText, HelpCircle, Home, Layers, Library, MessageSquare, Shield, Sparkles, User } from 'lucide-react';
 import { isWioaPortalAvailable } from '@/lib/wioa/wioaAvailability';
 
 const WIOA_AVAILABLE = isWioaPortalAvailable(process.env.NEXT_PUBLIC_WIOA_ENABLED);

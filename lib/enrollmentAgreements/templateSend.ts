@@ -222,7 +222,7 @@ export async function sendApprovedTemplate(actor: EnrollmentAgreementActor, memb
     try { await releaseMemberGate(memberId, operationId, digest); }
     catch { /* The persisted receipt allows a later caller to reclaim the gate. */ }
     return { acceptedAt: new Date().toISOString(), alreadyAccepted: false };
-  } catch (error) {
+  } catch {
     // A provider timeout may mean acceptance. Keep the key for bounded replay;
     // if the status write fails, a stale `sending` row remains reconcilable.
     try {

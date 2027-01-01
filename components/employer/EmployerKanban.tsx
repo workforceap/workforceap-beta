@@ -3,7 +3,7 @@
 import { useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import PortalRecordLink from '@/components/portal/PortalRecordLink';
-import { Sparkles, Mail, Video, CheckCircle2, Ban, GripVertical, Briefcase } from 'lucide-react';
+import { Sparkles, Mail, Video, CheckCircle2, Ban, GripVertical } from 'lucide-react';
 import { matchScoreAsPercent } from '@/lib/employer/matchScoreDisplay';
 import { Avatar, DesignSurface, colorVar, type KitColor } from '@/components/portal/kit';
 import { KitEmptyState } from '@/components/portal/kit/KitEmptyState';

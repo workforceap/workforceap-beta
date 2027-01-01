@@ -130,7 +130,7 @@ async function _POST(request: NextRequest) {
  * GET /api/employer/loi
  * Retrieve the current employer's LOI status.
  */
-async function _GET(request: NextRequest) {
+async function _GET(_request: NextRequest) {
   try {
     const user = await getUser();
     if (!user) {

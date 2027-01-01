@@ -183,14 +183,6 @@ export function memberHasVerifiedCertification(
   return Boolean(certifications?.some((c) => c.status === VERIFIED_CERT_STATUS));
 }
 
-export function memberHasValidatedCompletion(
-  programSlug: string | null | undefined,
-  curriculumVersion: string | null | undefined,
-  progressRows: ReadonlyArray<{ programSlug: string; coursesCompleted: number }>,
-): boolean {
-  return hasValidatedProgramCompletion(programSlug, curriculumVersion, progressRows);
-}
-
 /**
  * Pure aggregation engine shared across WIOA monthly reports, funder program
  * summaries, and board outcome parity checks.

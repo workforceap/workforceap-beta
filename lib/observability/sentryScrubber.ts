@@ -38,7 +38,7 @@ const REDACTED = '[REDACTED]';
 const SSN_PATTERN = /\b\d{3}-\d{2}-\d{4}\b/g;
 // E.164 or formatted US phone: tolerate spaces, dashes, dots, parens.
 const PHONE_PATTERN =
-  /\b(?:\+?1[\s.\-]*)?\(?\d{3}\)?[\s.\-]*\d{3}[\s.\-]*\d{4}\b/g;
+  /\b(?:\+?1[\s.-]*)?\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}\b/g;
 const EMAIL_PATTERN =
   /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 // ISO-ish DOB: 1980-01-15 / 01/15/1980 / 15-01-1980 — narrow to avoid

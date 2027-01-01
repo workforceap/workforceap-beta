@@ -280,7 +280,7 @@ function AlertLog({ alerts }: { alerts: AlertEntry[] }) {
             : alert.severity === 'warning'
               ? 'var(--wa-gold-dark)'
               : 'var(--color-on-surface-variant)';
-        const bg =
+        const _bg =
           alert.severity === 'critical'
             ? 'rgba(173,44,77,0.1)'
             : alert.severity === 'warning'

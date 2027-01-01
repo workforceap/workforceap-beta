@@ -72,7 +72,7 @@ function stageTrackFor(kind: string): { index: number; total: number } | null {
 }
 
 export default function PartnerMilestonesView({ initialMilestones }: { initialMilestones?: Milestone[] } = {}) {
-  const t = useTranslations('partner');
+  const _t = useTranslations('partner');
   const [milestones, setMilestones] = useState<Milestone[] | null>(initialMilestones ?? null);
   const [error, setError] = useState<string | null>(null);
 

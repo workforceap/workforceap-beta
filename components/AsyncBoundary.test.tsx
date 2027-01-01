@@ -1,6 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { Suspense, useState } from 'react';
 import AsyncBoundary from './AsyncBoundary';
 
 function ThrowError({ shouldThrow }: { shouldThrow: boolean }) {

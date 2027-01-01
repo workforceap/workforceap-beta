@@ -3,7 +3,7 @@
 import { useId, useState } from 'react';
 
 export default function AwardPointsButton({
-  memberId,
+  memberId: _memberId,
   memberName,
   apiHref,
   onAwarded,

@@ -1,0 +1,12 @@
+{
+  "action": "create",
+  "type": "Issue",
+  "data": {
+    "id": "lin_123",
+    "identifier": "WAP-901",
+    "title": "Employer jobs page returns 500",
+    "description": "Open /employer/jobs after sign-in. See app/(portal)/employer/jobs.",
+    "labels": [{ "name": "Bug" }, { "name": "workforceap-beta" }],
+    "state": { "name": "Todo", "type": "unstarted" }
+  }
+}

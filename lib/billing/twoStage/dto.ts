@@ -649,14 +649,6 @@ export type J5ReadinessRequest = {
 };
 export type ClassStartedRequest = { classStartDate: IsoDate; classEndDate: IsoDate; evidenceReference: string; confirmed: true };
 export type ClassStartedDto = AttestationDto & { endDateIsContract: boolean };
-export type ExternalQuoteAttestationPart = {
-  externalReference: string;
-  externalQuoteDate: IsoDate;
-  quotedProgramSlug: string;
-  quotedClassName: string;
-  evidenceReference: string;
-  confirmed: true;
-};
 export type ExternalQuoteDto = AttestationDto & { copy: ArtifactView | null; reused: boolean };
 
 export type VoucherAttestationPart = {

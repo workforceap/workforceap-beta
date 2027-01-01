@@ -16,7 +16,7 @@ type Props = {
 
 export default function AdminMemberDbActions({
   memberId,
-  memberName,
+  memberName: _memberName,
   memberEmail,
   currentFullName,
   currentPhone,

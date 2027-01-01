@@ -23,6 +23,7 @@ import { ensureSelfServeCounselorAssigned } from '@/lib/counselor/autoAssign';
 import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 
 import { withApiGuc } from '@/lib/db/withRequestGuc';
+import { EXACT_EMAIL_CANDIDATE_LIMIT, pickExactEmailMatch } from '@/lib/db/exactEmailMatch';
 import { crossTenantOK } from '@/lib/tenant/withTenantScope';
 import { classifyFailedAdminMemberProvision } from '@/lib/admin/memberCreateAuthCleanup';
 
@@ -41,7 +42,8 @@ const ETHNICITY_OPTIONS = [
   'American Indian or Alaska Native',
   'Native Hawaiian or Pacific Islander',
   'Two or More Races',
-];export const POST = withApiGuc(async (request: Request) => {
+];
+export const POST = withApiGuc(async (request: Request) => {
   try {
     const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -79,7 +81,7 @@ const ETHNICITY_OPTIONS = [
     const programSlug = typeof o.programSlug === 'string'
       ? canonicalizeProgramSlug(o.programSlug)
       : '';
-    const programNotes = typeof o.programNotes === 'string' ? o.programNotes.trim() : undefined;
+    const _programNotes = typeof o.programNotes === 'string' ? o.programNotes.trim() : undefined;
     const partnerId =
       typeof o.partnerId === 'string' && /^[0-9a-f-]{36}$/i.test(o.partnerId.trim()) ? o.partnerId.trim() : undefined;
     const subgroupId =
@@ -135,9 +137,14 @@ const ETHNICITY_OPTIONS = [
     // Email is globally unique across tenants, so this read is cross-tenant.
     // Inviting an email that already has a member row would hand back that
     // account's Auth id and make a later rollback delete someone else's login.
-    const existingByEmail = await crossTenantOK(() =>
-      prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, select: { id: true } }),
+    const existingCandidates = await crossTenantOK(() =>
+      prisma.user.findMany({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        select: { id: true, email: true },
+        take: EXACT_EMAIL_CANDIDATE_LIMIT,
+      }),
     );
+    const existingByEmail = pickExactEmailMatch(existingCandidates, email);
     if (existingByEmail) {
       return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR }, { status: 400 });
     }

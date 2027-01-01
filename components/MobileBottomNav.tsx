@@ -101,7 +101,7 @@ function prefetchForBottomTab(variant: MobileBottomNavProps['variant'], href: st
   return false;
 }
 
-export default function MobileBottomNav({ variant = 'marketing', badgeCounts, superAdmin = false, search, activePathname }: MobileBottomNavProps) {
+export default function MobileBottomNav({ variant = 'marketing', badgeCounts: _badgeCounts, superAdmin = false, search, activePathname }: MobileBottomNavProps) {
   const currentPathname = usePathname() ?? '';
   const pathname = splitLocalePrefix(activePathname ?? currentPathname).pathnameWithoutLocale;
   const t = useTranslations('nav.mobileBottomNav');
@@ -172,7 +172,7 @@ export default function MobileBottomNav({ variant = 'marketing', badgeCounts, su
         // Member badge logic moved to MemberPortalTopNav. Other variants do not
         // surface unread-message badges in the bottom nav today.
         const b = 0;
-        const showBadge = b > 0;
+        const _showBadge = b > 0;
         return (
           <LocalizedLink
             key={href}

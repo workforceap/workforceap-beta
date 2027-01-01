@@ -1,0 +1,21 @@
+id: no-direct-auth-delete
+language: TypeScript
+severity: error
+message: Do not call auth.admin.deleteUser directly. Use deleteOrphanAuthUserAfterFailedProvision from lib/admin/deleteOrphanAuthUser.ts (#2898, #2926, #2973, #3046).
+rule:
+  pattern: $ADMIN.auth.admin.deleteUser($$$ARGS)
+files:
+  - app/**/*.ts
+  - app/**/*.tsx
+  - lib/**/*.ts
+ignores:
+  - lib/gdpr/deleteAuthUser.ts
+  - lib/admin/deleteOrphanAuthUser.ts
+  - lib/admin/authUserLifecycle.ts
+  - app/api/partner/signup/route.ts
+  - app/api/admin/members/create/route.ts
+  - app/api/member/delete-account/route.ts
+  - app/api/employer/signup/_signupCleanup.ts
+  - app/api/counselor/sessions/walk-in/route.ts
+  - "**/*.test.ts"
+  - "**/*.spec.ts"

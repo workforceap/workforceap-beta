@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import type { CSSProperties } from 'react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import LegacyGlyph from '@/components/icons/LegacyGlyph';
 import { getBestActiveHref, type ActiveNavLink } from '@/lib/nav/activeRoute';
@@ -242,5 +241,3 @@ export default function MemberPortalTopNav({
   );
 }
 
-// Ensure the component is treeshakeable when imported via dynamic.
-export const _topNavStyleRef: CSSProperties = {};

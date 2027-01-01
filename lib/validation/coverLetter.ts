@@ -27,4 +27,3 @@ export const coverLetterSchema = z
     path: ['resume'],
   });
 
-export type CoverLetterInput = z.infer<typeof coverLetterSchema>;

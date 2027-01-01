@@ -1,0 +1,7 @@
+import { sendWeeklyRecapEmail } from '@/lib/email';
+import { prisma } from '@/lib/db/prisma';
+
+export async function handle() {
+  await sendWeeklyRecapEmail({ to: 'a@example.com' });
+  await prisma.weeklyRecap.update({ data: { emailedAt: new Date() } });
+}

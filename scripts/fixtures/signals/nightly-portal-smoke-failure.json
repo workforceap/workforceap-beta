@@ -1,0 +1,9 @@
+{
+  "source": "nightly-smoke",
+  "suite": "Authenticated Portal Smoke",
+  "workflow": "Authenticated Portal Smoke",
+  "event": "schedule",
+  "conclusion": "failure",
+  "failedRoutes": ["/dashboard"],
+  "runId": 1001
+}

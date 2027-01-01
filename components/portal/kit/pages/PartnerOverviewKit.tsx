@@ -22,18 +22,7 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { ChevronRight, Users } from 'lucide-react';
-import {
-  CardHead,
-  DataTable,
-  PageOpener,
-  ProgressBar,
-  StatTile,
-  StatSparkTile,
-  StatusTag,
-  type KitColor,
-  type KitTone,
-  type SparkStat,
-} from '@/components/portal/kit';
+import { CardHead, DataTable, PageOpener, ProgressBar, StatTile, StatSparkTile, StatusTag, type KitTone, type SparkStat } from '@/components/portal/kit';
 import PartnerEmptyState from '@/components/partner/PartnerEmptyState';
 import { StaffKpiGroup, staffWelcomeTitle } from './StaffKit';
 import styles from './PartnerOverviewKit.module.css';

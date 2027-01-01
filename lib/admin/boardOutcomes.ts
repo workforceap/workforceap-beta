@@ -1068,7 +1068,7 @@ export async function getBoardSnapshot(
  * mistaken for live data.
  */
 export function formatBoardSnapshotMarkdown(snapshot: BoardSnapshot): string {
-  const { generatedAt, applicationFunnel, outcomes, activity, certifications, dataQuality, funnelWaterfall, applicationQueueHealth, cohorts, kpis } = snapshot;
+  const { generatedAt, applicationFunnel, outcomes, activity, certifications, dataQuality, funnelWaterfall: _funnelWaterfall, applicationQueueHealth: _applicationQueueHealth, cohorts: _cohorts, kpis: _kpis } = snapshot;
   const t = outcomes.totals;
 
   const fmtNumber = (n: number | null | undefined): string => {

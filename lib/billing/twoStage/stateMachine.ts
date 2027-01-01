@@ -28,8 +28,6 @@ export const VOUCHER_RECEIPT_SIGNATURE_UNATTESTED = 'VOUCHER_RECEIPT_SIGNATURE_U
 export type StageStatus = 'draft' | 'signed' | 'sent' | 'superseded' | 'voided';
 export type StageEvent = 'edit_draft' | 'sign' | 'mark_sent' | 'supersede' | 'void';
 
-export const OPEN_STAGE_STATUSES: ReadonlySet<StageStatus> = new Set(['draft', 'signed', 'sent']);
-
 const TRANSITIONS: Readonly<Record<StageStatus, Partial<Record<StageEvent, StageStatus>>>> = {
   draft: { edit_draft: 'draft', sign: 'signed', void: 'voided' },
   signed: { mark_sent: 'sent', supersede: 'superseded', void: 'voided' },

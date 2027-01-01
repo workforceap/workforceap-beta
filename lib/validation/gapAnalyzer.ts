@@ -14,4 +14,3 @@ export const gapAnalyzerSchema = z
     path: ['resume'],
   });
 
-export type GapAnalyzerInput = z.infer<typeof gapAnalyzerSchema>;

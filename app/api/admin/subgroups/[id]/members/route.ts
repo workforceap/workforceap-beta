@@ -82,7 +82,7 @@ export const GET = withApiGuc(async (
         m.enrolledProgram,
         m.courseEnrollments,
       );
-      const program = assignment.programSlug ? getProgramBySlug(assignment.programSlug) : null;
+      const _program = assignment.programSlug ? getProgramBySlug(assignment.programSlug) : null;
       const pct = memberProgramProgressPct({
         enrolledProgram: assignment.programSlug,
         curriculumVersion: assignment.curriculumVersion,

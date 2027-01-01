@@ -65,9 +65,3 @@ export function buildJobApplicationKanban<T extends JobApplicationKanbanItem>(ap
   );
 }
 
-export const JOB_APPLICATION_SOURCE_LABELS: Record<JobApplicationSource, string> = {
-  INDEED: 'Indeed',
-  LINKEDIN: 'LinkedIn',
-  DIRECT: 'Direct',
-  OTHER: 'Other',
-};

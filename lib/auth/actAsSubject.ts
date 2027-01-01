@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db/prisma';
+import { canSelfServeMemberAi } from '@/lib/auth/memberAiSelfServe';
 import { isAdmin, isAdminInOrg, isSuperAdmin } from '@/lib/auth/roles';
 import { createSupabaseServerClient } from '@/lib/auth/server';
 import { isStaffMfaEnforcementEnabled } from '@/lib/auth/mfaConfig';
@@ -76,6 +77,9 @@ export async function resolveActOnBehalf(
 ): Promise<ActOnBehalfResolution> {
   // Default: actor runs tool on themselves (legacy member path)
   if (!subjectMemberId || subjectMemberId === actorUserId) {
+    if (!(await canSelfServeMemberAi(actorUserId))) {
+      return { ok: false, status: 403, error: 'Member access required' };
+    }
     const actor = await prisma.user.findUnique({
       where: { id: actorUserId },
       select: { fullName: true },

@@ -8,20 +8,6 @@ import { resolveTrainingProgressAssignment } from '@/lib/member/trainingProgress
 import { deriveEnrollmentSignal, hasRecentCourseraActivity, type EnrollmentSignal } from './courseraEnrollmentEvidence';
 export type { EnrollmentSignal } from './courseraEnrollmentEvidence';
 
-/** Read-only account evidence for the enrollment pipeline. Durable assignments,
- * approval, provider/local learning evidence and enrollment receipts remain
- * separate facts. Receipt/update times never establish recent learner activity.
- */
-
-export const ENROLLMENT_SIGNAL_LABELS: Record<EnrollmentSignal, string> = {
-  not_approved: 'Not approved',
-  approved_not_started: 'Approved — no activity observed',
-  active: 'Active',
-  stalled: 'No recent activity',
-  activity_unknown: 'Activity date unknown',
-  completed: 'Completed',
-};
-
 export type EnrollmentPipelineRow = {
   memberId: string;
   memberName: string;

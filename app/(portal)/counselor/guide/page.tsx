@@ -71,7 +71,7 @@ export default async function CounselorGuidePage() {
   const allowed = (await isCounselor(user.id)) || (await isAdmin(user.id));
   if (!allowed) redirect('/dashboard');
 
-  const t = await getTranslations('counselor');
+  const _t = await getTranslations('counselor');
 
   const counselor = await prisma.counselor.findFirst({
     where: { userId: user.id, active: true },

@@ -97,14 +97,6 @@ export function calculateHealthStatus(input: HealthScoreInput): HealthStatus {
   return 'green';
 }
 
-export function getHealthColor(status: HealthStatus): string {
-  switch (status) {
-    case 'green': return '#16a34a';
-    case 'yellow': return '#d97706';
-    case 'red': return '#dc2626';
-  }
-}
-
 export function getHealthLabel(status: HealthStatus): string {
   switch (status) {
     case 'green': return 'Active';

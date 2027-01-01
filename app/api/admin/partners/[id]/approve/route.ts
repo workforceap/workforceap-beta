@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
 import { isAdmin } from '@/lib/auth/roles';
-import { prisma } from '@/lib/db/prisma';
 import { getResend } from '@/lib/email';
 import { sanitizeEmailSubjectLine } from '@/lib/email/escapeHtml';
 import { plainTextEmailHtml } from '@/lib/email/plainTextEmail';

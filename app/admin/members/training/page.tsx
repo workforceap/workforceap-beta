@@ -5,7 +5,7 @@ import { buildPageMetadataAsync } from '@/app/seo';
 import AdminTrainingDashboardTable from '@/components/admin/AdminTrainingDashboardTable';
 import PageHeader from '@/components/portal/PageHeader';
 import { getUser } from '@/lib/auth/server';
-import { resolveAdminPageTenant, withAdminPageScope, inheritUserOrg, inheritMemberOrg, inheritLeaderOrg, inheritInvitedByOrg } from '@/lib/tenant/adminPageScope';
+import { resolveAdminPageTenant } from '@/lib/tenant/adminPageScope';
 import { loadTrainingDashboardData } from '@/lib/admin/trainingDashboard';
 
 export async function generateMetadata(): Promise<Metadata> {

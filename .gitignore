@@ -14,7 +14,9 @@ tmp-smoke/
 .tmp-smoke/
 .gstack/
 .env*.local
-.claude/
+.claude/*
+!.claude/skills/
+!.claude/skills/**
 .venv-fonttools/
 coverage/
 !app/api/enrollment-agreements/coverage/
@@ -34,6 +36,9 @@ coverage/
 
 # Stray local-tool logs (Codex CLI, debugger dumps, npm-debug, etc.).
 *.log
+
+# TLC model-checker scratch (specs live in docs/formal/)
+docs/formal/**/states/
 
 # OS clutter
 .DS_Store
@@ -129,3 +134,6 @@ docs/knowledge-base/generated/
 
 # Local preview runtime state (npm run preview:local)
 .local-preview/
+
+# Local proof runtime state (npm run proof:env)
+.local-proof/

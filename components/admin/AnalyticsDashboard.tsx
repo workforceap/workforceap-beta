@@ -24,9 +24,6 @@ const WARNING = '#d97706';
 const DANGER = '#dc2626';
 const SURFACE = 'var(--surface-container-low)';
 const CARD_BG = 'var(--surface-container)';
-
-const PIE_COLORS = [ACCENT, SUCCESS, WARNING, DANGER];
-
 function StatCard({
   value,
   label,
