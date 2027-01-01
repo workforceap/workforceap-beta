@@ -34,6 +34,11 @@ vi.mock('next/server', () => {
   };
 });
 
+// The route is wrapped in withApiGuc; scripts/verify-high-risk-tenant-routes.cjs requires that wrapper.
+vi.mock('@/lib/db/withRequestGuc', () => ({
+  withApiGuc: (handler: unknown) => handler,
+}));
+
 vi.mock('@/lib/auth/server', () => ({
   resolveAuthGucContext: vi.fn(),
   getUser: h.getUser,
