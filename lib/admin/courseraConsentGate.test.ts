@@ -79,4 +79,15 @@ describe('nextCourseraEnrollmentApprovedForMerge', () => {
       true,
     );
   });
+
+  it('copies a duplicate approval onto an adult', () => {
+    assert.equal(
+      nextCourseraEnrollmentApprovedForMerge({
+        primaryApproved: false,
+        secondaryApproved: true,
+        profile: { isMinor: false, parentalConsentGiven: false },
+      }),
+      true,
+    );
+  });
 });
