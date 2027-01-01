@@ -88,6 +88,13 @@ describe('resolveActOnBehalf', () => {
     expect(result).toEqual({ ok: false, status: 403, error: 'Member access required' });
   });
 
+  it('lets a super admin run a member AI tool on themselves', async () => {
+    mocks.profileRole.mockResolvedValue('admin');
+    mocks.superAdmin.mockResolvedValue(true);
+    const result = await resolveActOnBehalf(ACTOR, undefined);
+    expect(result).toMatchObject({ ok: true, subjectUserId: ACTOR, isOnBehalf: false });
+  });
+
   it('returns 404 for a missing or deleted subject before checking authority', async () => {
     mocks.findUser.mockImplementation(async ({ where }: { where: { id: string } }) => (
       where.id === ACTOR ? { fullName: 'Staff Actor' } : null

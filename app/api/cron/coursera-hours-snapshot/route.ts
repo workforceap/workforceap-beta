@@ -33,6 +33,8 @@ async function handle(_request: Request) {
     await setCronRecordsProcessed(result.snapshotsWritten);
     // Nothing written although there were member readings to write is a failed
     // run, not a quiet one. Some but not all written is reported and stays 200.
+    // A program that could not be read also fails the run: its members have no
+    // reading for the day. Writes upsert per member, course and day, so a rerun is safe.
     const wroteNothing = result.readingsToWrite > 0 && result.snapshotsWritten === 0;
     const wroteSome = result.snapshotsWritten > 0 && result.snapshotsWritten < result.readingsToWrite;
     const failed = wroteNothing || result.programErrors > 0;

@@ -98,6 +98,7 @@ export const PORTAL_ALLOWLIST = new Set(['/coach']);
 
 const ROLE_GUARDS = new Set([
   'denyUnlessMemberAiSelfServe',
+  'denyUnlessMemberAiSelfServeOrAdmin',
   'resolveActOnBehalf',
   'isAdmin',
   'isAdminInOrg',

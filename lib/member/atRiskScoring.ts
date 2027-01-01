@@ -626,9 +626,9 @@ export async function persistAtRiskAlert(score: AtRiskScore, retryOnConflict = t
         },
       });
     } catch (error) {
-      // Concurrent writers can both miss the open alert. The partial unique
-      // index rejects the loser, which then takes the normal update path so a
-      // member-reported factor and its score floor survive the race.
+      // Concurrent writers can both miss the open alert. Once the one-open-alert
+      // index is applied it rejects the loser, which then takes the normal
+      // update path so a member-reported factor and its score floor survive.
       if (!retryOnConflict || !isUniqueViolation(error)) throw error;
       await persistAtRiskAlert(score, false);
     }

@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   rateLimit: vi.fn(),
 }));
 
-vi.mock('@/lib/auth/requireMemberAiAccess', () => ({ denyUnlessMemberAiSelfServe: async () => null }));
+vi.mock('@/lib/auth/requireMemberAiAccess', () => ({ denyUnlessMemberAiSelfServeOrAdmin: async () => null }));
 vi.mock('@/lib/auth/server', () => ({ getUser: mocks.getUser }));
 vi.mock('@/lib/rate-limit', () => ({ checkAIToolRateLimit: mocks.rateLimit }));
 

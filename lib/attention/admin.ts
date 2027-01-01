@@ -38,11 +38,14 @@ const loadAdminAttention = cache(async (scope: AdminPageTenantOk): Promise<Atten
     });
     const facts = await loadAttentionFacts(members.map((m) => m.id), now, db);
     const queue = buildAttentionQueue(facts, now);
-    // Queue rows stay capped at ADMIN_ATTENTION_ROSTER_CAP. Headline counts
-    // come from SQL so Active Students and at-risk stay correct past 3,000.
-    const headlines = await countAdminAttentionHeadlines(scope);
-    queue.totals.enrolled = headlines.enrolled;
-    queue.totals.byReason.risk_alert = headlines.atRisk;
+    // The queue is built from at most ADMIN_ATTENTION_ROSTER_CAP members. Below
+    // the cap its totals already cover everyone. At the cap, recount Active
+    // Students and at-risk over the whole roster with the same rules.
+    if (members.length >= ADMIN_ATTENTION_ROSTER_CAP) {
+      const headlines = await countAdminAttentionHeadlines(db);
+      queue.totals.enrolled = headlines.enrolled;
+      queue.totals.byReason.risk_alert = headlines.atRisk;
+    }
     return queue;
   });
 });

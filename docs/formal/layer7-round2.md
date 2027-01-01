@@ -1,7 +1,9 @@
 # Layer 7 round 2: concurrency and batch invariants
 
 Models of four pressure-test findings. The fixes from #3086 are in this tree. The
-check-then-act models describe the code before them.
+check-then-act models describe the code before them. The at-risk unique index
+ships in a follow-up migration; until it is applied, `AtRiskCheckThenAct` still
+describes production.
 
 Run the required property tests:
 

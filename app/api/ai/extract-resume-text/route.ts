@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/server';
-import { denyUnlessMemberAiSelfServe } from '@/lib/auth/requireMemberAiAccess';
+import { denyUnlessMemberAiSelfServeOrAdmin } from '@/lib/auth/requireMemberAiAccess';
 import { checkAIToolRateLimit } from '@/lib/rate-limit';
 import {
   prepareResumeUpload,
@@ -11,7 +11,8 @@ export async function POST(request: Request) {
   try {
     const user = await getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    const denied = await denyUnlessMemberAiSelfServe(user.id);
+    // Members upload here from the AI tools. Admins upload here from the Add Member wizard.
+    const denied = await denyUnlessMemberAiSelfServeOrAdmin(user.id);
     if (denied) return denied;
   
     const { success } = await checkAIToolRateLimit(user.id);

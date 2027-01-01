@@ -22,11 +22,11 @@ The hub at `app/(portal)/dashboard/ai-tools/page.tsx` requires `getUser()`. Sign
 
 Most generative routes (`cover-letter`, `resume-rewriter`, `gap-analyzer`, and siblings) call `getUser()`, then `resolveActOnBehalf(user.id, subjectMemberId)` in `lib/auth/actAsSubject.ts`.
 
-Self-serve: if `subjectMemberId` is missing or equal to the actor, the helper returns the actor as subject. It loads `fullName` only. It returns 403 unless the actor's effective role is `member`.
+Self-serve: if `subjectMemberId` is missing or equal to the actor, the helper returns the actor as subject. It loads `fullName` only. It returns 403 unless the actor's effective role is `member` or the actor is a super admin, who may also open the member dashboard.
 
 On-behalf: staff MFA first when enforcement is on, then super admin, org admin in the subject's org, or an assigned counselor. Anyone else gets 403.
 
-Sibling routes such as `skill-mapper`, `export-pdf`, `extract-resume-text`, `extract-resume-skills`, `interview-voice`, `interview/start`, and `job-tailor` call `denyUnlessMemberAiSelfServe` after `getUser()`.
+Sibling routes such as `skill-mapper`, `export-pdf`, `extract-resume-text`, `extract-resume-skills`, `interview-voice`, `interview/start`, and `job-tailor` call `denyUnlessMemberAiSelfServe` after `getUser()`. `extract-resume-text` also admits admins, because the admin Add Member wizard uploads a resume through it.
 
 Rate limits apply per actor. Results go through `saveAIToolResult` against the resolved subject.
 

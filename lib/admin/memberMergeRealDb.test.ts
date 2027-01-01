@@ -83,7 +83,8 @@ function merge(fixture: Fixture) {
   );
 }
 
-// The contract database is built with `db push`, which cannot create a partial index.
+// The one-open-alert index ships in a follow-up migration. Create it here to
+// prove this code is ready for it.
 const ensureOpenAlertIndex = () => prisma.$executeRawUnsafe(
   `CREATE UNIQUE INDEX IF NOT EXISTS "at_risk_alerts_one_open_per_user_idx" ON "at_risk_alerts" ("user_id") WHERE status = 'open'`,
 );
