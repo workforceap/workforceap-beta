@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import { reportingRedirectHref } from '@/lib/admin/reportingHub';
 import {
   resolvePortalRoleCredentials,
   validateDedicatedPortalCredentials,
@@ -66,6 +65,7 @@ import {
   normalizePortalAuditMode,
   validatePortalAuditTarget,
 } from '../scripts/lib/portal-audit-target.mjs';
+import { REPORTING_REDIRECTS, reportingRedirectHref, type ReportingLegacyPath } from '@/lib/admin/reportingHub';
 
 const roles = ['member', 'admin', 'employer', 'partner', 'counselor'];
 
@@ -1744,6 +1744,29 @@ describe('read-only portal action contracts', () => {
         origin,
       ),
     ).toBe(false);
+  });
+
+  it('pins every reporting-hub alias to the URL the app redirects to', () => {
+    // Source of truth: each legacy page calls reportingRedirectHref(path, sp).
+    // Since UI-19 every tab (Overview included) carries ?tab=, and the audit
+    // compares the query exactly, so a bare /admin/reporting target can never
+    // match the committed URL (portal smoke: analytics/metrics rows).
+    const origin = 'https://portal.test';
+    for (const path of Object.keys(REPORTING_REDIRECTS) as ReportingLegacyPath[]) {
+      const live = reportingRedirectHref(path);
+      expect(REDIRECT_ONLY_PATHS.admin, path).toContainEqual({
+        path,
+        target: live,
+        reason: 'consolidated_experience',
+      });
+      const entry = REDIRECT_ONLY_PATHS.admin.find((candidate) => candidate.path === path)!;
+      expect(redirectTargetMatches(`${origin}${live}`, entry.target, origin), path).toBe(true);
+      const page = readFileSync(join(process.cwd(), 'app', ...path.slice(1).split('/'), 'page.tsx'), 'utf8');
+      expect(page, path).toMatch(new RegExp(`redirect\\(reportingRedirectHref\\('${path}', \\w+\\)\\)`));
+    }
+    // The exact compare still rejects a missing or different tab.
+    expect(redirectTargetMatches(`${origin}/admin/reporting`, reportingRedirectHref('/admin/analytics'), origin)).toBe(false);
+    expect(redirectTargetMatches(`${origin}/admin/reporting?tab=outcomes`, reportingRedirectHref('/admin/metrics'), origin)).toBe(false);
   });
 
   it('expects the training and Coursera stubs to land on My Program, where they redirect', () => {

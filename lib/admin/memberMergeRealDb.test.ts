@@ -23,8 +23,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
+import { LEGACY_CURRICULUM_VERSION } from '../content/programCurriculumManifest';
 import { prisma } from '../db/prisma';
 import { escalateToCounselor } from '../member/counselorEscalation';
+import { upsertEquivalentCourseEnrollment } from '../member/courseEnrollmentAssignment';
+
+import type { Prisma } from '@prisma/client';
+import { courseraApprovalBlockedByConsent } from '@/lib/admin/courseraConsentGate';
+import { saveEligibilityScreening } from '@/lib/apply/saveEligibilityScreening';
+import { persistGuardianConsent } from '@/lib/consent/guardianConsentPersistence';
+import { isMemberWioaVerified } from '@/lib/platform/trainingEnrollmentGate';
+import { consumeTokenizedLink } from '@/lib/tokenizedLink';
+import { lockEligibilityMember } from '@/lib/wioa/eligibilityForm';
+import { loadLastWioaStaffDecision, recordWioaReviewSnapshot } from '@/lib/wioa/reviewSnapshot';
 
 import { buildMergePreview, executeMemberMerge } from './memberMerge';
 
@@ -422,6 +433,78 @@ test('a merge that would strand a placement is refused, not guessed', async (t) 
   assert.equal(await prisma.placedOutcome.count({ where: { userId: fixture.secondaryId } }), 1);
 });
 
+test('a merge cannot pass a staff role through the duplicate profile', async (t) => {
+  const fixture = await makeFixture();
+  t.after(() => cleanup(fixture));
+  const { primaryId, secondaryId } = fixture;
+  const preview = () => prisma.$transaction((tx) => buildMergePreview(tx, primaryId, secondaryId));
+  const profile = await prisma.profile.create({ data: { userId: secondaryId } });
+  assert.deepEqual((await preview()).conflicts, []);
+
+  const original = await prisma.profile.update({ where: { id: profile.id }, data: { role: 'super_admin' } });
+  assert.ok((await preview()).conflicts.some(({ field }) => field === 'profile.role'));
+  await assert.rejects(merge(fixture), /profile role/i);
+  assert.deepEqual(await prisma.profile.findUnique({ where: { id: profile.id } }), original);
+  assert.equal(await prisma.profile.findUnique({ where: { userId: primaryId } }), null);
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: secondaryId } })).deletedAt, null);
+});
+
+test('a regular learner profile still follows the surviving account', async (t) => {
+  const fixture = await makeFixture();
+  t.after(() => cleanup(fixture));
+  const { primaryId, secondaryId } = fixture;
+  const profile = await prisma.profile.create({ data: { userId: secondaryId } });
+  await merge(fixture);
+  const moved = await prisma.profile.findUniqueOrThrow({ where: { id: profile.id } });
+  assert.equal(moved.userId, primaryId);
+  assert.equal(moved.role, 'member');
+});
+
+test('a merge preserves access to lab work and signed packets added after preview', async (t) => {
+  const fixture = await makeFixture();
+  const { primaryId, secondaryId, organizationId } = fixture;
+  const packetNumber = randomUUID();
+  t.after(async () => {
+    // The packet restricts deletion of its original signer.
+    await prisma.trainingBillingPacket.deleteMany({ where: { organizationId, packetNumber } });
+    await cleanup(fixture);
+  });
+  const preview = () => prisma.$transaction((tx) => buildMergePreview(tx, primaryId, secondaryId));
+  const owner = { organizationId, userId: secondaryId, programSlug: 'it-support-google' };
+  const enrollment = await upsertEquivalentCourseEnrollment(prisma, {
+    userId: secondaryId,
+    programSlug: owner.programSlug,
+    create: { organizationId, curriculumVersion: LEGACY_CURRICULUM_VERSION },
+    update: {},
+  });
+  assert.deepEqual((await preview()).conflicts, []);
+
+  const draft = await prisma.memberLabDraft.create({
+    data: {
+      ...owner, enrollmentId: enrollment.id, curriculumVersion: enrollment.curriculumVersion,
+      labId: 'lab-1', contentVersion: '1', revision: 1, answers: { step: 'saved' },
+    },
+  });
+  const packet = await prisma.trainingBillingPacket.create({
+    data: {
+      organizationId, memberId: secondaryId, programSlug: owner.programSlug,
+      packetNumber, invoiceDate: new Date(), billToName: 'Test board',
+      lineItems: [], totalAmount: 100, coverLetterBody: 'Test packet',
+      signerName: 'Original signer', signerTitle: 'Director', signedAt: new Date(), signedById: primaryId,
+    },
+  });
+
+  await assert.rejects(merge(fixture), /Merge blocked by/);
+  const fields = (await preview()).conflicts.map(({ field }) => field);
+  assert.ok(fields.includes('memberLabDraft.userId'));
+  assert.ok(fields.includes('trainingBillingPacket.memberId'));
+  const member = await prisma.user.findUniqueOrThrow({ where: { id: secondaryId } });
+  assert.equal(member.deletedAt, null);
+  assert.equal((await prisma.courseEnrollment.findUniqueOrThrow({ where: { id: enrollment.id } })).userId, secondaryId);
+  assert.deepEqual(await prisma.memberLabDraft.findUnique({ where: { id: draft.id } }), draft);
+  assert.deepEqual(await prisma.trainingBillingPacket.findUnique({ where: { id: packet.id } }), packet);
+});
+
 test('the preview discloses what the merge does to the points total and level', async (t) => {
   const fixture = await makeFixture();
   t.after(() => cleanup(fixture));
@@ -470,5 +553,341 @@ test('two members with no points at all get no memberPoints row invented', async
     'a 0 -> 0 change is not a change',
   );
 });
+
+function previewMerge({ primaryId, secondaryId }: Fixture) {
+  return prisma.$transaction((tx) => buildMergePreview(tx, primaryId, secondaryId));
+}
+
+test('a minor without consent does not inherit approval or its audit fields', async (t) => {
+  const fixture = await makeFixture();
+  t.after(() => cleanup(fixture));
+  const { primaryId, secondaryId } = fixture;
+  await prisma.profile.create({ data: { userId: primaryId, isMinor: true, parentalConsentGiven: false } });
+  await prisma.user.update({
+    where: { id: secondaryId },
+    data: {
+      courseraEnrollmentApproved: true, courseraEnrollmentApprovedAt: new Date(),
+      courseraEnrollmentApprovedById: primaryId,
+    },
+  });
+  const preview = await previewMerge(fixture);
+  const result = await merge(fixture);
+  const survivor = await prisma.user.findUniqueOrThrow({ where: { id: primaryId } });
+  assert.equal(survivor.courseraEnrollmentApproved, false);
+  assert.equal(survivor.courseraEnrollmentApprovedAt, null);
+  assert.equal(survivor.courseraEnrollmentApprovedById, null);
+  for (const fields of [preview.scalarFieldsToMerge, result.mergedFields]) {
+    assert.ok(!fields.some((field) => field.startsWith('courseraEnrollmentApproved')));
+  }
+});
+
+async function waitForMergeLock(tx: Prisma.TransactionClient, pattern: string) {
+  // Refresh pg_stat_activity inside this transaction. Only release after seeing our own waiter.
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    await tx.$executeRaw`SELECT pg_stat_clear_snapshot()`;
+    const [state] = await tx.$queryRaw<Array<{ waiting: boolean }>>`
+      SELECT EXISTS (
+        SELECT 1 FROM pg_stat_activity
+        WHERE wait_event_type = 'Lock' AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+          AND query ILIKE ${pattern}
+      ) AS waiting`;
+    if (state.waiting) return;
+    assert.ok(Date.now() < deadline, `merge did not block on ${pattern}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+test('a refusal committed while merge waits wins, together with the locked contact and consent data', async (t) => {
+  const fixture = await makeFixture();
+  t.after(() => cleanup(fixture));
+  const { primaryId, secondaryId } = fixture;
+  const decision = {
+    wioaReviewStatus: 'not_eligible', wioaReviewedAt: new Date('2026-12-20T00:00:00Z'),
+    wioaReviewedByUserId: primaryId, wioaReviewNotes: 'Staff refused',
+  };
+  const changedEmail = `changed-${secondaryId}@example.invalid`;
+  await prisma.user.update({ where: { id: secondaryId }, data: {
+    wioaReviewStatus: 'verified', wioaReviewedAt: new Date('2026-12-01T00:00:00Z'),
+    phone: '555-0100', courseraEnrollmentApproved: true,
+  } });
+  await prisma.profile.create({ data: { userId: primaryId, isMinor: true, parentalConsentGiven: true } });
+
+  let pending: ReturnType<typeof merge> | undefined;
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id IN (${primaryId}, ${secondaryId}) ORDER BY id FOR UPDATE`;
+      pending = merge(fixture);
+      await waitForMergeLock(tx, '%merge_user%FOR UPDATE%');
+      await tx.user.update({ where: { id: primaryId }, data: { ...decision, phone: '555-0199' } });
+      await tx.user.update({ where: { id: secondaryId }, data: { email: changedEmail } });
+      await tx.profile.update({ where: { userId: primaryId }, data: { parentalConsentGiven: false } });
+    });
+  } finally {
+    await pending;
+  }
+  const survivor = await prisma.user.findUniqueOrThrow({ where: { id: primaryId } });
+  assert.equal(survivor.wioaReviewStatus, decision.wioaReviewStatus);
+  assert.deepEqual(survivor.wioaReviewedAt, decision.wioaReviewedAt);
+  assert.equal(survivor.wioaReviewedByUserId, decision.wioaReviewedByUserId);
+  assert.equal(survivor.wioaReviewNotes, decision.wioaReviewNotes);
+  assert.equal(survivor.phone, '555-0199');
+  assert.equal(survivor.courseraEnrollmentApproved, false);
+  const archived = await prisma.user.findUniqueOrThrow({ where: { id: secondaryId } });
+  assert.equal(archived.email, `${changedEmail}.merged-${secondaryId}`);
+  const log = await prisma.workflowDiagnostic.findFirstOrThrow({ where: { actorUserId: primaryId, workflow: 'member_merge' } });
+  assert.equal((log.metadata as { secondaryEmail: string }).secondaryEmail, changedEmail);
+});
+
+test('a newer not_eligible beats older verified through the WIOA seat gate', async (t) => {
+  const fixture = await makeFixture();
+  const { primaryId, secondaryId, organizationId } = fixture;
+  t.after(async () => {
+    await prisma.wioaReviewSnapshot.deleteMany({ where: { organizationId, userId: { in: [primaryId, secondaryId] } } });
+    await cleanup(fixture);
+  });
+  const reviewedAt = new Date('2026-12-15T00:00:00Z');
+  await prisma.user.update({ where: { id: primaryId }, data: {
+    wioaReviewStatus: 'verified', wioaReviewedAt: new Date('2026-11-01T00:00:00Z'),
+    wioaReviewedByUserId: secondaryId, wioaReviewNotes: 'Earlier approval',
+  } });
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({ where: { id: secondaryId }, data: {
+      wioaReviewStatus: 'not_eligible', wioaReviewedAt: reviewedAt,
+      wioaReviewedByUserId: primaryId, wioaReviewNotes: 'No longer eligible',
+    } });
+    await recordWioaReviewSnapshot({
+      organizationId, userId: secondaryId, source: 'wioa_review', decision: 'not_eligible',
+      notes: 'No longer eligible', actorUserId: primaryId,
+    }, tx);
+  });
+  const preview = await previewMerge(fixture);
+  const result = await merge(fixture);
+  const survivor = await prisma.user.findUniqueOrThrow({ where: { id: primaryId } });
+  const lastStaffDecision = await loadLastWioaStaffDecision(prisma, primaryId, organizationId);
+  assert.deepEqual(isMemberWioaVerified({ ...survivor, lastStaffDecision }), { ok: false, code: 'WIOA_NOT_ELIGIBLE' });
+  assert.equal(lastStaffDecision, 'not_eligible');
+  assert.equal(survivor.wioaReviewStatus, 'not_eligible');
+  assert.deepEqual(survivor.wioaReviewedAt, reviewedAt);
+  assert.equal(survivor.wioaReviewedByUserId, primaryId);
+  assert.equal(survivor.wioaReviewNotes, 'No longer eligible');
+  for (const field of ['wioaReviewStatus', 'wioaReviewedAt', 'wioaReviewedByUserId', 'wioaReviewNotes']) {
+    assert.ok(preview.scalarFieldsToMerge.includes(field) && result.mergedFields.includes(field), field);
+  }
+});
+
+for (const field of ['subgroupLeader.userId', 'subgroup.leaderId', 'chapter.leaderId']) {
+  test(`preview and execution refuse a duplicate holding ${field}`, async (t) => {
+    const fixture = await makeFixture();
+    const { primaryId, secondaryId, organizationId } = fixture;
+    const id = randomUUID();
+    t.after(async () => {
+      await prisma.chapter.deleteMany({ where: { id, organizationId } });
+      await cleanup(fixture);
+    });
+    if (field === 'chapter.leaderId') {
+      await prisma.chapter.create({ data: { id, organizationId, name: 'Chapter', slug: id, leaderId: secondaryId } });
+    } else {
+      await prisma.subgroup.create({ data: {
+        id, name: 'Group', type: 'manager', createdBy: primaryId,
+        leaderId: field === 'subgroup.leaderId' ? secondaryId : primaryId,
+      } });
+      if (field === 'subgroupLeader.userId') {
+        await prisma.subgroupLeader.create({ data: { subgroupId: id, userId: secondaryId } });
+      }
+    }
+    const preview = await previewMerge(fixture);
+    const reason = field === 'chapter.leaderId' ? /chapter/i : /subgroup/i;
+    await assert.rejects(merge(fixture), reason);
+    assert.deepEqual(preview.conflicts.map((conflict) => conflict.field), [field]);
+    assert.match(preview.conflicts[0].message, reason);
+    assert.ok(!preview.relationsToRepoint.some((rel) => `${rel.model}.${rel.field}` === field));
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: secondaryId } })).deletedAt, null);
+    if (field === 'chapter.leaderId') {
+      assert.equal((await prisma.chapter.findUniqueOrThrow({ where: { id } })).leaderId, secondaryId);
+    } else if (field === 'subgroup.leaderId') {
+      assert.equal((await prisma.subgroup.findUniqueOrThrow({ where: { id } })).leaderId, secondaryId);
+    } else {
+      assert.equal((await prisma.subgroupLeader.findFirstOrThrow({ where: { subgroupId: id } })).userId, secondaryId);
+    }
+  });
+}
+
+const reviewFields = {
+  wioaReviewStatus: true, wioaReviewedAt: true, wioaReviewedByUserId: true, wioaReviewNotes: true,
+} as const;
+
+async function mergeAfterScreening(queued: 'primary' | 'secondary', decision: 'not_eligible' | 'verified' | null) {
+  const fixture = await makeFixture();
+  const { organizationId, primaryId, secondaryId } = fixture;
+  const queuedId = queued === 'primary' ? primaryId : secondaryId;
+  const approvedId = queued === 'primary' ? secondaryId : primaryId;
+  const approval = {
+    wioaReviewStatus: 'verified', wioaReviewedAt: new Date('2026-11-01'),
+    wioaReviewedByUserId: primaryId, wioaReviewNotes: 'Earlier approval',
+  };
+  const pending = {
+    wioaReviewStatus: 'pending', wioaReviewedAt: null, wioaReviewedByUserId: null, wioaReviewNotes: null,
+  };
+  try {
+    await prisma.user.update({ where: { id: approvedId }, data: approval });
+    await prisma.user.update({ where: { id: queuedId }, data: pending });
+    const subject = {
+      organizationId, userId: queuedId, memberEmailSnapshot: 'merge@example.invalid',
+      memberNameSnapshot: 'Merge', source: 'wioa_review', eligibilitySnapshot: {},
+    };
+    // The new screening is not a staff decision, nor is an application decision.
+    await prisma.wioaReviewSnapshot.createMany({ data: [
+      ...(decision ? [{ ...subject, decision, createdAt: new Date('2026-12-20') }] : []),
+      { ...subject, decision: 'pending', createdAt: new Date('2026-12-22') },
+      { ...subject, source: 'application_decision', decision: 'verified', createdAt: new Date('2026-12-23') },
+    ] });
+    const preview = await previewMerge(fixture);
+    const result = await merge(fixture);
+    const live = await prisma.user.findUniqueOrThrow({ where: { id: primaryId }, select: reviewFields });
+    const lastStaffDecision = await loadLastWioaStaffDecision(prisma, primaryId, organizationId);
+    const gate = isMemberWioaVerified({ ...live, lastStaffDecision });
+    assert.deepEqual(gate, decision === null ? { ok: true } : {
+      ok: false, code: decision === 'not_eligible' ? 'WIOA_NOT_ELIGIBLE' : 'WIOA_PENDING',
+    });
+    assert.equal(lastStaffDecision, decision);
+    assert.deepEqual(live, decision === null ? approval : pending);
+    const changes = (queued === 'secondary') === (decision !== null);
+    for (const key of Object.keys(reviewFields)) {
+      assert.equal(preview.scalarFieldsToMerge.includes(key), changes, `preview: ${key}`);
+      assert.equal(result.mergedFields.includes(key), changes, `execution: ${key}`);
+    }
+  } finally {
+    await prisma.wioaReviewSnapshot.deleteMany({ where: { organizationId } });
+    await cleanup(fixture);
+  }
+}
+
+for (const queued of ['primary', 'secondary'] as const) {
+  test(`WIOA resubmission on ${queued} after a refusal blocks an older approval`, async () => {
+    await mergeAfterScreening(queued, 'not_eligible');
+  });
+}
+
+test('WIOA resubmission after approval stays pending, unlike a queue with no staff decision', async () => {
+  await mergeAfterScreening('primary', null);
+  await mergeAfterScreening('secondary', 'verified');
+});
+
+test('a duplicate minor still needs consent on an existing profile; two adults do not', async () => {
+  for (const isMinor of [false, true]) {
+    const fixture = await makeFixture();
+    const { primaryId, secondaryId } = fixture;
+    try {
+      await prisma.profile.createMany({ data: [{ userId: primaryId }, { userId: secondaryId, isMinor }] });
+      await prisma.user.update({ where: { id: secondaryId }, data: { courseraEnrollmentApproved: true } });
+      const preview = await previewMerge(fixture);
+      const result = await merge(fixture);
+      const survivor = await prisma.user.findUniqueOrThrow({
+        where: { id: primaryId }, select: { courseraEnrollmentApproved: true, profile: true },
+      });
+      assert.deepEqual({
+        minor: survivor.profile?.isMinor,
+        blocked: courseraApprovalBlockedByConsent(survivor.profile),
+        approved: survivor.courseraEnrollmentApproved,
+        preview: preview.scalarFieldsToMerge.includes('courseraEnrollmentApproved'),
+        merged: result.mergedFields.includes('courseraEnrollmentApproved'),
+      }, { minor: isMinor, blocked: isMinor, approved: !isMinor, preview: !isMinor, merged: !isMinor });
+    } finally {
+      await cleanup(fixture);
+    }
+  }
+});
+
+// Start the real merge only once the writer owns its link, then make it wait before the member write.
+async function raceLinkWriter<T>(
+  fixture: Fixture,
+  claim: (tx: Prisma.TransactionClient) => Promise<void>,
+  write: (tx: Prisma.TransactionClient) => Promise<T>,
+) {
+  let merging: Promise<PromiseSettledResult<unknown>[]> | undefined;
+  const submission = prisma.$transaction(async (tx) => {
+    await claim(tx);
+    merging = Promise.allSettled([merge(fixture)]);
+    await waitForMergeLock(tx, '%tokenized_link%');
+    return write(tx);
+  });
+  // Either session can be the deadlock victim. Observe both before tearing down the fixture.
+  const [submitted] = await Promise.allSettled([submission]);
+  const [merged] = (await merging) ?? [];
+  if (submitted.status === 'rejected') throw submitted.reason;
+  assert.ok(merged);
+  if (merged.status === 'rejected') throw merged.reason;
+  return submitted.value;
+}
+
+test('a bound eligibility submission and merge preserve the new pending review', async (t) => {
+  const fixture = await makeFixture();
+  const { primaryId, secondaryId, organizationId } = fixture;
+  const token = randomUUID();
+  t.after(async () => {
+    await prisma.tokenizedLink.deleteMany({ where: { token } });
+    await prisma.applyEligibilityScreening.deleteMany({ where: { organizationId } });
+    await cleanup(fixture);
+  });
+  await prisma.user.update({ where: { id: secondaryId }, data: {
+    wioaReviewStatus: 'verified', wioaReviewedAt: new Date('2026-11-01'),
+    wioaReviewNotes: 'Prior screening', wioaReviewedByUserId: primaryId,
+  } });
+  const expected = await prisma.tokenizedLink.create({ data: {
+    token, subjectUserId: secondaryId, type: 'eligibility_questionnaire', createdById: primaryId,
+    orgId: organizationId, expiresAt: new Date(Date.now() + 60_000),
+  } });
+  await raceLinkWriter(fixture, async (tx) => {
+    assert.ok(await consumeTokenizedLink(expected.id, { tx, expected }));
+  }, async (tx) => {
+    const member = await lockEligibilityMember(tx, secondaryId, organizationId);
+    assert.ok(await saveEligibilityScreening(tx, {
+      userId: secondaryId, organizationId: member.organizationId,
+      answers: { q1: 'yes', q2: 'no', q3: 'no' }, qualifies: true, yesCount: 1,
+    }));
+  });
+  const link = await prisma.tokenizedLink.findUniqueOrThrow({ where: { token } });
+  assert.equal(link.subjectUserId, primaryId);
+  assert.ok(link.consumedAt);
+  assert.deepEqual(await prisma.user.findUniqueOrThrow({ where: { id: primaryId }, select: reviewFields }), {
+    wioaReviewStatus: 'pending', wioaReviewedAt: null, wioaReviewNotes: null, wioaReviewedByUserId: null,
+  });
+});
+
+for (const profileState of ['existing', 'missing']) {
+  test(`guardian submission and merge finish without deadlocking with duplicate profile ${profileState}`, async (t) => {
+    const fixture = await makeFixture();
+    const { primaryId, secondaryId, organizationId } = fixture;
+    const token = randomUUID();
+    t.after(async () => {
+      await prisma.tokenizedLink.deleteMany({ where: { token } });
+      await cleanup(fixture);
+    });
+    await prisma.profile.create({ data: { userId: primaryId } });
+    if (profileState === 'existing') {
+      await prisma.profile.create({ data: { userId: secondaryId, isMinor: true } });
+    }
+    await prisma.tokenizedLink.create({ data: {
+      token, subjectUserId: secondaryId, type: 'guardian_consent', createdById: primaryId,
+      orgId: organizationId, expiresAt: new Date(Date.now() + 60_000),
+    } });
+    const submit = <T>(write: (tx: Prisma.TransactionClient) => Promise<T>) =>
+      raceLinkWriter(fixture, async (tx) => {
+        await tx.$queryRaw`SELECT id FROM tokenized_link WHERE token = ${token} FOR UPDATE`;
+      }, write);
+    const consent = await persistGuardianConsent({ $transaction: submit as typeof prisma.$transaction }, {
+      token, guardianName: 'Guardian', guardianEmail: 'guardian@example.invalid', guardianPhone: null,
+    });
+    assert.equal(consent.ok, true);
+    const link = await prisma.tokenizedLink.findUniqueOrThrow({ where: { token } });
+    const profile = await prisma.profile.findUniqueOrThrow({ where: { userId: primaryId } });
+    assert.equal(link.subjectUserId, primaryId);
+    assert.ok(link.consumedAt);
+    assert.equal(profile.isMinor, true);
+    assert.equal(profile.parentalConsentGiven, true);
+    assert.deepEqual(profile.parentalConsentDate, link.consumedAt);
+  });
+}
 
 test.after(() => prisma.$disconnect());

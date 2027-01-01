@@ -701,4 +701,16 @@ assertContains(
   'admin assessment reset refuses cross-tenant org admins before clearing official scores',
 );
 
+assertMatches(
+  'app/api/admin/onet/sync/route.ts',
+  /export\s+const\s+POST\s*=\s*withApiGuc\(/,
+  'admin onet sync runs inside withApiGuc',
+);
+
+assertMatches(
+  'app/api/admin/email-crons/[id]/template-preview/route.ts',
+  /export\s+const\s+GET\s*=\s*withApiGuc\(/,
+  'admin email cron template preview runs inside withApiGuc',
+);
+
 console.log('[verify-high-risk-tenant-routes] OK — tenant route and shared-view checks verified');

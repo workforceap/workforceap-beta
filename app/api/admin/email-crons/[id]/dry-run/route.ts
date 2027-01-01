@@ -4,6 +4,7 @@ import { requireAdmin, isSuperAdmin } from '@/lib/auth/roles';
 import { CRON_REGISTRY } from '@/lib/admin/cronRegistry';
 import { MEMBER_ONLY_WHERE } from '@/lib/admin/memberOnlyWhere';
 import { prisma } from '@/lib/db/prisma';
+import { PARTNER_DIGEST_NOTIFY_OR } from '@/lib/partner/partnerDigestFilter';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
 import { buildWeeklyRecapEmailSummary } from '@/lib/recap/buildWeeklyRecapEmailSummary';
 import {
@@ -211,11 +212,11 @@ async function simulateCron(id: string, orgId: string | null): Promise<DryRunRes
     }
 
     case 'partner-outcome-digest': {
-      const partners = await prisma.$transaction((tx) => tx.partner.findMany({ where: { ...orgFilter, active: true, notifyOnEnrollment: true }, select: { name: true, contactEmail: true }, take: 1 }));
+      const partners = await prisma.$transaction((tx) => tx.partner.findMany({ where: { ...orgFilter, active: true, OR: PARTNER_DIGEST_NOTIFY_OR }, select: { name: true, contactEmail: true }, take: 1 }));
       const sample = partners[0] ?? null;
       const body = partnerWeeklyDigestHtml({ partnerName: sample?.name ?? 'Workforce Solutions', weekLabel: 'May 5–9, 2026', stageLines: ['3 Applied', '2 In Training', '1 Placed'], successLines: ['Maria S. — IT Support Certificate earned'] });
       const html = brandedEmailLayout({ title: 'Your Weekly Partner Digest', bodyHtml: body, ctaText: 'View Partner Portal', ctaUrl: '/partner' });
-      const totalCount = await prisma.$transaction((tx) => tx.partner.count({ where: { ...orgFilter, active: true, notifyOnEnrollment: true, contactEmail: { not: null } } }));
+      const totalCount = await prisma.$transaction((tx) => tx.partner.count({ where: { ...orgFilter, active: true, OR: PARTNER_DIGEST_NOTIFY_OR, contactEmail: { not: null } } }));
       return {
         cronId: id, cronName: cron.name,
         recipientCount: totalCount,

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getUser } from '@/lib/auth/server';
 import { isAdmin } from '@/lib/auth/roles';
+import { resolveEffectiveRole } from '@/lib/auth/roleAccess';
 import { prisma } from '@/lib/db/prisma';
 import { withTenantScope, counselorInOrg, assertSameTenant } from '@/lib/tenant/withTenantScope';
 import { getActorOrganizationId } from '@/lib/tenant/organization';
@@ -86,10 +87,33 @@ const createBody = z.object({
   const targetUser = await withTenantScope(orgId, (db) =>
     db.user.findUnique({
       where: { id: userId },
-      select: { id: true },
+      select: {
+        id: true,
+        profile: { select: { role: true } },
+        userRoles: { select: { role: { select: { name: true } } } },
+      },
     }),
   );
   if (!targetUser) return NextResponse.json({ error: 'User not found' }, { status: 404 });
+
+  // profiles.role is the only store for super_admin (syncManagedUserRoles never
+  // writes that name). Overwriting it to counselor is the lock-out invite-accept
+  // already refuses. PATCH /api/admin/users/[id] is the role-change path.
+  const targetRole = resolveEffectiveRole({
+    deletedAt: null,
+    profileRole: targetUser.profile?.role,
+    userRoleNames: targetUser.userRoles.map((entry) => entry.role.name),
+  }).role;
+  if (targetRole !== 'member') {
+    return NextResponse.json(
+      {
+        error:
+          'This account already has a staff role. Change it from user management instead.',
+        code: 'ALREADY_PRIVILEGED',
+      },
+      { status: 403 },
+    );
+  }
 
   // Resolve affiliation: default to wap_staff if not provided
   const resolvedAffiliation = affiliation ?? (partnerId ? 'partner' : 'wap_staff');

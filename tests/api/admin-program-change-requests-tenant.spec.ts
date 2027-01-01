@@ -6,7 +6,8 @@
  * and Coursera spend flag. Pin current empty-org GET behavior (`{ requests: [] }`)
  * rather than "fixing" it to 500.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MINOR_CONSENT_REQUIRED_MESSAGE } from '@/lib/admin/courseraConsentGate';
 
 const h = vi.hoisted(() => ({
   getUser: vi.fn(),
@@ -17,6 +18,7 @@ const h = vi.hoisted(() => ({
   findFirst: vi.fn(),
   findUnique: vi.fn(),
   updateMany: vi.fn(),
+  queryRaw: vi.fn(),
   userUpdate: vi.fn(),
   userFindUnique: vi.fn(),
   enrollmentUpdateMany: vi.fn(),
@@ -51,6 +53,7 @@ vi.mock('@/lib/db/prisma', () => ({
     $transaction: vi.fn(async (arg: unknown) => {
       if (typeof arg === 'function') {
         return (arg as (tx: unknown) => unknown)({
+          $queryRaw: h.queryRaw,
           programChangeRequest: {
             findMany: h.findMany,
             findFirst: h.findFirst,
@@ -205,6 +208,8 @@ describe('GET /api/admin/program-change-requests', () => {
 });
 
 describe('PATCH /api/admin/program-change-requests/[id]', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   beforeEach(() => {
     vi.clearAllMocks();
     h.getUser.mockResolvedValue({ id: ADMIN_ID });
@@ -213,9 +218,10 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
     h.getActorOrganizationId.mockResolvedValue(ORG_ID);
     h.migrationPending.mockReturnValue(false);
     h.findFirst.mockResolvedValue(pendingRequest);
+    h.queryRaw.mockResolvedValue([{ id: MEMBER_ID }]);
     h.updateMany.mockResolvedValue({ count: 1 });
     h.userUpdate.mockResolvedValue({ id: MEMBER_ID });
-    h.userFindUnique.mockResolvedValue({ organizationId: ORG_ID });
+    h.userFindUnique.mockResolvedValue({ profile: null });
     h.enrollmentUpdateMany.mockResolvedValue({ count: 1 });
     h.upsertEnrollment.mockResolvedValue({ id: 'enroll-1' });
     h.findUnique.mockResolvedValue(reviewedRequest);
@@ -269,7 +275,7 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
     expect(res.status).toBe(404);
     expect(h.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: REQUEST_ID, user: { organizationId: ORG_ID } },
+        where: { id: REQUEST_ID, user: { organizationId: ORG_ID, deletedAt: null } },
       }),
     );
     expect(h.updateMany).not.toHaveBeenCalled();
@@ -297,19 +303,144 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
     expect(h.userUpdate).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])('leaves the request pending until guardian consent is recorded (super admin: %s)', async (superAdmin) => {
+    h.isSuperAdmin.mockResolvedValue(superAdmin);
+    h.userFindUnique.mockResolvedValue({
+      profile: { isMinor: true, parentalConsentGiven: false },
+    });
+
+    const blocked = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toEqual({ error: MINOR_CONSENT_REQUIRED_MESSAGE });
+    expect(h.userFindUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: MEMBER_ID, organizationId: ORG_ID, deletedAt: null },
+      select: expect.objectContaining({
+        profile: { select: { isMinor: true, parentalConsentGiven: true } },
+      }),
+    }));
+    expect(h.updateMany).not.toHaveBeenCalled();
+    expect(h.userUpdate).not.toHaveBeenCalled();
+    expect(h.enrollmentUpdateMany).not.toHaveBeenCalled();
+    expect(h.upsertEnrollment).not.toHaveBeenCalled();
+    expect(h.rewardReferral).not.toHaveBeenCalled();
+    expect(h.trackEvent).not.toHaveBeenCalled();
+    expect(h.auditLog).not.toHaveBeenCalled();
+    expect(h.logAuditEvent).not.toHaveBeenCalled();
+
+    h.userFindUnique.mockResolvedValue({
+      profile: { isMinor: true, parentalConsentGiven: true },
+    });
+    const retry = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
+    expect(retry.status).toBe(200);
+    expect(h.updateMany).toHaveBeenCalledOnce();
+    expect(h.userUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        enrolledProgram: CANONICAL_SLUG,
+        courseraEnrollmentApproved: true,
+        courseraEnrollmentApprovedById: ADMIN_ID,
+      }),
+    }));
+    expect(h.auditLog).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'coursera_enrollment_approved',
+      targetId: MEMBER_ID,
+      metadata: expect.objectContaining({ source: 'program_change_request_approved' }),
+    }));
+    expect(h.upsertEnrollment).toHaveBeenCalledOnce();
+    expect(h.rewardReferral).toHaveBeenCalledOnce();
+  });
+
+  it('does not revoke or re-stamp an already approved seat when consent is missing', async () => {
+    h.userFindUnique.mockResolvedValue({
+      courseraEnrollmentApproved: true,
+      profile: { isMinor: true, parentalConsentGiven: false },
+    });
+    const response = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: MINOR_CONSENT_REQUIRED_MESSAGE });
+    expect(h.updateMany).not.toHaveBeenCalled();
+    expectNoReviewEffects();
+  });
+
+  it('does not approve a member who is no longer in the reviewed organization', async () => {
+    h.userFindUnique.mockResolvedValue(null);
+    const res = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
+    expect(res.status).toBe(404);
+    expect(h.updateMany).not.toHaveBeenCalled();
+    expect(h.userUpdate).not.toHaveBeenCalled();
+    expect(h.upsertEnrollment).not.toHaveBeenCalled();
+  });
+
+  function expectNoReviewEffects() {
+    expect(h.userUpdate).not.toHaveBeenCalled();
+    expect(h.enrollmentUpdateMany).not.toHaveBeenCalled();
+    expect(h.upsertEnrollment).not.toHaveBeenCalled();
+    expect(h.rewardReferral).not.toHaveBeenCalled();
+    expect(h.trackEvent).not.toHaveBeenCalled();
+    expect(h.auditLog).not.toHaveBeenCalled();
+    expect(h.logAuditEvent).not.toHaveBeenCalled();
+    expect(h.findUnique).not.toHaveBeenCalled();
+  }
+
+  it.each(['APPROVED', 'DENIED'])('rejects %s after a merge reassigns the pending request', async (status) => {
+    // The old member passed preflight, but the row now belongs to another member.
+    const survivorId = '550e8400-e29b-41d4-a716-446655440005';
+    h.updateMany.mockImplementationOnce(({ where }) => ({
+      count: where.userId == null || where.userId === survivorId ? 1 : 0,
+    }));
+    const res = await PATCH(patchRequest({ status }) as never, params);
+    expect(res.status).toBe(409);
+    expectNoReviewEffects();
+  });
+
+  it('rejects approval before reading consent when the member was archived during review', async () => {
+    h.queryRaw.mockResolvedValueOnce([]);
+    const res = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
+    expect(res.status).toBe(404);
+    expect(h.userFindUnique).not.toHaveBeenCalled();
+    expect(h.updateMany).not.toHaveBeenCalled();
+    expectNoReviewEffects();
+  });
+
+  it('cannot deny a request if the member was archived after preflight', async () => {
+    h.updateMany.mockImplementationOnce(({ where }) => ({
+      count: where.user?.deletedAt === null ? 0 : 1,
+    }));
+    const res = await PATCH(patchRequest({ status: 'DENIED' }) as never, params);
+    expect(res.status).toBe(409);
+    expectNoReviewEffects();
+  });
+
+  it('leaves approvals pending but allows denial when transactions are flattened', async () => {
+    vi.stubEnv('PRISMA_FLATTEN_TX', '1');
+    const blocked = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
+    expect(blocked.status).toBe(503);
+    expect(h.queryRaw).not.toHaveBeenCalled();
+    expect(h.updateMany).not.toHaveBeenCalled();
+    expectNoReviewEffects();
+
+    h.findUnique.mockResolvedValueOnce({ ...reviewedRequest, status: 'DENIED' });
+    const denied = await PATCH(patchRequest({ status: 'DENIED' }) as never, params);
+    expect(denied.status).toBe(200);
+    expect(h.queryRaw).not.toHaveBeenCalled();
+    expect(h.updateMany).toHaveBeenCalledOnce();
+    expect(h.userUpdate).not.toHaveBeenCalled();
+  });
+
   it('returns 409 without enrollment writes when a concurrent claim wins', async () => {
     h.updateMany.mockResolvedValue({ count: 0 });
     const res = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: 'Request is no longer pending' });
     expect(h.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: REQUEST_ID, status: 'PENDING' } }),
+      expect.objectContaining({
+        where: { id: REQUEST_ID, userId: MEMBER_ID, status: 'PENDING', user: { organizationId: ORG_ID, deletedAt: null } },
+      }),
     );
     expect(h.userUpdate).not.toHaveBeenCalled();
     expect(h.upsertEnrollment).not.toHaveBeenCalled();
   });
 
-  it('denies inside the actor org without touching enrollment', async () => {
+  it('allows denial without requiring consent or touching enrollment', async () => {
     h.findUnique.mockResolvedValue({ ...reviewedRequest, status: 'DENIED' });
     const res = await PATCH(
       patchRequest({ status: 'DENIED', adminNote: 'Stay on current track' }) as never,
@@ -318,7 +449,7 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
     expect(res.status).toBe(200);
     expect(h.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: REQUEST_ID, status: 'PENDING' },
+        where: { id: REQUEST_ID, userId: MEMBER_ID, status: 'PENDING', user: { organizationId: ORG_ID, deletedAt: null } },
         data: expect.objectContaining({
           status: 'DENIED',
           adminNote: 'Stay on current track',
@@ -327,17 +458,22 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
       }),
     );
     expect(h.userUpdate).not.toHaveBeenCalled();
+    expect(h.userFindUnique).not.toHaveBeenCalled();
     expect(h.enrollmentUpdateMany).not.toHaveBeenCalled();
     expect(h.upsertEnrollment).not.toHaveBeenCalled();
     expect(h.rewardReferral).not.toHaveBeenCalled();
   });
 
-  it('approves inside the actor org, canonicalizes the slug, and writes primary enrollment', async () => {
+  it.each([
+    { label: 'an adult', profile: { isMinor: false, parentalConsentGiven: false } },
+    { label: 'a legacy member without a profile', profile: null },
+  ])('approves $label inside the actor org and writes the canonical primary enrollment', async ({ profile }) => {
+    h.userFindUnique.mockResolvedValue({ profile });
     const res = await PATCH(patchRequest({ status: 'APPROVED' }) as never, params);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ request: reviewedRequest });
     expect(h.userUpdate).toHaveBeenCalledWith({
-      where: { id: MEMBER_ID },
+      where: { id: MEMBER_ID, organizationId: ORG_ID, deletedAt: null },
       data: expect.objectContaining({
         enrolledProgram: CANONICAL_SLUG,
         courseraEnrollmentApproved: true,
@@ -372,7 +508,7 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
     expect(h.rewardReferral).toHaveBeenCalledWith(MEMBER_ID);
   });
 
-  it('keeps an empty tenant filter for a super-admin review', async () => {
+  it('limits a super-admin review to active members across organizations', async () => {
     h.isSuperAdmin.mockResolvedValue(true);
     h.getActorOrganizationId.mockRejectedValue(new Error('must not be needed'));
     const res = await PATCH(patchRequest({ status: 'DENIED' }) as never, params);
@@ -380,7 +516,7 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
     expect(h.getActorOrganizationId).not.toHaveBeenCalled();
     expect(h.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: REQUEST_ID },
+        where: { id: REQUEST_ID, user: { deletedAt: null } },
       }),
     );
   });

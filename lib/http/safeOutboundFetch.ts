@@ -102,7 +102,8 @@ export function assertPublicHttpUrl(input: string, opts: AssertPublicHttpUrlOpti
   if (opts.httpsOnly && parsed.protocol !== 'https:') {
     throw new UnsafeUrlError('Only https URLs allowed here');
   }
-  const host = parsed.hostname.toLowerCase();
+  // DNS names can retain a root dot. Normalize only for policy comparisons.
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
   if (!host) throw new UnsafeUrlError('Empty host');
   if (BLOCKED_HOSTNAMES.has(host)) {
     throw new UnsafeUrlError(`Blocked host: ${host}`);
@@ -110,7 +111,7 @@ export function assertPublicHttpUrl(input: string, opts: AssertPublicHttpUrlOpti
   if (BLOCKED_HOSTNAME_SUFFIXES.some((s) => host.endsWith(s))) {
     throw new UnsafeUrlError(`Blocked host suffix: ${host}`);
   }
-  // IPv6 literal — URL.hostname strips the brackets, leaving something like `::1` or `fe80::1`.
+  // URL.hostname keeps IPv6 brackets; the colons also catch IPv4-mapped literals.
   if (host.includes(':')) {
     throw new UnsafeUrlError('IPv6 literals not allowed');
   }
@@ -141,7 +142,7 @@ export interface SafeFetchInit extends Omit<RequestInit, 'signal'> {
   allowHosts?: readonly string[];
   /** Force https. */
   httpsOnly?: boolean;
-  /** Per-request timeout (no default — caller decides). */
+  /** One timeout for the entire request, including redirects. */
   timeoutMs?: number;
   /** Cap response body size — throws if exceeded mid-stream. */
   maxBytes?: number;
@@ -153,17 +154,38 @@ export interface SafeFetchInit extends Omit<RequestInit, 'signal'> {
  * for blocked URLs; the timeout uses `AbortSignal.timeout`.
  */
 export async function safeFetch(inputUrl: string, init: SafeFetchInit = {}): Promise<Response> {
-  const parsed = assertPublicHttpUrl(inputUrl, {
-    allowHosts: init.allowHosts,
-    httpsOnly: init.httpsOnly,
-  });
   const { allowHosts, httpsOnly, timeoutMs, maxBytes, ...fetchInit } = init;
-  void allowHosts;
-  void httpsOnly;
-  const res = await fetch(parsed.toString(), {
-    ...fetchInit,
-    signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
-  });
+  const policy = { allowHosts, httpsOnly };
+  let current = assertPublicHttpUrl(inputUrl, policy);
+  const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
+  const method = (fetchInit.method ?? 'GET').toUpperCase();
+  let res: Response;
+  for (let hops = 0; ; hops++) {
+    res = await fetch(current.href, { ...fetchInit, redirect: 'manual', signal });
+    if (![301, 302, 303, 307, 308].includes(res.status)) break;
+
+    void res.body?.cancel().catch(() => {});
+    if (method !== 'GET' && method !== 'HEAD') throw new UnsafeUrlError('Cannot redirect this method');
+    if (hops >= 5) throw new UnsafeUrlError('Too many redirects');
+    const target = res.headers.get('location')?.trim();
+    if (!target) throw new UnsafeUrlError('Missing redirect location');
+    let next: URL;
+    try {
+      next = new URL(target, current);
+    } catch {
+      throw new UnsafeUrlError('Invalid redirect location');
+    }
+    if (next.username || next.password) throw new UnsafeUrlError('Invalid redirect credentials');
+    assertPublicHttpUrl(next.href, policy);
+    // Manual redirects must not forward credentials to a different origin.
+    if (next.origin !== current.origin && fetchInit.headers) {
+      const headers = new Headers(fetchInit.headers);
+      for (const name of ['authorization', 'proxy-authorization', 'cookie', 'host']) headers.delete(name);
+      fetchInit.headers = headers;
+    }
+    current = next;
+  }
+
   if (maxBytes && res.body) {
     const limited = await readBodyCapped(res.body, maxBytes);
     return new Response(limited as any, {

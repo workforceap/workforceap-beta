@@ -123,8 +123,8 @@ vi.mock('@/components/admin/AdminMemberCounselorChatClient', () => ({
 vi.mock('@/components/admin/AdminMemberCounselorAssign', () => panelMock('counselor-assign'));
 vi.mock('@/components/admin/AdminMemberPlacedOutcomeForm', () => panelMock('placed-outcome-form'));
 vi.mock('@/components/admin/AdminMemberEnrollmentFundingForm', () => ({
-  default: ({ hasPrimaryEnrollment }: { hasPrimaryEnrollment: boolean }) => (
-    <div data-panel="enrollment-funding" data-has-primary-enrollment={hasPrimaryEnrollment} />
+  default: ({ enrollmentId }: { enrollmentId: string | null }) => (
+    <div data-panel="enrollment-funding" data-enrollment-id={enrollmentId} />
   ),
 }));
 vi.mock('@/components/admin/AdminMemberWorkspaceEmail', () => panelMock('workspace-email'));
@@ -594,7 +594,7 @@ describe('AdminMemberDetailPage record tabs (server render)', () => {
     expect(program.textContent).toContain('Sep 19, 2026');
     expect(program.textContent).not.toContain('Jan 1, 2026');
     expect(program.querySelector('[data-panel="program-change"]')?.getAttribute('data-current')).toBe('data-science-professional-certificate-ibm');
-    expect(program.querySelector('[data-panel="enrollment-funding"]')?.getAttribute('data-has-primary-enrollment')).toBe('false');
+    expect(program.querySelector('[data-panel="enrollment-funding"]')?.getAttribute('data-enrollment-id')).toBeNull();
     expect(program.textContent).toContain('No primary enrollment is on file');
     expect(panel(doc, 'activity').querySelector('[data-enrollment-drift]')).not.toBeNull();
   });
@@ -617,17 +617,21 @@ describe('AdminMemberDetailPage record tabs (server render)', () => {
     expect(program.textContent).toContain('Enrolled date: —');
     expect(program.textContent).toContain('Training activity with no enrollment on file');
     expect(program.textContent).not.toMatch(/\d+ of \d+ complete/);
-    expect(program.querySelector('[data-panel="enrollment-funding"]')?.getAttribute('data-has-primary-enrollment')).toBe('false');
+    expect(program.querySelector('[data-panel="enrollment-funding"]')?.getAttribute('data-enrollment-id')).toBeNull();
   });
 
   it('keeps an actual primary assignment ahead of a different legacy pointer and secondary enrollment', async () => {
     const baseUser = db.overrides['user.findFirst'];
     const primary = {
+      id: 'primary-ux',
       programSlug: 'ux-design-professional-certificate-google', curriculumVersion: '2026-approved-v2',
       isPrimary: true, enrolledAt: INSTANT, enrolledByAdminId: 'staff-1',
       fundingSource: null, fundingNotes: null, workspaceEmail: null, workspaceEmailProvisioned: false,
     };
-    db.overrides['courseEnrollment.findFirst'] = async () => primary;
+    db.overrides['courseEnrollment.findFirst'] = async (args) => {
+      expect(args).toMatchObject({ where: { isPrimary: true }, select: { id: true } });
+      return primary;
+    };
     db.overrides['user.findFirst'] = async (args) => ({
       ...(await baseUser(args) as object),
       enrolledProgram: 'data-science-professional-certificate-ibm',
@@ -643,7 +647,8 @@ describe('AdminMemberDetailPage record tabs (server render)', () => {
     expect(program.textContent).toContain('Sep 19, 2026');
     expect(program.textContent).not.toContain('Jan 1, 2026');
     expect(program.querySelector('[data-panel="program-change"]')?.getAttribute('data-current')).toBe(primary.programSlug);
-    expect(program.querySelector('[data-panel="enrollment-funding"]')?.getAttribute('data-has-primary-enrollment')).toBe('true');
+    expect(program.querySelector('[data-panel="enrollment-funding"]')?.getAttribute('data-enrollment-id')).toBe(primary.id);
+    expect(program.querySelector('[aria-labelledby="admin-member-funding-title"]')?.textContent).toContain('Primary program: User Experience');
     expect(panel(doc, 'activity').querySelector('[data-enrollment-drift]')).not.toBeNull();
   });
 

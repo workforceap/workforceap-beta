@@ -104,6 +104,9 @@ export async function persistGuardianConsent(
       parentalConsentGiven: true,
       parentalConsentDate: claim.claimedAt,
     };
+    // Writes the member `subjectUserId` names. Member merge rewrites that
+    // pointer onto the surviving account so a link minted for a duplicate
+    // still records consent on the live profile (and the Coursera seat gate).
     await tx.profile.upsert({
       where: { userId: link.subjectUserId },
       create: { userId: link.subjectUserId, ...profileData },

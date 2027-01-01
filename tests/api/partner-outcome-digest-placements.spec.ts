@@ -47,6 +47,12 @@ function referral(
   fullName: string,
   placementRecord: Record<string, unknown> | null,
   profile: { isMinor?: boolean; dob?: Date | null; ferpaConsentGiven?: boolean } = {},
+  userCertifications: Array<{
+    certName: string;
+    earnedAt: Date;
+    reviewedAt?: Date | null;
+    status?: 'pending' | 'approved' | 'rejected';
+  }> = [],
 ) {
   return {
     partnerId: 'partner-1',
@@ -65,7 +71,7 @@ function referral(
         dob: profile.dob ?? null,
         ferpaConsentGiven: profile.ferpaConsentGiven ?? false,
       },
-      userCertifications: [],
+      userCertifications,
       applications: [],
       memberProgramProgress: [],
     },
@@ -210,5 +216,154 @@ describe('partner outcome digest contact, minors and send failures', () => {
       expect.objectContaining({ ok: false, sent: 0, failed: 1 }),
       'error',
     );
+  });
+});
+
+describe('partner outcome digest certificate verification and notification preferences', () => {
+  it('ignores pending and rejected certificates, only counts/announces approved certificates, and queries status: approved', async () => {
+    const earlierEarned = new Date('2026-01-10');
+    const pendingMember = referral('PendingPat', null, {}, [
+      { certName: 'Unreviewed Cert', earnedAt: thisWeek(), reviewedAt: null, status: 'pending' },
+    ]);
+    const rejectedMember = referral('RejectedRay', null, {}, [
+      { certName: 'Bogus Cert', earnedAt: thisWeek(), reviewedAt: thisWeek(), status: 'rejected' },
+    ]);
+    const approvedThisWeekMember = referral('ApprovedAlex', null, {}, [
+      { certName: 'CompTIA A+', earnedAt: earlierEarned, reviewedAt: thisWeek(), status: 'approved' },
+    ]);
+
+    const email = await runDigest('community', [pendingMember, rejectedMember, approvedThisWeekMember]);
+
+    const certQuery = mocks.referralFindMany.mock.calls[0]![0].include.member.select.userCertifications;
+    expect(certQuery).toMatchObject({
+      where: { status: 'approved' },
+      select: { certName: true, earnedAt: true, reviewedAt: true, status: true },
+    });
+    expect(email.successLines).toEqual(['ApprovedAlex earned certification: CompTIA A+']);
+    expect(JSON.stringify(email)).not.toContain('Unreviewed Cert');
+    expect(JSON.stringify(email)).not.toContain('Bogus Cert');
+    expect(email.stageLines.sort()).toEqual(['1 in Certified', '2 in Enrolled']);
+  });
+
+  it('excludes approved certificates from weekly wins when notifyOnCertified is false', async () => {
+    mocks.partnerFindMany.mockResolvedValue([
+      {
+        id: 'partner-1',
+        name: 'Partner',
+        contactEmail: 'partner@workforceap.org',
+        partnerType: 'community',
+        notifyOnEnrollment: true,
+        notifyOnCourse: false,
+        notifyOnCertified: false,
+        notifyOnPlaced: true,
+      },
+    ]);
+    const certifiedAndPlaced = {
+      ...referral('Sam', verified()),
+      member: {
+        ...referral('Sam', verified()).member,
+        userCertifications: [
+          { certName: 'CompTIA Security+', earnedAt: thisWeek(), reviewedAt: thisWeek(), status: 'approved' },
+        ],
+      },
+    };
+    mocks.referralFindMany.mockResolvedValue([certifiedAndPlaced]);
+
+    await partnerDigest(new Request('http://test/api/cron/partner-outcome-digest'));
+
+    expect(mocks.digestEmail).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        successLines: ['Sam: Placed at Globex — Support Analyst'],
+        includeCertifications: false,
+        includePlacements: true,
+      }),
+    );
+  });
+
+  it('excludes verified placements from weekly wins when notifyOnPlaced is false', async () => {
+    mocks.partnerFindMany.mockResolvedValue([
+      {
+        id: 'partner-1',
+        name: 'Partner',
+        contactEmail: 'partner@workforceap.org',
+        partnerType: 'community',
+        notifyOnEnrollment: true,
+        notifyOnCourse: false,
+        notifyOnCertified: true,
+        notifyOnPlaced: false,
+      },
+    ]);
+    mocks.referralFindMany.mockResolvedValue([referral('Sam', verified())]);
+
+    await partnerDigest(new Request('http://test/api/cron/partner-outcome-digest'));
+
+    expect(mocks.digestEmail).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        stageLines: ['1 in Placed'],
+        successLines: [],
+        includeCertifications: true,
+        includePlacements: false,
+      }),
+    );
+  });
+
+  it('queries partners with OR across all four notifyOn* toggles, emails placement-only subscribers, and skips all-disabled partners', async () => {
+    mocks.partnerFindMany.mockResolvedValue([
+      {
+        id: 'partner-placed-only',
+        name: 'Placed Only Partner',
+        contactEmail: 'placed@workforceap.org',
+        partnerType: 'community',
+        notifyOnEnrollment: false,
+        notifyOnCourse: false,
+        notifyOnCertified: false,
+        notifyOnPlaced: true,
+      },
+      {
+        id: 'partner-all-off',
+        name: 'Muted Partner',
+        contactEmail: 'muted@workforceap.org',
+        partnerType: 'community',
+        notifyOnEnrollment: false,
+        notifyOnCourse: false,
+        notifyOnCertified: false,
+        notifyOnPlaced: false,
+      },
+    ]);
+    mocks.referralFindMany.mockResolvedValue([
+      { ...referral('Sam', verified()), partnerId: 'partner-placed-only' },
+      { ...referral('Pat', verified()), partnerId: 'partner-all-off' },
+    ]);
+
+    const res = await partnerDigest(new Request('http://test/api/cron/partner-outcome-digest'));
+    const body = await res.json();
+
+    expect(mocks.partnerFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          active: true,
+          OR: [
+            { notifyOnEnrollment: true },
+            { notifyOnCourse: true },
+            { notifyOnCertified: true },
+            { notifyOnPlaced: true },
+          ],
+        },
+      }),
+    );
+    expect(mocks.digestEmail).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        to: 'placed@workforceap.org',
+        includeCertifications: false,
+        includePlacements: true,
+      }),
+    );
+    expect(body).toMatchObject({
+      ok: true,
+      results: [
+        { partnerId: 'partner-placed-only', emailSent: true },
+        { partnerId: 'partner-all-off', emailSent: false, skipped: true, error: 'notifications_disabled' },
+      ],
+    });
   });
 });

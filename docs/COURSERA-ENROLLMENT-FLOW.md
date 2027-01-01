@@ -19,8 +19,16 @@ budget — there is no second-chance check downstream.
 defaults):
 
 1. **Counselor program-change approval** —
-   `app/api/admin/program-change-requests/[id]/route.ts`. When an admin
-   approves a counselor-submitted program change, the flag flips to true
+   `app/api/admin/program-change-requests/[id]/route.ts`. Approval requires
+   the same guardian consent as the enrollment toggle, including for super-admins.
+   For a minor without consent, the API returns 409 before recording the decision.
+   The request stays pending and the current enrollment is unchanged. Record
+   consent and retry, or deny the request without activating a seat.
+   A decision applies only to the active member whose request was reviewed.
+   Approval requires an interactive transaction to lock the member before
+   checking consent. In flattened environments (including Vercel Preview),
+   approval returns 503 without a decision; denial remains available.
+   When an admin approves a program change, the flag flips to true
    and an `audit_logs` row is written with `action =
    coursera_enrollment_approved` and `metadata.source =
    program_change_request_approved`.
@@ -29,8 +37,15 @@ defaults):
    surfaced as `<MemberCourseraEnrollmentApproval>` on the admin member
    detail page. Both directions (`approved → revoked` and back) write
    audit rows.
-3. **Future: counselor self-service enroll** — not implemented in this
-   PR. When added, it should follow the same pattern as #1.
+3. **Member merge** — `lib/admin/memberMerge.ts` keeps existing approval.
+   `nextCourseraEnrollmentApprovedForMerge` does not copy a duplicate's approval
+   for a minor without guardian consent or when the winning WIOA review blocks
+   a seat without an override. This includes a pending resubmission after a
+   refusal. The rule applies regardless of funding. An admin assignment can
+   move, but staff must approve the survivor before it can override the refusal.
+
+Every writer that sets the flag true must call `courseraApprovalBlockedByConsent`.
+Both enrollment routes re-check consent before spending a seat.
 
 `super_admin` users **do not auto-approve themselves** by visiting their
 own dashboard — the flag is row-state on `users`, not derived from role.

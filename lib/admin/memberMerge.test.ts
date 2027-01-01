@@ -9,6 +9,7 @@ function makeMockUser(overrides: Partial<Record<string, unknown>> = {}) {
     email: 'a@example.com',
     fullName: 'Alice',
     organizationId: 'org-1',
+    _count: { subgroupLeaderRows: 0, subgroupsLed: 0, chaptersLed: 0 },
     phone: null,
     enrolledProgram: null,
     assessmentCompleted: false,
@@ -96,9 +97,11 @@ function makeMockTx(options: {
   memberPointsRow?: { totalPoints: number } | null;
   agreementSchema?: { submissions: boolean; locks: boolean; isolation?: string };
   agreementOwners?: string[];
+  profiles?: Record<string, Record<string, unknown>>;
 } = {}) {
   const rows: MockRows = options.rows ?? {};
   const memberPointsRow = options.memberPointsRow ?? null;
+  const profiles: Record<string, Record<string, unknown>> = { ...(options.profiles ?? {}) };
   const calls: string[] = [];
 
   function logCall(name: string, args: unknown) {
@@ -113,6 +116,18 @@ function makeMockTx(options: {
     // let the two broken column names survive. `rows` lets a test give a
     // model real data to collide on. Specials below override these.
     ...generated,
+    wioaReviewSnapshot: {
+      ...generated.wioaReviewSnapshot,
+      findFirst: async () => null,
+    },
+    memberLabDraft: {
+      findFirst: async ({ where }: { where: { organizationId: string; userId: string } }) =>
+        rows.memberLabDraft?.find((row) => row.organizationId === where.organizationId && row.userId === where.userId) ?? null,
+    },
+    trainingBillingPacket: {
+      findFirst: async ({ where }: { where: { organizationId: string; memberId: string } }) =>
+        rows.trainingBillingPacket?.find((row) => row.organizationId === where.organizationId && row.memberId === where.memberId) ?? null,
+    },
     pointsTransaction: {
       ...generated.pointsTransaction,
       aggregate: async ({ where }: { where: Record<string, unknown> }) => {
@@ -181,11 +196,23 @@ function makeMockTx(options: {
     profile: {
       findUnique: async ({ where }: { where: Record<string, unknown> }) => {
         logCall('profile.findUnique', where);
-        return null;
+        const userId = where.userId as string | undefined;
+        return userId && profiles[userId] ? { userId, ...profiles[userId] } : null;
       },
-      update: async (args: unknown) => {
+      updateMany: async ({ where, data }: { where: Record<string, unknown>; data: { userId: string } }) => {
+        const key = String(where.userId);
+        const row = profiles[key];
+        if (!row || row.role !== where.role || row.id !== where.id) return { count: 0 };
+        profiles[data.userId] = row;
+        delete profiles[key];
+        return { count: 1 };
+      },
+      update: async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
         logCall('profile.update', args);
-        return {};
+        const userId = (args.where.userId ?? args.data.userId) as string | undefined;
+        if (userId && profiles[userId]) Object.assign(profiles[userId], args.data);
+        else if (userId) profiles[userId] = { ...args.data };
+        return { userId, ...(userId ? profiles[userId] : args.data) };
       },
     },
     memberPoints: {
@@ -257,10 +284,15 @@ describe('enrollment agreement merge safeguards', () => {
     const tx = makeMockTx({ agreementSchema: installed });
     await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
     const calls = (tx as unknown as MockTxExtras).calls;
-    const lockIndex = calls.findIndex((call) => call.includes('FOR UPDATE'));
+    const linkLock = calls.findIndex((call) => call.includes('FROM tokenized_link') && call.includes('FOR UPDATE'));
+    const lockIndex = calls.findIndex((call) => call.includes('FROM users AS merge_user') && call.includes('FOR UPDATE'));
+    const profileLock = calls.findIndex((call) => call.includes('FROM profiles') && call.includes('FOR UPDATE'));
     const ownershipIndex = calls.findIndex((call) => call.includes('FROM enrollment_agreement_submissions'));
     const mutationIndex = calls.findIndex((call) => call.startsWith('user.update'));
-    expect(lockIndex).toBeGreaterThanOrEqual(0);
+    expect(linkLock).toBeGreaterThanOrEqual(0);
+    expect(calls[linkLock]).toContain('ORDER BY id FOR UPDATE');
+    expect(lockIndex).toBeGreaterThan(linkLock);
+    expect(profileLock).toBeGreaterThan(lockIndex);
     expect(ownershipIndex).toBeGreaterThan(lockIndex);
     expect(mutationIndex).toBeGreaterThan(ownershipIndex);
     expect(calls[lockIndex]).toContain('ORDER BY merge_user.id');
@@ -312,6 +344,40 @@ describe('enrollment agreement merge safeguards', () => {
   });
 });
 
+describe('member-owned records that cannot follow a merge', () => {
+  it.each([
+    { model: 'memberLabDraft', owner: 'userId', reason: /lab work/i },
+    { model: 'trainingBillingPacket', owner: 'memberId', reason: /billing packet/i },
+  ])('rechecks $model after a clean preview and refuses to hide it', async ({ model, owner, reason }) => {
+    const enrollment = { id: 'enrollment', userId: 'secondary', programSlug: 'tech' };
+    const rows: MockRows = { courseEnrollment: [enrollment] };
+    const tx = makeMockTx({ rows });
+    const preview = () => buildMergePreview(tx, 'primary', 'secondary');
+    expect((await preview()).conflicts).toEqual([]);
+
+    // A record can arrive after preview but before a staff member confirms.
+    rows[model] = [{ id: 'record', organizationId: 'org-1', [owner]: 'secondary' }];
+    await expect(executeMemberMerge(tx, 'primary', 'secondary', 'admin-1')).rejects.toThrow(reason);
+    expect(enrollment.userId).toBe('secondary');
+    expect((tx as unknown as MockTxExtras).calls.some((call) => call.startsWith('user.update'))).toBe(false);
+    const { conflicts } = await preview();
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0].message).toMatch(reason);
+    expect(conflicts[0].message).toMatch(/support/i);
+  });
+
+  it('allows work owned by the survivor and leaves the original billing signer in place', async () => {
+    const packet = { id: 'packet', organizationId: 'org-1', memberId: 'primary', signedById: 'secondary' };
+    const tx = makeMockTx({ rows: {
+      memberLabDraft: [{ id: 'draft', organizationId: 'org-1', userId: 'primary' }],
+      trainingBillingPacket: [packet],
+    } });
+    expect((await buildMergePreview(tx, 'primary', 'secondary')).conflicts).toEqual([]);
+    await expect(executeMemberMerge(tx, 'primary', 'secondary', 'admin-1')).resolves.toMatchObject({ secondaryId: 'secondary' });
+    expect(packet.signedById).toBe('secondary');
+  });
+});
+
 describe('checkMergeConflicts', () => {
   it('returns empty when both users have same enrolledProgram', async () => {
     const tx = makeMockTx();
@@ -325,6 +391,62 @@ describe('checkMergeConflicts', () => {
     expect(conflicts.length).toBe(1);
     expect(conflicts[0].field).toBe('enrolledProgram');
     expect(conflicts[0].message).toContain('tech vs health');
+  });
+
+  it('refuses to attach a counselor profile the primary does not already have', async () => {
+    const tx = makeMockTx();
+    (tx as unknown as { counselor: { findUnique: (args: { where: { userId: string } }) => Promise<{ id: string } | null> } }).counselor.findUnique =
+      async ({ where }) => (where.userId === 'secondary' ? { id: 'counselor-1' } : null);
+
+    const conflicts = await checkMergeConflicts(tx, 'primary', 'secondary');
+    expect(conflicts).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        field: 'counselorProfile',
+        primaryValue: false,
+        secondaryValue: true,
+      }),
+    ]));
+    await expect(executeMemberMerge(tx, 'primary', 'secondary', 'admin-1')).rejects.toThrow(
+      'counselor profile this member does not',
+    );
+    expect((tx as unknown as MockTxExtras).calls.some((call) => call.startsWith('user.update'))).toBe(false);
+  });
+
+  it('refuses to move a privileged role the primary does not already hold', async () => {
+    const tx = makeMockTx({
+      rows: {
+        userRole: [
+          { userId: 'primary', roleId: 'role-member', role: { name: 'member' } },
+          { userId: 'secondary', roleId: 'role-member', role: { name: 'member' } },
+          { userId: 'secondary', roleId: 'role-admin', role: { name: 'admin' } },
+        ],
+      },
+    });
+
+    const conflicts = await checkMergeConflicts(tx, 'primary', 'secondary');
+    expect(conflicts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: 'userRole', secondaryValue: ['admin'] }),
+    ]));
+    await expect(executeMemberMerge(tx, 'primary', 'secondary', 'admin-1')).rejects.toThrow(
+      'holds a role this member does not',
+    );
+    expect((tx as unknown as MockTxExtras).calls.some((call) => call.startsWith('user.update'))).toBe(false);
+  });
+
+  it('still allows merging a member into an account that already has the counselor profile', async () => {
+    const tx = makeMockTx({
+      rows: {
+        userRole: [
+          { userId: 'primary', roleId: 'role-counselor', role: { name: 'counselor' } },
+          { userId: 'secondary', roleId: 'role-member', role: { name: 'member' } },
+        ],
+      },
+    });
+    (tx as unknown as { counselor: { findUnique: (args: { where: { userId: string } }) => Promise<{ id: string } | null> } }).counselor.findUnique =
+      async ({ where }) => (where.userId === 'primary' ? { id: 'counselor-1' } : null);
+
+    const conflicts = await checkMergeConflicts(tx, 'primary', 'secondary');
+    expect(conflicts.filter((conflict) => conflict.field === 'counselorProfile' || conflict.field === 'userRole')).toEqual([]);
   });
 });
 
@@ -346,16 +468,9 @@ describe('executeMemberMerge', () => {
 
   it('fails closed before merge mutations when the secondary owns Coursera data', async () => {
     const tx = makeMockTx();
-    let queryCount = 0;
-    (tx as any).$queryRaw = async () => {
-      queryCount += 1;
-      return queryCount === 1
-        ? [
-            { id: 'primary', organizationId: 'org-1', deletedAt: null },
-            { id: 'secondary', organizationId: 'org-1', deletedAt: null },
-          ]
-        : [{ source: 'course' }];
-    };
+    const originalQuery = tx.$queryRaw;
+    (tx as unknown as { $queryRaw: (query: Prisma.Sql) => Promise<unknown> }).$queryRaw = async (query) =>
+      query.sql.includes('FOR UPDATE') ? originalQuery(query) : [{ source: 'course' }];
 
     await expect(
       executeMemberMerge(tx, 'primary', 'secondary', 'admin-1'),
@@ -547,7 +662,7 @@ describe('assessment attempt merge accounting', () => {
     const originalQuery = tx.$queryRaw;
     (tx as unknown as { $queryRaw: (query: Prisma.Sql) => Promise<unknown> }).$queryRaw = async (query) => {
       const rows = await originalQuery(query);
-      if (query.sql.includes('FOR UPDATE')) locked = true;
+      if (query.sql.includes('FROM users AS merge_user') && query.sql.includes('FOR UPDATE')) locked = true;
       return rows;
     };
     (tx as unknown as MockTxExtras).user.findUnique = async ({ where }) => makeMockUser({
@@ -697,6 +812,157 @@ describe('collision planning (the duplicate key never reaches PostgreSQL)', () =
     expect(primaryRow.completed).toBe(true);
   });
 
+  it('moves WIOA review history onto the surviving account so a staff not_eligible is not forgotten', async () => {
+    const rows = {
+      wioaReviewSnapshot: [
+        {
+          id: 'snap-not-eligible',
+          userId: 'secondary',
+          source: 'wioa_review',
+          decision: 'not_eligible',
+        },
+        {
+          id: 'snap-pending',
+          userId: 'secondary',
+          source: 'wioa_review',
+          decision: 'pending',
+        },
+        {
+          id: 'snap-primary-verified',
+          userId: 'primary',
+          source: 'wioa_review',
+          decision: 'verified',
+        },
+      ],
+    };
+    const tx = makeMockTx({ rows });
+    const preview = await buildMergePreview(tx, 'primary', 'secondary');
+    expect(preview.relationsToRepoint).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          model: 'wioaReviewSnapshot',
+          field: 'userId',
+          count: 2,
+          moving: 2,
+          keptOnSecondary: 0,
+        }),
+      ]),
+    );
+
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+    const owner = (id: string) => rows.wioaReviewSnapshot.find((row) => row.id === id)?.userId;
+    expect(owner('snap-not-eligible')).toBe('primary');
+    expect(owner('snap-pending')).toBe('primary');
+    expect(owner('snap-primary-verified')).toBe('primary');
+    expect(rows.wioaReviewSnapshot.find((row) => row.id === 'snap-not-eligible')?.decision).toBe(
+      'not_eligible',
+    );
+    expect(result.repointed).toContain('wioaReviewSnapshot.userId(2)');
+  });
+
+  it('moves pending guardian-consent and questionnaire tokens onto the surviving account', async () => {
+    const rows = {
+      tokenizedLink: [
+        {
+          id: 'consent-open',
+          subjectUserId: 'secondary',
+          type: 'guardian_consent',
+          createdById: 'staff-1',
+          consumedAt: null,
+        },
+        {
+          id: 'consent-done',
+          subjectUserId: 'secondary',
+          type: 'guardian_consent',
+          createdById: 'staff-1',
+          consumedAt: new Date('2026-12-01T00:00:00Z'),
+        },
+        {
+          id: 'questionnaire',
+          subjectUserId: 'secondary',
+          type: 'eligibility_questionnaire',
+          createdById: 'staff-1',
+          consumedAt: null,
+        },
+        {
+          id: 'primary-own',
+          subjectUserId: 'primary',
+          type: 'guardian_consent',
+          createdById: 'staff-1',
+          consumedAt: null,
+        },
+      ],
+    };
+    const tx = makeMockTx({ rows });
+    const preview = await buildMergePreview(tx, 'primary', 'secondary');
+    expect(preview.relationsToRepoint).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          model: 'tokenizedLink',
+          field: 'subjectUserId',
+          count: 3,
+          moving: 3,
+          keptOnSecondary: 0,
+        }),
+      ]),
+    );
+
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+    const owner = (id: string) => rows.tokenizedLink.find((row) => row.id === id)?.subjectUserId;
+    expect(owner('consent-open')).toBe('primary');
+    expect(owner('consent-done')).toBe('primary');
+    expect(owner('questionnaire')).toBe('primary');
+    expect(owner('primary-own')).toBe('primary');
+    expect(rows.tokenizedLink.find((row) => row.id === 'consent-open')?.createdById).toBe('staff-1');
+    expect(result.repointed).toContain('tokenizedLink.subjectUserId(3)');
+  });
+
+  it('lifts guardian consent onto the surviving profile when both accounts already have one', async () => {
+    const consentedAt = new Date('2026-12-15T12:00:00Z');
+    const profiles = {
+      primary: { isMinor: true, parentalConsentGiven: false, parentGuardianName: null },
+      secondary: {
+        isMinor: true,
+        parentalConsentGiven: true,
+        parentalConsentDate: consentedAt,
+        parentGuardianName: 'Pat Guardian',
+        parentGuardianEmail: 'pat@example.test',
+        parentGuardianPhone: '555-0100',
+      },
+    };
+    const tx = makeMockTx({ profiles });
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+    expect(profiles.primary).toMatchObject({
+      isMinor: true,
+      parentalConsentGiven: true,
+      parentalConsentDate: consentedAt,
+      parentGuardianName: 'Pat Guardian',
+      parentGuardianEmail: 'pat@example.test',
+      parentGuardianPhone: '555-0100',
+    });
+    expect(profiles.secondary.parentalConsentGiven).toBe(true);
+    expect(result.repointed).toContain('profile.guardianConsent(lifted)');
+  });
+
+  it('does not overwrite guardian consent the surviving profile already holds', async () => {
+    const profiles = {
+      primary: {
+        isMinor: true,
+        parentalConsentGiven: true,
+        parentGuardianName: 'Keep This',
+      },
+      secondary: {
+        isMinor: true,
+        parentalConsentGiven: true,
+        parentGuardianName: 'Other Guardian',
+      },
+    };
+    const tx = makeMockTx({ profiles });
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+    expect(profiles.primary.parentGuardianName).toBe('Keep This');
+    expect(result.repointed).not.toContain('profile.guardianConsent(lifted)');
+  });
+
   it('moves study history to the survivor and keeps the survivor\'s reading on the same course and day', async () => {
     const day = () => new Date('2026-12-23T00:00:00.000Z');
     const rows = {
@@ -740,5 +1006,159 @@ describe('collision planning (the duplicate key never reaches PostgreSQL)', () =
     await expect(executeMemberMerge(tx, 'primary', 'secondary', 'admin-1')).rejects.not.toThrow(
       /constraint conflict/,
     );
+  });
+});
+
+describe('coursera enrollment approval merge', () => {
+  const approvedAt = new Date('2026-09-05T12:00:00Z');
+  const minorWithoutConsent = { isMinor: true, parentalConsentGiven: false };
+  const minorWithConsent = { isMinor: true, parentalConsentGiven: true };
+
+  async function mergeApproval(args: {
+    primary: Record<string, unknown>;
+    secondary: Record<string, unknown>;
+    primaryProfile?: { isMinor: boolean; parentalConsentGiven: boolean } | null;
+    secondaryProfile?: { isMinor: boolean; parentalConsentGiven: boolean } | null;
+  }) {
+    const tx = makeMockTx({ profiles: {
+      ...(args.primaryProfile && { primary: { id: 'p', role: 'member', ...args.primaryProfile } }),
+      ...(args.secondaryProfile && { secondary: { id: 's', role: 'member', ...args.secondaryProfile } }),
+    } });
+    const extras = tx as unknown as MockTxExtras;
+    extras.user.findUnique = async ({ where }) =>
+      makeMockUser({
+        id: String(where.id),
+        email: `${where.id}@example.com`,
+        ...(where.id === 'primary' ? args.primary : args.secondary),
+      });
+    const preview = await buildMergePreview(tx, 'primary', 'secondary');
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+    const call = extras.calls.find((entry) =>
+      entry.startsWith('user.update({"where":{"id":"primary"}'),
+    );
+    const data = call ? JSON.parse(call.slice('user.update('.length, -1)).data as Record<string, unknown> : {};
+    return { data, result, preview };
+  }
+
+  it('does not copy a duplicate approval onto a minor without guardian consent', async () => {
+    const { data, preview, result } = await mergeApproval({
+      primary: { courseraEnrollmentApproved: false },
+      secondary: {
+        courseraEnrollmentApproved: true,
+        courseraEnrollmentApprovedAt: approvedAt,
+        courseraEnrollmentApprovedById: 'admin-2',
+      },
+      primaryProfile: minorWithoutConsent,
+    });
+    expect(data).not.toHaveProperty('courseraEnrollmentApproved');
+    expect(data).not.toHaveProperty('courseraEnrollmentApprovedAt');
+    expect(data).not.toHaveProperty('courseraEnrollmentApprovedById');
+    expect(preview.scalarFieldsToMerge).not.toContain('courseraEnrollmentApproved');
+    expect(result.mergedFields).not.toContain('courseraEnrollmentApproved');
+  });
+
+  it('copies a duplicate approval onto a consented minor', async () => {
+    const { data, preview, result } = await mergeApproval({
+      primary: { courseraEnrollmentApproved: false },
+      secondary: {
+        courseraEnrollmentApproved: true,
+        courseraEnrollmentApprovedAt: approvedAt,
+        courseraEnrollmentApprovedById: 'admin-2',
+      },
+      primaryProfile: minorWithConsent,
+    });
+    expect(data.courseraEnrollmentApproved).toBe(true);
+    expect(data.courseraEnrollmentApprovedAt).toBe(approvedAt.toISOString());
+    expect(data.courseraEnrollmentApprovedById).toBe('admin-2');
+    expect(preview.scalarFieldsToMerge).toEqual(expect.arrayContaining([
+      'courseraEnrollmentApproved',
+      'courseraEnrollmentApprovedAt',
+      'courseraEnrollmentApprovedById',
+    ]));
+    expect(result.mergedFields).toEqual(expect.arrayContaining(preview.scalarFieldsToMerge));
+  });
+
+  it('leaves an already-approved survivor approved even without consent', async () => {
+    const { data } = await mergeApproval({
+      primary: {
+        courseraEnrollmentApproved: true,
+        courseraEnrollmentApprovedAt: approvedAt,
+        courseraEnrollmentApprovedById: 'admin-1',
+      },
+      secondary: { courseraEnrollmentApproved: false },
+      primaryProfile: minorWithoutConsent,
+    });
+    expect(data).not.toHaveProperty('courseraEnrollmentApproved');
+  });
+
+  it('does not copy a duplicate approval when only the duplicate has the minor profile', async () => {
+    const { data, preview, result } = await mergeApproval({
+      primary: { courseraEnrollmentApproved: false },
+      secondary: {
+        courseraEnrollmentApproved: true,
+        courseraEnrollmentApprovedAt: approvedAt,
+        courseraEnrollmentApprovedById: 'admin-2',
+      },
+      secondaryProfile: minorWithoutConsent,
+    });
+    expect(data).not.toHaveProperty('courseraEnrollmentApproved');
+    expect(preview.scalarFieldsToMerge).not.toContain('courseraEnrollmentApproved');
+    expect(result.mergedFields).not.toContain('courseraEnrollmentApproved');
+  });
+
+  it('previews the same approval as execution when consent lifts onto an existing profile', async () => {
+    const { data, preview } = await mergeApproval({
+      primary: { courseraEnrollmentApproved: false },
+      secondary: { courseraEnrollmentApproved: true },
+      primaryProfile: minorWithoutConsent,
+      secondaryProfile: minorWithConsent,
+    });
+    expect(data.courseraEnrollmentApproved).toBe(true);
+    expect(preview.scalarFieldsToMerge).toContain('courseraEnrollmentApproved');
+  });
+
+  it('copies a duplicate approval onto an adult', async () => {
+    const { data, preview } = await mergeApproval({
+      primary: { courseraEnrollmentApproved: false },
+      secondary: {
+        courseraEnrollmentApproved: true,
+        courseraEnrollmentApprovedAt: approvedAt,
+        courseraEnrollmentApprovedById: 'admin-2',
+      },
+      primaryProfile: { isMinor: false, parentalConsentGiven: false },
+    });
+    expect(data.courseraEnrollmentApproved).toBe(true);
+    expect(preview.scalarFieldsToMerge).toContain('courseraEnrollmentApproved');
+  });
+});
+
+describe('WIOA review reconciliation', () => {
+  const earlier = new Date('2026-11-01');
+  const later = new Date('2026-12-01');
+  it.each([
+    ['verified', later, 'not_eligible', later],
+    ['verified', later, 'needs_info', later],
+    ['needs_info', null, 'not_eligible', null],
+    ['verified', later, 'not_eligible', null],
+    ['not_eligible', earlier, 'verified', later],
+    ['pending', later, 'not_eligible', earlier],
+  ] as const)('uses one review: %s (%s) yields to %s (%s)', async (status, date, nextStatus, nextDate) => {
+    const tx = makeMockTx();
+    const extras = tx as unknown as MockTxExtras;
+    extras.user.findUnique = async ({ where }) => makeMockUser({
+      id: String(where.id),
+      ...(where.id === 'primary' ? {
+        wioaReviewStatus: status, wioaReviewedAt: date, wioaReviewNotes: 'Old notes', wioaReviewedByUserId: 'old',
+      } : { wioaReviewStatus: nextStatus, wioaReviewedAt: nextDate }),
+    });
+    const preview = await buildMergePreview(tx, 'primary', 'secondary');
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+    const write = extras.calls.find((call) => call.startsWith('user.update({"where":{"id":"primary"}'));
+    expect(write).toBeDefined();
+    const { data } = JSON.parse(write!.slice('user.update('.length, -1));
+    expect(data).toMatchObject({ wioaReviewStatus: nextStatus, wioaReviewNotes: null, wioaReviewedByUserId: null });
+    if (date !== nextDate) expect(data.wioaReviewedAt).toBe(nextDate?.toISOString() ?? null);
+    expect(preview.scalarFieldsToMerge).toContain('wioaReviewStatus');
+    expect(result.mergedFields).toEqual(preview.scalarFieldsToMerge);
   });
 });

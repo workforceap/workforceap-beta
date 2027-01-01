@@ -301,11 +301,16 @@ async function getB4BToken(): Promise<string> {
 /*  Enrollment report fetch (paginated)                                */
 /* ------------------------------------------------------------------ */
 
-/** Failed runs never advance the cursor; unscoped legacy logs restart at zero. */
+/**
+ * Provider-fetch failures throw before writing `continuationScope` / `nextStart`,
+ * so the failed window is retried. Fetched windows with isolated per-row errors
+ * persist `continuationScope` + `nextStart` (`status: 'error'`) and advance so
+ * one bad record cannot pin the cursor forever; unscoped legacy logs restart at 0.
+ */
 async function readB4BResumeStart(scope: B4BSyncResult['continuationScope']): Promise<number> {
   const last = await prisma.workflowDiagnostic.findFirst({
     where: {
-      workflow: 'cron_coursera_b4b_sync', status: 'ok',
+      workflow: 'cron_coursera_b4b_sync', status: { in: ['ok', 'error'] },
       AND: [
         { metadata: { path: ['continuationScope', 'providerOrgId'], equals: scope.providerOrgId } },
         { metadata: { path: ['continuationScope', 'organizationId'], equals: scope.organizationId } },
@@ -324,7 +329,7 @@ async function readB4BResumeStart(scope: B4BSyncResult['continuationScope']): Pr
  * Fetch one incremental window of enrollment reports.
  *
  * Hard-capped at `COURSERA_B4B_REPORT_CAP` per cron run. The next run
- * continues from `nextStart` stored on the last successful
+ * continues from `nextStart` stored on the latest scoped
  * `cron_coursera_b4b_sync` workflowDiagnostic (see `readB4BResumeStart`).
  * When Coursera reports no further page, `nextStart` is 0 so the following
  * run wraps to the beginning of the catalog.

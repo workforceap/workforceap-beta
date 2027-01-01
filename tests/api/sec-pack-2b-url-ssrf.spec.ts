@@ -8,8 +8,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
+  getEmployerForUser: vi.fn(),
   pushUpsert: vi.fn(),
   jobAppCreate: vi.fn(),
+  jobAppFindFirst: vi.fn(),
+  jobAppUpdate: vi.fn(),
+  employerFindUnique: vi.fn(),
+  jobCreate: vi.fn(),
+  jobFindFirst: vi.fn(),
+  jobUpdate: vi.fn(),
+  hiringIntentCreate: vi.fn(),
   messageCreate: vi.fn(),
   userUpdate: vi.fn(),
   profileUpsert: vi.fn(),
@@ -20,12 +28,24 @@ const mocks = vi.hoisted(() => ({
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db/withRequestGuc', () => ({ withApiGuc: (handler: unknown) => handler }));
 vi.mock('@/lib/auth/server', () => ({ getUser: mocks.getUser }));
+vi.mock('@/lib/auth/roles', () => ({ getEmployerForUser: mocks.getEmployerForUser }));
 vi.mock('@/lib/push/sendWebPush', () => ({ isWebPushConfigured: () => true }));
 vi.mock('@/lib/auth/ensureUser', () => ({ ensureUserInDb: vi.fn(async () => undefined) }));
 vi.mock('@/lib/events/track', () => ({ trackEvent: vi.fn(async () => undefined) }));
 vi.mock('@/lib/member/points', () => ({ awardPoints: vi.fn(async () => undefined) }));
+vi.mock('@/lib/member/applicationStatusEvent', () => ({ recordApplicationStatusChange: vi.fn(async () => undefined) }));
 vi.mock('@/lib/audit', () => ({ auditLog: vi.fn(async () => undefined) }));
 vi.mock('@/lib/audit/log', () => ({ logAuditEvent: vi.fn(async () => undefined) }));
+vi.mock('@/lib/email', () => ({ sendJobSubmittedEmail: vi.fn(async () => undefined) }));
+vi.mock('@/lib/employer/jobCreate', () => ({
+  buildEmployerJobCreateData: vi.fn((_orgId: string, _empId: string, data: unknown) => data),
+  getRouteErrorDetails: vi.fn((err: unknown) => ({ message: err instanceof Error ? err.message : 'err', code: undefined })),
+}));
+vi.mock('@/lib/tenant/withTenantScope', () => ({
+  withTenantScope: vi.fn(async (_orgId: string, fn: (db: unknown) => unknown) => fn({})),
+}));
+vi.mock('@/lib/jobs/listingCache', () => ({ invalidateJobListings: vi.fn(async () => undefined) }));
+vi.mock('@/lib/portal/workflowEvents', () => ({ recordEmployerWorkflowEvent: vi.fn(async () => undefined) }));
 vi.mock('@/lib/observability/captureApiError', () => ({ captureApiError: vi.fn() }));
 vi.mock('@/lib/messages/counselorThread', () => ({
   getOrCreateMemberCounselorThread: vi.fn(async () => ({ id: 'thread-1' })),
@@ -37,7 +57,10 @@ vi.mock('@/lib/member/getMemberState', () => ({ invalidateMemberState: vi.fn(asy
 vi.mock('@/lib/db/prisma', () => {
   const client = {
     pushSubscription: { upsert: mocks.pushUpsert },
-    jobApplication: { create: mocks.jobAppCreate },
+    jobApplication: { create: mocks.jobAppCreate, findFirst: mocks.jobAppFindFirst, update: mocks.jobAppUpdate },
+    employer: { findUnique: mocks.employerFindUnique },
+    job: { create: mocks.jobCreate, findFirst: mocks.jobFindFirst, update: mocks.jobUpdate },
+    employerHiringIntent: { create: mocks.hiringIntentCreate },
     message: { create: mocks.messageCreate },
     user: { update: mocks.userUpdate },
     profile: { upsert: mocks.profileUpsert },
@@ -52,8 +75,12 @@ import { isHttpOrHttpsUrl, isPublicHttpsUrl } from '@/lib/validation/safeHttpUrl
 import { POST as pushSubscribe } from '@/app/api/push/subscribe/route';
 import { POST as logExternal } from '@/app/api/member/job-applications/log-external/route';
 import { POST as createApplication } from '@/app/api/member/applications/route';
+import { PATCH as patchApplication } from '@/app/api/member/applications/[id]/route';
 import { PATCH as patchDashboardProfile } from '@/app/api/member/dashboard-profile/route';
 import { POST as applyAsMentor } from '@/app/api/mentors/apply/route';
+import { POST as createEmployerJob } from '@/app/api/employer/jobs/route';
+import { PATCH as patchEmployerJob } from '@/app/api/employer/jobs/[id]/route';
+import { POST as createHiringIntent } from '@/app/api/employer/hiring-intents/route';
 
 const MEMBER = { id: 'member-1', email: 'member@example.test' };
 const DANGEROUS = [
@@ -76,7 +103,15 @@ function jsonRequest(url: string, body: unknown, method = 'POST') {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.getUser.mockResolvedValue(MEMBER);
+  mocks.getEmployerForUser.mockResolvedValue({ employerId: 'emp-1', employer: { status: 'approved' } });
   mocks.jobAppCreate.mockResolvedValue({ id: 'app-1' });
+  mocks.jobAppFindFirst.mockResolvedValue({ id: 'app-1', userId: MEMBER.id, status: 'SAVED' });
+  mocks.jobAppUpdate.mockResolvedValue({ id: 'app-1', status: 'SAVED' });
+  mocks.employerFindUnique.mockResolvedValue({ companyName: 'Acme', contactEmail: 'hr@acme.example', organizationId: 'org-1' });
+  mocks.jobCreate.mockResolvedValue({ id: 'job-1', title: 'Tech', status: 'draft' });
+  mocks.jobFindFirst.mockResolvedValue({ id: 'job-1', employerId: 'emp-1', title: 'Tech', status: 'draft' });
+  mocks.jobUpdate.mockResolvedValue({ id: 'job-1', title: 'Tech', status: 'draft' });
+  mocks.hiringIntentCreate.mockResolvedValue({ id: 'intent-1' });
   mocks.mentorFindUnique.mockResolvedValue(null);
   mocks.mentorCreate.mockResolvedValue({ id: 'mentor-1' });
 });
@@ -234,5 +269,87 @@ describe('POST /api/mentors/apply (#2970)', () => {
     const res = await applyAsMentor(jsonRequest('/api/mentors/apply', { ...base, linkedinUrl }));
     expect(res.status).toBe(200);
     expect(mocks.mentorCreate.mock.calls[0][0].data.linkedinUrl).toBe(stored);
+  });
+});
+
+describe('PATCH /api/member/applications/[id] url safety', () => {
+  const ctx = { params: Promise.resolve({ id: 'app-1' }) };
+
+  it.each(DANGEROUS)('400s for url %s', async (url) => {
+    const res = await patchApplication(jsonRequest('/api/member/applications/app-1', { url }, 'PATCH'), ctx);
+    expect(res.status).toBe(400);
+    expect(mocks.jobAppUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [undefined, undefined],
+    [null, null],
+    ['', null],
+    ['https://acme.example/careers/1', 'https://acme.example/careers/1'],
+  ])('accepts url %s', async (url, stored) => {
+    const res = await patchApplication(jsonRequest('/api/member/applications/app-1', { url }, 'PATCH'), ctx);
+    expect(res.status).toBe(200);
+    expect(mocks.jobAppUpdate.mock.calls[0][0].data.url).toBe(stored);
+  });
+});
+
+describe('POST /api/employer/jobs sourceUrl safety', () => {
+  const base = { title: 'Tech', description: 'Support role', status: 'draft' };
+
+  it.each(DANGEROUS)('400s for sourceUrl %s', async (sourceUrl) => {
+    const res = await createEmployerJob(jsonRequest('/api/employer/jobs', { ...base, sourceUrl }));
+    expect(res.status).toBe(400);
+    expect(mocks.jobCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [undefined, undefined],
+    [null, null],
+    ['https://acme.example/jobs/1', 'https://acme.example/jobs/1'],
+  ])('accepts sourceUrl %s', async (sourceUrl, stored) => {
+    const res = await createEmployerJob(jsonRequest('/api/employer/jobs', { ...base, sourceUrl }));
+    expect(res.status).toBe(201);
+    expect(mocks.jobCreate.mock.calls[0][0].data.sourceUrl).toBe(stored);
+  });
+});
+
+describe('PATCH /api/employer/jobs/[id] sourceUrl safety', () => {
+  const ctx = { params: Promise.resolve({ id: 'job-1' }) };
+
+  it.each(DANGEROUS)('400s for sourceUrl %s', async (sourceUrl) => {
+    const res = await patchEmployerJob(jsonRequest('/api/employer/jobs/job-1', { sourceUrl }, 'PATCH'), ctx);
+    expect(res.status).toBe(400);
+    expect(mocks.jobUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [undefined, undefined],
+    [null, null],
+    ['https://acme.example/jobs/1', 'https://acme.example/jobs/1'],
+  ])('accepts sourceUrl %s', async (sourceUrl, stored) => {
+    const res = await patchEmployerJob(jsonRequest('/api/employer/jobs/job-1', { sourceUrl }, 'PATCH'), ctx);
+    expect(res.status).toBe(200);
+    expect(mocks.jobUpdate.mock.calls[0][0].data.sourceUrl).toBe(stored);
+  });
+});
+
+describe('POST /api/employer/hiring-intents mouUrl safety', () => {
+  const base = { programSlug: 'it-support', seatCount: 5 };
+
+  it.each(DANGEROUS)('400s for mouUrl %s', async (mouUrl) => {
+    const res = await createHiringIntent(jsonRequest('/api/employer/hiring-intents', { ...base, mouUrl }));
+    expect(res.status).toBe(400);
+    expect(mocks.hiringIntentCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [undefined, null],
+    [null, null],
+    ['', null],
+    ['https://acme.example/mou.pdf', 'https://acme.example/mou.pdf'],
+  ])('accepts mouUrl %s', async (mouUrl, stored) => {
+    const res = await createHiringIntent(jsonRequest('/api/employer/hiring-intents', { ...base, mouUrl }));
+    expect(res.status).toBe(200);
+    expect(mocks.hiringIntentCreate.mock.calls[0][0].data.mouUrl).toBe(stored);
   });
 });

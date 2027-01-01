@@ -1,5 +1,6 @@
 import { after, NextResponse } from 'next/server';
 
+import { courseraApprovalBlockedByConsent, MINOR_CONSENT_REQUIRED_MESSAGE } from '@/lib/admin/courseraConsentGate';
 import { getUser } from '@/lib/auth/server';
 import { readJsonObjectBody } from '@/lib/api/readJsonBody';
 import { withTenantScope } from '@/lib/tenant/withTenantScope';
@@ -110,6 +111,7 @@ async function _POST(request: Request) {
           fullName: true,
           enrolledProgram: true,
           courseraEnrollmentApproved: true,
+          profile: { select: { isMinor: true, parentalConsentGiven: true } },
           wioaReviewStatus: true,
           courseEnrollments: {
             select: {
@@ -142,6 +144,14 @@ async function _POST(request: Request) {
       );
     }
   
+    // A prior seat approval can outlast guardian consent.
+    if (courseraApprovalBlockedByConsent(dbUser.profile)) {
+      return NextResponse.json(
+        { error: MINOR_CONSENT_REQUIRED_MESSAGE, code: 'MINOR_CONSENT_REQUIRED' },
+        { status: 403 },
+      );
+    }
+
     // Gate 2: enrolled program.
     const requestedProgramSlug = typeof o.programSlug === 'string' ? o.programSlug.trim() : '';
     const primaryProgram = resolveActiveDashboardProgram({

@@ -1,6 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { courseraApprovalBlockedByConsent } from './courseraConsentGate';
+import {
+  courseraApprovalBlockedByConsent,
+  nextCourseraEnrollmentApprovedForMerge,
+} from './courseraConsentGate';
 
 describe('courseraApprovalBlockedByConsent', () => {
   it('blocks a minor without guardian consent', () => {
@@ -26,5 +29,81 @@ describe('courseraApprovalBlockedByConsent', () => {
 
   it('allows a missing profile (legacy adult path)', () => {
     assert.equal(courseraApprovalBlockedByConsent(null), false);
+  });
+});
+
+describe('nextCourseraEnrollmentApprovedForMerge', () => {
+  const minorWithoutConsent = { isMinor: true, parentalConsentGiven: false };
+  const minorWithConsent = { isMinor: true, parentalConsentGiven: true };
+
+  it('does not copy a duplicate approval onto a minor without consent', () => {
+    assert.equal(
+      nextCourseraEnrollmentApprovedForMerge({
+        review: { wioaReviewStatus: null, lastStaffDecision: null },
+        primaryApproved: false,
+        secondaryApproved: true,
+        profile: minorWithoutConsent,
+      }),
+      false,
+    );
+  });
+
+  it('distinguishes an outstanding refusal from a request for more information after resubmission', () => {
+    const pending = (lastStaffDecision: string) => nextCourseraEnrollmentApprovedForMerge({
+      primaryApproved: false,
+      secondaryApproved: true,
+      profile: minorWithConsent,
+      review: { wioaReviewStatus: 'pending', lastStaffDecision },
+    });
+    assert.equal(pending('not_eligible'), false);
+    assert.equal(pending('needs_info'), true);
+  });
+
+  it('copies a duplicate approval onto a consented minor', () => {
+    assert.equal(
+      nextCourseraEnrollmentApprovedForMerge({
+        review: { wioaReviewStatus: null, lastStaffDecision: null },
+        primaryApproved: false,
+        secondaryApproved: true,
+        profile: minorWithConsent,
+      }),
+      true,
+    );
+  });
+
+  it('leaves an already-approved survivor approved', () => {
+    assert.equal(
+      nextCourseraEnrollmentApprovedForMerge({
+        review: { wioaReviewStatus: null, lastStaffDecision: null },
+        primaryApproved: true,
+        secondaryApproved: false,
+        profile: minorWithoutConsent,
+      }),
+      true,
+    );
+  });
+
+  it('copies a duplicate approval onto a missing profile', () => {
+    assert.equal(
+      nextCourseraEnrollmentApprovedForMerge({
+        review: { wioaReviewStatus: null, lastStaffDecision: null },
+        primaryApproved: false,
+        secondaryApproved: true,
+        profile: null,
+      }),
+      true,
+    );
+  });
+
+  it('copies a duplicate approval onto an adult', () => {
+    assert.equal(
+      nextCourseraEnrollmentApprovedForMerge({
+        review: { wioaReviewStatus: null, lastStaffDecision: null },
+        primaryApproved: false,
+        secondaryApproved: true,
+        profile: { isMinor: false, parentalConsentGiven: false },
+      }),
+      true,
+    );
   });
 });

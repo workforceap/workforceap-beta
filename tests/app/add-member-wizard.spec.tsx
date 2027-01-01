@@ -79,6 +79,71 @@ async function uploadParsedResume(container: HTMLElement, fileName = 'resume-a.p
   return file;
 }
 
+describe('AddMemberWizard enrollment funding', () => {
+  beforeEach(() => {
+    router.push.mockReset();
+    router.refresh.mockReset();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function draftGrant() {
+    render(<AddMemberWizard programs={programs} partners={[]} subgroups={[]} />);
+    chooseProgram('Program A');
+    goToStep(5);
+    fireEvent.change(screen.getByLabelText('Funding Source'), { target: { value: 'GRANT' } });
+    fireEvent.change(screen.getByLabelText('Funding Notes'), { target: { value: 'Program A award' } });
+  }
+
+  it('keeps funding for a reselected program but does not transfer it to a different one', () => {
+    draftGrant();
+    fireEvent.change(screen.getByLabelText(/Workspace Email/), { target: { value: 'learner@example.org' } });
+    chooseProgram('Program A');
+    goToStep(5);
+    expect(screen.getByLabelText('Funding Source')).toHaveValue('GRANT');
+    expect(screen.getByLabelText('Funding Notes')).toHaveValue('Program A award');
+
+    chooseProgram('Program B');
+    goToStep(5);
+    expect(screen.getByLabelText('Funding Source')).toHaveValue('');
+    expect(screen.getByLabelText('Funding Notes')).toHaveValue('');
+    expect(screen.getByLabelText(/Workspace Email/)).toHaveValue('learner@example.org');
+  });
+
+  it.each([
+    { enrollmentId: 'created-a', fundingOk: true },
+    { enrollmentId: 'created-a', fundingOk: false },
+    { enrollmentId: undefined, fundingOk: false },
+  ])('uses enrollment $enrollmentId from creation and reports funding success: $fundingOk', async ({
+    enrollmentId, fundingOk,
+  }) => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ ok: true, userId: 'new-member', enrollmentId }))
+      .mockResolvedValueOnce(new Response(null, { status: fundingOk ? 200 : 409 }));
+    vi.stubGlobal('fetch', fetchMock);
+    draftGrant();
+    goToStep(6);
+    fireEvent.click(screen.getByRole('button', { name: 'Create Member Account' }));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledOnce());
+    const destination = new URL(router.push.mock.calls[0][0], 'https://example.org');
+    expect(destination.pathname).toBe('/admin/members/new-member');
+    expect(destination.searchParams.get('toast')).toBe(fundingOk ? 'created' : 'created-with-warnings');
+    expect(destination.searchParams.has('setupError')).toBe(!fundingOk);
+    expect(fetchMock).toHaveBeenCalledTimes(enrollmentId ? 2 : 1);
+    if (enrollmentId && !fundingOk) expect(destination.searchParams.get('setupError')).toMatch(/enrollment changed/i);
+    if (enrollmentId) {
+      const [url, options] = fetchMock.mock.calls[1];
+      expect(url).toBe('/api/admin/members/new-member/enrollment-funding');
+      expect(JSON.parse(options.body)).toMatchObject({
+        expectedEnrollmentId: enrollmentId, fundingSource: 'GRANT', fundingNotes: 'Program A award',
+      });
+    }
+  });
+});
+
 describe('AddMemberWizard resume enhancement ownership', () => {
   beforeEach(() => {
     router.push.mockReset();

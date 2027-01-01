@@ -57,8 +57,9 @@ async function handle(_req: NextRequest) {
       };
     }
 
+    const failed = result.errors > 0;
     const runResult = {
-      ok: true,
+      ok: !failed,
       scanned: result.scanned,
       upserted: result.upserted,
       upsertedKnown: result.upsertedKnown,
@@ -70,13 +71,13 @@ async function handle(_req: NextRequest) {
       nextStart: result.nextStart,
       capped: result.capped,
       continuationScope: result.continuationScope,
-      coverage: result.errors > 0 ? 'retry_required' : result.capped ? 'partial' : 'complete',
+      coverage: failed ? 'retry_required' : result.capped ? 'partial' : 'complete',
       byUserCount: Object.keys(result.byUser).length,
       canonicalSeed,
     };
     await setCronRecordsProcessed(result.upserted);
-    await logCronRun(WORKFLOW_KEY, runResult, result.errors > 0 ? 'error' : 'ok');
-    return NextResponse.json(runResult);
+    await logCronRun(WORKFLOW_KEY, runResult, failed ? 'error' : 'ok');
+    return NextResponse.json(runResult, { status: failed ? 500 : 200 });
   } catch (err) {
     captureApiError(err, { route: 'cron/coursera-b4b-sync' });
     await logCronRun(

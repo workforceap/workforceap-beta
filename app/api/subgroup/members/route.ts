@@ -59,9 +59,12 @@ export const GET = withApiGuc(async () => {
 
   const seen = new Set<string>();
   const members = memberSubgroups
-    .filter((ms) => !ms.member.deletedAt && !seen.has(ms.member.id))
-    .map((ms) => {
+    .filter((ms) => {
+      if (ms.member.deletedAt || seen.has(ms.member.id)) return false;
       seen.add(ms.member.id);
+      return true;
+    })
+    .map((ms) => {
       const m = ms.member;
       const assignment = resolveTrainingProgressAssignment(
         m.enrolledProgram,

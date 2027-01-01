@@ -26,6 +26,38 @@ test('says there were no new wins when success lines are empty', () => {
   assert.doesNotMatch(html, /<ul><\/ul>/);
 });
 
+test('tailors empty-state copy when placements or certifications are opted out', () => {
+  const certsOnly = partnerWeeklyDigestHtml({
+    partnerName: 'Partner',
+    weekLabel: 'this week',
+    stageLines: ['1 in Applied'],
+    successLines: [],
+    includePlacements: false,
+  });
+  assert.match(certsOnly, /no new certifications logged for your referrals/);
+  assert.doesNotMatch(certsOnly, /placements/);
+
+  const placementsOnly = partnerWeeklyDigestHtml({
+    partnerName: 'Partner',
+    weekLabel: 'this week',
+    stageLines: ['1 in Applied'],
+    successLines: [],
+    includeCertifications: false,
+  });
+  assert.match(placementsOnly, /no new placements logged for your referrals/);
+  assert.doesNotMatch(placementsOnly, /certifications/);
+
+  const neither = partnerWeeklyDigestHtml({
+    partnerName: 'Partner',
+    weekLabel: 'this week',
+    stageLines: ['1 in Applied'],
+    successLines: [],
+    includeCertifications: false,
+    includePlacements: false,
+  });
+  assert.doesNotMatch(neither, /This week:/);
+});
+
 test('escapes untrusted partner name, week label, stages and wins', () => {
   const html = partnerWeeklyDigestHtml({
     partnerName: '<b>Acme</b>',

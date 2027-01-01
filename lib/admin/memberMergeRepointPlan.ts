@@ -164,11 +164,24 @@ export const MEMBER_MERGE_REPOINT_PLAN: RepointSpec[] = [
   { model: 'pointsTransaction', field: 'awardedBy' },
   { model: 'memberSubgroup', field: 'memberId', uniqueWith: ['subgroupId'] },
   { model: 'memberSubgroup', field: 'assignedBy' },
-  { model: 'subgroupLeader', field: 'userId', uniqueWith: ['subgroupId'] },
   { model: 'messageThread', field: 'memberId', uniqueWith: [], stranded: { noun: 'a message thread', plural: 'message threads', weight: 'review' }, resolution: { strategy: 'requireDecision', describeBy: ['updatedAt'] } },
   { model: 'messageThread', field: 'counselorUserId' },
   { model: 'messageThread', field: 'staffUserId' },
   { model: 'application', field: 'userId' },
+  // userId is a plain column, not a User FK, so GDPR erase can drop the member
+  // while the federal audit row survives. Enrollment still reads it
+  // (`loadLastWioaStaffDecision`). Leaving the rows on the merged-away account
+  // forgot a staff `not_eligible` after merge, and a new screening reopened
+  // enrollment (WAP-165). Only the subject pointer moves; the decision, notes,
+  // actor and eligibility snapshot do not.
+  { model: 'wioaReviewSnapshot', field: 'userId' },
+  // subjectUserId is a plain column, not a User FK, so the schema-coverage
+  // test would not notice it missing. persistGuardianConsent and the public
+  // questionnaire write the live member that pointer names. Leaving it on the
+  // merged-away account records consent and eligibility on a soft-deleted
+  // identity, and the survivor stays blocked from a Coursera seat. createdById
+  // is who minted the link (staff) and must not move.
+  { model: 'tokenizedLink', field: 'subjectUserId' },
   { model: 'learningProgress', field: 'userId', uniqueWith: ['pathwayId'], stranded: { noun: 'progress on a learning pathway', plural: 'learning pathways with progress', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'completed', kind: 'boolean' }, { column: 'progress', kind: 'number' }], copy: ['completed', 'progress'] } },
   { model: 'userCertification', field: 'userId', uniqueWith: ['certName'], stranded: { noun: 'a certification', plural: 'certifications', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'status', kind: 'rank', order: ['rejected', 'pending', 'approved'] }, { column: 'earnedAt', kind: 'date' }], copy: ['status', 'earnedAt', 'proofUrl', 'submittedAt', 'reviewedAt', 'reviewedById'] } },
   { model: 'readinessChecklist', field: 'userId', uniqueWith: ['itemKey'], stranded: { noun: 'a completed readiness item', plural: 'completed readiness items', weight: 'state' }, resolution: { strategy: 'preferStronger', rankBy: [{ column: 'completed', kind: 'boolean' }, { column: 'completedAt', kind: 'date' }], copy: ['completed', 'completedAt', 'completedBy', 'notes', 'valueText'] } },
@@ -195,7 +208,6 @@ export const MEMBER_MERGE_REPOINT_PLAN: RepointSpec[] = [
   // preferStronger cannot rank it: `learningHours` is a Decimal, and the `number` comparison only
   // reads JS numbers. Not labelled `stranded`: see STRANDING_NOT_SURFACED.
   { model: 'courseraLearningHoursSnapshot', field: 'userId', uniqueWith: ['courseraCourseId', 'snapshotDate'], resolution: { strategy: 'keepPrimary' } },
-  { model: 'subgroup', field: 'leaderId' },
   { model: 'subgroup', field: 'createdBy' },
   // Two-stage J5/J6 billing case: the live member link follows the survivor.
   // subject_member_id keeps the original subject; the database allows the move
@@ -215,7 +227,6 @@ export const STRANDING_NOT_SURFACED: Record<string, string> = {
   'pointsTransaction.userId': 'the same one-off award on both accounts; the counter is recomputed from the surviving ledger, so no points are lost',
   'partnerReferral.memberId': 'the same partner referring the same member twice; the surviving row says the same thing',
   'memberSubgroup.memberId': 'membership of a subgroup the primary is already in',
-  'subgroupLeader.userId': 'leadership of a subgroup the primary already leads',
   'userRole.userId': 'a role the primary already holds',
   'courseraLearningHoursSnapshot.userId': "one reading per course and day; where both accounts have one, the surviving account's stays and the other stays on the archived account, so that day can read lower than the larger of the two",
   'preScreeningDraft.userId': 'an unsubmitted draft, superseded by the submitted response, which is surfaced',
@@ -250,12 +261,18 @@ export const USER_FK_NOT_REPOINTED: Record<string, string> = {
   'enrollmentAgreementSubmission.reviewedByUserId': 'who reviewed the agreement; moving this would falsify the signature-review audit trail',
   'courseraCanonicalCourseMapping.createdById': 'who created a catalog mapping',
   'advisorSessionNote.authorId': 'who wrote the note; the member side is advisorSessionNote.memberId',
-  'chapter.leaderId': 'who leads a chapter — a staff role, not member data',
+  'chapter.leaderId': 'checkMergeConflicts refuses to retire a chapter leader',
+  'subgroup.leaderId': 'checkMergeConflicts refuses to retire a subgroup leader',
+  'subgroupLeader.userId': 'checkMergeConflicts refuses to retire a subgroup co-leader',
   'billingDesignatedSigner.userId': 'the designated billing signer principal (a staff identity set by an ops-reviewed change, not member data)',
 
   // --- deliberately blocked: executeMemberMerge checks both accounts before writes ---
   'enrollmentAgreementSubmission.memberId': 'nullable live link only; immutable subject/actor IDs are not User FKs; enrollmentAgreementMergeConflict refuses either historical subject having revisions',
   'enrollmentAgreementOperationLock.memberId': 'upload/erasure fences cannot be transferred; enrollmentAgreementMergeConflict refuses either account having a fence',
+
+  // --- blocked on the duplicate only: the survivor retains its own records ---
+  'memberLabDraft.userId': 'checkMergeConflicts protects the original learner, enrollment and immutable submission history',
+  'trainingBillingPacket.memberId': 'checkMergeConflicts preserves access to legacy signed packets on their original member',
 
   // --- member-owned and NOT moved today: gaps, listed so they are visible ---
   'referralCode.userId':
@@ -266,10 +283,8 @@ export const USER_FK_NOT_REPOINTED: Record<string, string> = {
   'referralConversion.refereeUserId': 'UNIQUE on refereeUserId; would collide and needs the same treatment as referralCode',
   'applyEligibilityScreening.userId': 'UNIQUE on userId; not moved today',
   'chapterMember.userId': 'chapter membership is not moved today',
-  'memberLabDraft.userId': 'lab drafts are not moved today',
   'trainingStudyPlan.userId': 'study plans are not moved today',
   'trainingCourseWork.userId': 'coursework is not moved today',
-  'trainingBillingPacket.memberId': 'billing packets are not moved today',
   'coachMemory.userId': 'AI coach memory is not moved today',
   'advisorSessionNote.memberId': 'advisor notes about the member are not moved today',
   'employerSubscription.userId': 'an employer-side subscription, not member data',
@@ -287,7 +302,7 @@ export const USER_FK_NOT_REPOINTED: Record<string, string> = {
  * generic repoint loop, so absent from the plan on purpose.
  */
 export const USER_FK_HANDLED_ELSEWHERE: Record<string, string> = {
-  'profile.userId': 'uniqueMoves — moved only when the primary has none',
+  'profile.userId': 'Only a member profile may move; recheck its role. Lift missing guardian consent onto an existing profile.',
   'memberPoints.userId': 'uniqueMoves, then the total is recomputed from the ledger',
   'counselor.userId': 'uniqueMoves',
   'mentor.userId': 'uniqueMoves',

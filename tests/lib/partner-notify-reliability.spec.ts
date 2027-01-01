@@ -140,7 +140,51 @@ describe('new-member assignment email and the partner minor rule', () => {
       select: expect.objectContaining({ profile: { select: { isMinor: true, dob: true, ferpaConsentGiven: true } } }),
     }));
     expect(mocks.partner).toHaveBeenCalledWith(expect.objectContaining({
-      select: expect.objectContaining({ partnerType: true }),
+      select: expect.objectContaining({ active: true, partnerType: true }),
     }));
+  });
+});
+
+describe('deactivated partner guard (partner.active === false)', () => {
+  it('filters active partners in partnerReferral.findFirst and never sends milestone email (including Job placement) to a deactivated partner', async () => {
+    mocks.referral.mockResolvedValue({
+      member: { fullName: 'Synthetic Member', profile: null },
+      partner: {
+        active: false,
+        name: 'Deactivated Community Partner',
+        contactEmail: 'partner@workforceap.org',
+        notifyOnPlaced: true,
+        partnerType: 'community',
+      },
+    });
+
+    await sendPartnerMilestoneEmail('member-1', 'Job placement', {
+      Employer: 'Acme',
+      Role: 'Support Tech',
+    });
+
+    expect(mocks.referral).toHaveBeenCalledWith(expect.objectContaining({
+      where: { memberId: 'member-1', partner: { active: true } },
+      include: expect.objectContaining({
+        partner: {
+          select: expect.objectContaining({ active: true }),
+        },
+      }),
+    }));
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('never sends new-member assignment email when partner.active === false', async () => {
+    mocks.member.mockResolvedValue({ fullName: 'Synthetic Member', profile: null });
+    mocks.partner.mockResolvedValue({
+      active: false,
+      name: 'Deactivated Partner',
+      contactEmail: 'partner@workforceap.org',
+      partnerType: 'community',
+    });
+
+    await sendPartnerNewMemberAssignedEmail('member-1', 'partner-1');
+
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 });
