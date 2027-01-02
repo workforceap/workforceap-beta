@@ -8,6 +8,7 @@ import { getClientIpFromRequest } from '@/lib/http/clientIp';
 import { apiError } from '@/lib/http/errorResponse';
 import { getSupabaseEnv } from '@/lib/supabase/env';
 import { readJsonObjectBody } from '@/lib/api/readJsonBody';
+import { recordStaffSignIn } from '@/lib/auth/staffSignInRecords';
 
 /**
  * POST /api/auth/setup-mfa
@@ -136,7 +137,7 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'Failed to create challenge.' }, { status: 500 });
   }
 
-  const { error: verifyError } = await supabase.auth.mfa.verify({
+  const { data: verifyData, error: verifyError } = await supabase.auth.mfa.verify({
     factorId,
     challengeId: challengeData.id,
     code,
@@ -145,6 +146,9 @@ export async function PATCH(request: Request) {
   if (verifyError) {
     return NextResponse.json({ error: 'Invalid code. Please try again.' }, { status: 401 });
   }
+
+  const userId = verifyData?.user?.id;
+  if (userId) recordStaffSignIn({ userId }, { kind: 'factor_enrolled' }, request);
 
   return NextResponse.json({ ok: true, message: 'MFA enabled successfully.' }, { headers: { 'Cache-Control': 'no-store' } });
 
