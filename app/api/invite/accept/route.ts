@@ -12,7 +12,9 @@ import {
   decideInviteAcceptExistingPartnerLink,
   decideInviteAcceptPartnerProvisioning,
   decideInviteAcceptExistingProfileRole,
+  decideInviteAcceptExistingTenant,
   InviteAcceptExistingProfileError,
+  InviteAcceptWrongOrganizationError,
   profileRoleForInvitation,
   decideInviteAcceptExistingProgram,
 } from '@/lib/invitations/resolveInviteAcceptOrg';
@@ -69,6 +71,17 @@ function refuseExistingProfileRole() {
   );
 }
 
+function refuseWrongOrganization() {
+  return NextResponse.json(
+    {
+      error:
+        'This account already belongs to another organization. An administrator has to move it; this invitation cannot.',
+      code: 'WRONG_ORGANIZATION',
+    },
+    { status: 409 },
+  );
+}
+
 async function assertInviteAcceptProfileRole(
   tx: InviteTx,
   userId: string,
@@ -98,14 +111,36 @@ async function loadInviteAcceptProgramAssignment(tx: InviteTx, userId: string) {
   const existingById = await tx.user.findFirst({
     where: { id: userId },
     select: {
+      organizationId: true,
       enrolledProgram: true,
       courseEnrollments: { where: { isPrimary: true }, take: 1, select: { programSlug: true } },
     },
   });
   return {
+    organizationId: existingById?.organizationId ?? null,
     enrolledProgram: existingById?.enrolledProgram ?? null,
     primaryProgramSlug: existingById?.courseEnrollments?.[0]?.programSlug ?? null,
   };
+}
+
+async function assertInviteAcceptExistingTenant(
+  tx: InviteTx,
+  inviteeOrganizationId: string | null,
+  invitedById: string,
+) {
+  if (!inviteeOrganizationId) return;
+  const inviter = await tx.user.findUnique({
+    where: { id: invitedById },
+    select: { organizationId: true },
+  });
+  if (
+    decideInviteAcceptExistingTenant({
+      inviteeOrganizationId,
+      inviterOrganizationId: inviter?.organizationId,
+    }) === 'refuse'
+  ) {
+    throw new InviteAcceptWrongOrganizationError();
+  }
 }
 
 const inviteAcceptExistingUserSelect = {
@@ -656,6 +691,13 @@ async function acceptExistingUser(
         throw new InviteAcceptAlreadyEnrolledError();
       }
 
+      _txStep = 'assert_existing_tenant';
+      await assertInviteAcceptExistingTenant(
+        tx,
+        programAssignment.organizationId,
+        invitation.invitedById,
+      );
+
       _txStep = 'resolve_existing_affiliation';
       const partnerTargetId = await requirePartnerInviteTarget(tx, invitation);
       if (partnerTargetId) {
@@ -801,6 +843,9 @@ async function acceptExistingUser(
     }
     if (dbError instanceof InviteAcceptExistingProfileError) {
       return refuseExistingProfileRole();
+    }
+    if (dbError instanceof InviteAcceptWrongOrganizationError) {
+      return refuseWrongOrganization();
     }
     if (dbError instanceof InviteAcceptAlreadyEnrolledError) {
       return NextResponse.json(
@@ -1003,6 +1048,13 @@ async function finishNewUserDbSetup(
       }
       const assignProgram = programDecision === 'assign' && Boolean(invitation.programSlug);
 
+      _txStep = 'assert_existing_tenant';
+      await assertInviteAcceptExistingTenant(
+        tx,
+        programAssignment.organizationId,
+        invitation.invitedById,
+      );
+
       _txStep = 'assert_partner_provisioning';
       const partnerTargetId = await requirePartnerInviteTarget(tx, invitation);
 
@@ -1112,6 +1164,9 @@ async function finishNewUserDbSetup(
     }
     if (dbError instanceof InviteAcceptExistingProfileError) {
       return refuseExistingProfileRole();
+    }
+    if (dbError instanceof InviteAcceptWrongOrganizationError) {
+      return refuseWrongOrganization();
     }
     if (dbError instanceof InviteAcceptAlreadyEnrolledError) {
       return NextResponse.json(

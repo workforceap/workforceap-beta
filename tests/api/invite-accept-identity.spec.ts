@@ -60,6 +60,7 @@ function inviteRequest(password = 'NewPassword123!') {
 
 function existingUserRow(overrides: {
   email?: string;
+  organizationId?: string;
   enrolledProgram?: string | null;
   courseEnrollments?: Array<{ programSlug: string }>;
 } = {}) {
@@ -67,6 +68,7 @@ function existingUserRow(overrides: {
     id: appUserId,
     fullName: 'Invitee',
     email: overrides.email ?? email,
+    organizationId: overrides.organizationId ?? 'org-1',
     enrolledProgram: overrides.enrolledProgram ?? null,
     courseEnrollments: overrides.courseEnrollments ?? [],
   };
@@ -199,6 +201,50 @@ describe('public invitation acceptance identity boundary', () => {
     expect(body.code).toBe('ALREADY_PRIVILEGED');
     expect(prisma.invitation.updateMany).not.toHaveBeenCalled();
     expect(prisma.profile.update).not.toHaveBeenCalled();
+  });
+
+  it('does not grant a staff role to an existing user in another organization', async () => {
+    vi.mocked(prisma.invitation.findFirst).mockResolvedValue({
+      id: 'inv-1', email, role: 'admin', invitedById: 'inviter-1',
+      subgroupId: null, partnerId: null, counselorAffiliation: null,
+      programSlug: null, status: 'pending', expiresAt: new Date('2999-01-01'),
+    } as never);
+    mockExistingUserLookup(existingUserRow({ organizationId: 'org-2' }));
+    vi.mocked(prisma.profile.findFirst).mockResolvedValue({ id: 'profile-1', role: 'member' } as never);
+    vi.mocked(prisma.role.findFirst).mockResolvedValue({ id: 'admin-role' } as never);
+    authAdmin.getUserById.mockResolvedValue({ data: { user: { id: appUserId, email } }, error: null });
+
+    const response = await POST(inviteRequest());
+    const body = await response.json() as { code?: string };
+
+    expect(response.status).toBe(409);
+    expect(body.code).toBe('WRONG_ORGANIZATION');
+    expect(prisma.invitation.updateMany).not.toHaveBeenCalled();
+    expect(prisma.userRole.upsert).not.toHaveBeenCalled();
+    expect(prisma.profile.update).not.toHaveBeenCalled();
+  });
+
+  it('does not grant a staff role when a signed-in Auth id belongs to another organization', async () => {
+    vi.mocked(prisma.invitation.findFirst).mockResolvedValue({
+      id: 'inv-1', email, role: 'admin', invitedById: 'inviter-1',
+      subgroupId: null, partnerId: null, counselorAffiliation: null,
+      programSlug: null, status: 'pending', expiresAt: new Date('2999-01-01'),
+    } as never);
+    vi.mocked(getUser).mockResolvedValue({ id: appUserId, email } as never);
+    vi.mocked(prisma.user.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.user.findFirst).mockResolvedValue({
+      id: appUserId, organizationId: 'org-2', enrolledProgram: null, courseEnrollments: [],
+    } as never);
+    vi.mocked(prisma.profile.findFirst).mockResolvedValue({ id: 'profile-1', role: 'member' } as never);
+    vi.mocked(prisma.role.findFirst).mockResolvedValue({ id: 'admin-role' } as never);
+
+    const response = await POST(inviteRequest(''));
+    const body = await response.json() as { code?: string };
+
+    expect(response.status).toBe(409);
+    expect(body.code).toBe('WRONG_ORGANIZATION');
+    expect(prisma.invitation.updateMany).not.toHaveBeenCalled();
+    expect(prisma.userRole.upsert).not.toHaveBeenCalled();
   });
 
   it('accepts a same-role staff retry without rewriting profiles.role', async () => {
