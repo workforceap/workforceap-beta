@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { logger } from '@/lib/observability/logger';
 import { crossTenantOK } from '@/lib/tenant/withTenantScope';
-import { getProgramBySlug } from '@/lib/content/programs';
+import { getProgramBySlug, usesStaticCoursesForUnpinnedProgress } from '@/lib/content/programs';
 import { canonicalizeProgramSlug, programSlugsEquivalent } from '@/lib/content/programSlug';
 import { getProgramCoursesForCurriculumVersion } from '@/lib/member/curriculumAssignment';
 import { reconcileProgramProgress } from '@/lib/coursera/progressReconciliation';
@@ -178,7 +178,7 @@ export function deriveCoursePercent(row: CourseRow): number | null {
   const pinnedCurriculumVersion = enrollment.pinnedEnrollment?.curriculumVersion;
   const validatedCourses = pinnedCurriculumVersion
     ? getProgramCoursesForCurriculumVersion(program, pinnedCurriculumVersion)
-    : program.syllabus && !program.curriculumMigrationPending
+    : usesStaticCoursesForUnpinnedProgress(program)
       ? program.courses
       : courseDbRows.length > 0
         ? courseDbRows.map((course) => ({
