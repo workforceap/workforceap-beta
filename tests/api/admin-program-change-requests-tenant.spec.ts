@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   userUpdate: vi.fn(),
   userFindUnique: vi.fn(),
   enrollmentUpdateMany: vi.fn(),
+  applicationUpdateMany: vi.fn(),
   upsertEnrollment: vi.fn(),
   migrationPending: vi.fn(),
   rewardReferral: vi.fn(),
@@ -62,6 +63,7 @@ vi.mock('@/lib/db/prisma', () => ({
           },
           user: { update: h.userUpdate, findUnique: h.userFindUnique },
           courseEnrollment: { updateMany: h.enrollmentUpdateMany },
+          application: { updateMany: h.applicationUpdateMany },
         });
       }
       return Promise.all(arg as Promise<unknown>[]);
@@ -223,6 +225,7 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
     h.userUpdate.mockResolvedValue({ id: MEMBER_ID });
     h.userFindUnique.mockResolvedValue({ profile: null });
     h.enrollmentUpdateMany.mockResolvedValue({ count: 1 });
+    h.applicationUpdateMany.mockResolvedValue({ count: 0 });
     h.upsertEnrollment.mockResolvedValue({ id: 'enroll-1' });
     h.findUnique.mockResolvedValue(reviewedRequest);
     h.rewardReferral.mockResolvedValue(false);
@@ -321,6 +324,7 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
     expect(h.updateMany).not.toHaveBeenCalled();
     expect(h.userUpdate).not.toHaveBeenCalled();
     expect(h.enrollmentUpdateMany).not.toHaveBeenCalled();
+    expect(h.applicationUpdateMany).not.toHaveBeenCalled();
     expect(h.upsertEnrollment).not.toHaveBeenCalled();
     expect(h.rewardReferral).not.toHaveBeenCalled();
     expect(h.trackEvent).not.toHaveBeenCalled();
@@ -373,6 +377,7 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
   function expectNoReviewEffects() {
     expect(h.userUpdate).not.toHaveBeenCalled();
     expect(h.enrollmentUpdateMany).not.toHaveBeenCalled();
+    expect(h.applicationUpdateMany).not.toHaveBeenCalled();
     expect(h.upsertEnrollment).not.toHaveBeenCalled();
     expect(h.rewardReferral).not.toHaveBeenCalled();
     expect(h.trackEvent).not.toHaveBeenCalled();
@@ -460,6 +465,7 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
     expect(h.userUpdate).not.toHaveBeenCalled();
     expect(h.userFindUnique).not.toHaveBeenCalled();
     expect(h.enrollmentUpdateMany).not.toHaveBeenCalled();
+    expect(h.applicationUpdateMany).not.toHaveBeenCalled();
     expect(h.upsertEnrollment).not.toHaveBeenCalled();
     expect(h.rewardReferral).not.toHaveBeenCalled();
   });
@@ -505,6 +511,14 @@ describe('PATCH /api/admin/program-change-requests/[id]', () => {
         }),
       }),
     );
+    expect(h.applicationUpdateMany).toHaveBeenCalledWith({
+      where: {
+        userId: MEMBER_ID,
+        status: 'PENDING',
+        user: { organizationId: ORG_ID, deletedAt: null },
+      },
+      data: { status: 'APPROVED' },
+    });
     expect(h.rewardReferral).toHaveBeenCalledWith(MEMBER_ID);
   });
 

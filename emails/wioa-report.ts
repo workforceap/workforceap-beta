@@ -4,6 +4,20 @@
 
 import { escapeHtml } from '@/lib/email/escapeHtml';
 
+/**
+ * Canonical bucket key + human-readable label for period-active members (or
+ * verified placements) that have no assigned program slug, keeping the
+ * per-program table sum reconciled with the headline totals.
+ */
+export const WIOA_UNASSIGNED_PROGRAM_SLUG = 'unassigned' as const;
+export const WIOA_UNASSIGNED_PROGRAM_LABEL = 'Unassigned / Other' as const;
+
+export function formatWioaProgramLabel(programSlug: string): string {
+  return programSlug === WIOA_UNASSIGNED_PROGRAM_SLUG
+    ? WIOA_UNASSIGNED_PROGRAM_LABEL
+    : programSlug;
+}
+
 function n(v: number | null): string {
   if (v === null || v === undefined) return '—';
   return escapeHtml(String(Math.max(0, Math.floor(Number(v) || 0))));
@@ -45,7 +59,7 @@ export function wioaReportHtml(params: {
     .map(
       (p) => `
       <tr>
-        <td style="padding: 0.75rem; border: 1px solid #e5e5e5;">${escapeHtml(p.programSlug)}</td>
+        <td style="padding: 0.75rem; border: 1px solid #e5e5e5;">${escapeHtml(formatWioaProgramLabel(p.programSlug))}</td>
         <td style="padding: 0.75rem; border: 1px solid #e5e5e5; text-align: center;">${n(p.activeMembers)}</td>
         <td style="padding: 0.75rem; border: 1px solid #e5e5e5; text-align: center;">${n(p.completers)}</td>
         <td style="padding: 0.75rem; border: 1px solid #e5e5e5; text-align: center;">${n(p.placements)}</td>
