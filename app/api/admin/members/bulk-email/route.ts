@@ -36,6 +36,13 @@ function getFrom(): string {
   return process.env.EMAIL_FROM || 'WorkforceAP <hello@workforceap.org>';
 }
 
+const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+
+/** Provider errors often echo the recipient address; never return it in the JSON body. */
+function redactEmails(message: string): string {
+  return message.replace(EMAIL_PATTERN, '[redacted email]');
+}
+
 function substituteVars(template: string, vars: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (_match, key) => vars[key] ?? '');
 }
@@ -108,10 +115,11 @@ async function _POST(request: NextRequest) {
     const waitForSendSlot = createBoundedPacer({ intervalMs: BULK_EMAIL_CRON_INTERVAL_MS });
 
     for (const member of members) {
-      const firstName = member.fullName.trim().split(/\s+/)[0] || 'there';
+      const fullName = member.fullName?.trim() ?? '';
+      const firstName = fullName.split(/\s+/)[0] || 'there';
       const vars = {
         firstName,
-        fullName: member.fullName,
+        fullName,
         email: member.email,
         programName: member.enrolledProgram ?? 'your program',
       };
@@ -192,7 +200,9 @@ async function _POST(request: NextRequest) {
         const msg = err instanceof FixtureRecipientSkippedError
           ? `skipped (${err.reason})`
           : err instanceof Error ? err.message : String(err);
-        errors.push(`${member.fullName} (${member.email}): ${msg}`);
+        // Identify the member by name and id only; the email address is PII and
+        // may also appear inside the provider message, so redact both.
+        errors.push(`${fullName || 'Member'} (${member.id}): ${redactEmails(msg)}`);
         console.error(`[bulk-email] failed for ${member.id}:`, err);
       }
     }

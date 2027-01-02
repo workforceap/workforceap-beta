@@ -1,10 +1,10 @@
 // @vitest-environment node
 /**
  * POST /api/apply/confirmation-email is an unauthenticated send path.
- * Over-quota is 429 before parse. Missing IP currently keys the limiter as
- * "unknown" (pinned). The IP limiter currently uses the first x-forwarded-for
- * hop (pinned). A recent application must exist before the branded email is
- * sent.
+ * Over-quota is 429 before parse. Missing or spoofed bare x-forwarded-for
+ * keys the limiter as "unknown"; trusted proxy headers resolve the real client
+ * IP via getClientIpFromRequest. A recent application must exist before the
+ * branded email is sent.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -83,12 +83,23 @@ describe('POST /api/apply/confirmation-email leftover gates', () => {
     expect(h.sendApplicationConfirmationEmail).not.toHaveBeenCalled();
   });
 
-  it('currently keys the IP limiter with the first x-forwarded-for hop (pinned)', async () => {
+  it('ignores a bare spoofed x-forwarded-for header and keys the IP limiter as unknown', async () => {
     h.checkConfirmationEmailRateLimit.mockResolvedValue({ success: false });
     await POST(
       postRequest(VALID, { 'x-forwarded-for': '198.51.100.1, 203.0.113.40' }) as never,
     );
-    expect(h.checkConfirmationEmailRateLimit).toHaveBeenCalledWith('198.51.100.1');
+    expect(h.checkConfirmationEmailRateLimit).toHaveBeenCalledWith('unknown');
+  });
+
+  it('keys the IP limiter with the trusted proxy client IP instead of a spoofed first x-forwarded-for hop', async () => {
+    h.checkConfirmationEmailRateLimit.mockResolvedValue({ success: false });
+    await POST(
+      postRequest(VALID, {
+        'x-vercel-id': 'iad1::abc',
+        'x-forwarded-for': '198.51.100.1, 203.0.113.40',
+      }) as never,
+    );
+    expect(h.checkConfirmationEmailRateLimit).toHaveBeenCalledWith('203.0.113.40');
   });
 
   it('returns 400 on invalid JSON without looking up an application', async () => {

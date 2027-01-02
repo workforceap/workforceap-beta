@@ -67,7 +67,7 @@ function postRequest(body?: unknown, headers?: Record<string, string>) {
   return new Request('http://localhost/api/member/prep-bundle/send', {
     method: 'POST',
     headers: {
-      'x-forwarded-for': '203.0.113.10',
+      'x-real-ip': '203.0.113.10',
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       ...headers,
     },
@@ -110,6 +110,21 @@ describe('POST /api/member/prep-bundle/send', () => {
     expect(h.checkContactRateLimit).toHaveBeenCalledWith('203.0.113.10');
     expect(h.fetchInterviewPrepBundle).not.toHaveBeenCalled();
     expect(h.sendInterviewPrepBundleEmail).not.toHaveBeenCalled();
+  });
+
+  it('ignores a bare spoofed x-forwarded-for header and keys the limiter as unknown', async () => {
+    h.checkContactRateLimit.mockResolvedValue({ success: false });
+    const spoofedReq = new Request('http://localhost/api/member/prep-bundle/send', {
+      method: 'POST',
+      headers: {
+        'x-forwarded-for': '198.51.100.9',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({}),
+    });
+    const res = await POST(spoofedReq as never);
+    expect(res.status).toBe(429);
+    expect(h.checkContactRateLimit).toHaveBeenCalledWith('unknown');
   });
 
   it('returns 400 on invalid JSON without reading the bundle', async () => {
