@@ -62,6 +62,7 @@ describe('POST /api/member/request-help', () => {
     vi.clearAllMocks();
     vi.mocked(getUser).mockResolvedValue({ id: 'member-1' } as never);
     vi.mocked(prisma.user.findUnique).mockResolvedValue(member as never);
+    vi.mocked(checkContactRateLimit).mockResolvedValue({ success: true });
   });
 
   it('emails the assigned counselor and reports who: sentTo counselor plus the saved name', async () => {
@@ -111,7 +112,31 @@ describe('POST /api/member/request-help', () => {
     const res = await POST(request());
 
     expect(res.status).toBe(429);
+    expect(checkContactRateLimit).toHaveBeenCalledWith('unknown');
     expect(sendBrandedEmailOrThrowOnSkip).not.toHaveBeenCalled();
+  });
+
+  it('ignores spoofed bare x-forwarded-for and uses trusted proxy headers for rate limiting', async () => {
+    vi.mocked(checkContactRateLimit)
+      .mockResolvedValueOnce({ success: false })
+      .mockResolvedValueOnce({ success: false });
+
+    const spoofed = new Request('http://localhost:3000/api/member/request-help', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '198.51.100.9' },
+    }) as unknown as import('next/server').NextRequest;
+    expect((await POST(spoofed)).status).toBe(429);
+    expect(checkContactRateLimit).toHaveBeenLastCalledWith('unknown');
+
+    const trusted = new Request('http://localhost:3000/api/member/request-help', {
+      method: 'POST',
+      headers: {
+        'x-vercel-forwarded-for': '203.0.113.42',
+        'x-forwarded-for': '198.51.100.9',
+      },
+    }) as unknown as import('next/server').NextRequest;
+    expect((await POST(trusted)).status).toBe(429);
+    expect(checkContactRateLimit).toHaveBeenLastCalledWith('203.0.113.42');
   });
 
   it('500 when email is not configured, so the page can offer Messages instead', async () => {

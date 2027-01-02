@@ -1,8 +1,9 @@
 // @vitest-environment node
 /**
  * POST /api/careers/recommend is a public quiz scorer. Over-quota is 429
- * before parse using the first x-forwarded-for hop. Invalid JSON / quiz is
- * 400. A missing IP currently keys the limiter as "unknown" (pinned).
+ * before parse using the trusted proxy client IP (ignoring spoofed bare
+ * x-forwarded-for). Invalid JSON / quiz is 400. A missing or untrusted IP
+ * keys the limiter as "unknown".
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -62,20 +63,31 @@ describe('POST /api/careers/recommend', () => {
     h.buildCareerMatchResult.mockResolvedValue(MATCH);
   });
 
-  it('returns 429 before parse when over quota, using the first x-forwarded-for hop', async () => {
+  it('returns 429 before parse when over quota, using the trusted proxy client IP instead of spoofed x-forwarded-for', async () => {
     h.checkCareersRecommendRateLimit.mockResolvedValue({ success: false });
     const res = await POST(
-      postRequest(QUIZ, { 'x-forwarded-for': '198.51.100.9, 10.0.0.1' }) as never,
+      postRequest(QUIZ, {
+        'x-vercel-forwarded-for': '203.0.113.40',
+        'x-forwarded-for': '198.51.100.9, 10.0.0.1',
+      }) as never,
     );
     expect(res.status).toBe(429);
     expect(await res.json()).toEqual({
       error: 'Too many requests. Please wait a moment and try again.',
     });
-    expect(h.checkCareersRecommendRateLimit).toHaveBeenCalledWith('198.51.100.9');
+    expect(h.checkCareersRecommendRateLimit).toHaveBeenCalledWith('203.0.113.40');
     expect(h.buildCareerMatchResult).not.toHaveBeenCalled();
   });
 
-  it('currently keys the limiter as unknown when no client IP is present (pinned)', async () => {
+  it('ignores a bare spoofed x-forwarded-for header and keys the limiter as unknown', async () => {
+    const res = await POST(
+      postRequest(QUIZ, { 'x-forwarded-for': '198.51.100.9, 203.0.113.40' }) as never,
+    );
+    expect(res.status).toBe(200);
+    expect(h.checkCareersRecommendRateLimit).toHaveBeenCalledWith('unknown');
+  });
+
+  it('keys the limiter as unknown when no client IP is present', async () => {
     const res = await POST(postRequest(QUIZ) as never);
     expect(res.status).toBe(200);
     expect(h.checkCareersRecommendRateLimit).toHaveBeenCalledWith('unknown');

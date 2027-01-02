@@ -269,11 +269,49 @@ describe('Bulk operations', () => {
       vi.mocked(getResend).mockReturnValue({ emails: { send: sendMock } } as any);
 
       const res = await bulkEmailPost(makeRequest({ memberIds: [uid(1), uid(2)], subject: 'Hi', body: 'Hello', sendAsEmail: true, createMessage: true }));
-      expect(await res.json()).toEqual({ sent: 1, messagesCreated: 1, total: 2, errors: ['Alice (alice@example.org): Recipient rejected'] });
+      const body = await res.json();
+      expect(body).toEqual({ sent: 1, messagesCreated: 1, total: 2, errors: [`Alice (${uid(1)}): Recipient rejected`] });
+      expect(JSON.stringify(body)).not.toContain('alice@example.org');
       expect(sendMock).toHaveBeenCalledTimes(2);
       expect(mockTx.message.create).toHaveBeenCalledTimes(1);
       expect(createNotification).toHaveBeenCalledTimes(1);
       expect(createNotification).toHaveBeenCalledWith(expect.objectContaining({ userId: uid(2) }));
+    });
+
+    it('redacts email addresses echoed inside provider errors and falls back to Member for blank names', async () => {
+      vi.mocked(getUser).mockResolvedValue({ id: uid(99), email: 'admin@example.com' } as any);
+      vi.mocked(isAdmin).mockResolvedValue(true);
+      vi.mocked(getActorOrganizationId).mockResolvedValue('org-1');
+      vi.mocked(prisma.user.findMany).mockResolvedValue([
+        { id: uid(1), email: 'alice@example.org', fullName: 'Alice Smith', enrolledProgram: null, organizationId: 'org-1' },
+        { id: uid(2), email: 'blank@example.org', fullName: '   ', enrolledProgram: null, organizationId: 'org-1' },
+      ] as any);
+      const sendMock = vi.fn()
+        .mockResolvedValueOnce({
+          data: null,
+          error: { name: 'validation_error', message: 'Invalid recipient alice@example.org (from postmaster@relay.test)' },
+        })
+        .mockRejectedValueOnce(new Error('Mailbox unavailable for blank@example.org'));
+      vi.mocked(getResend).mockReturnValue({ emails: { send: sendMock } } as any);
+
+      const res = await bulkEmailPost(
+        makeRequest({ memberIds: [uid(1), uid(2)], subject: 'Hi', body: 'Hello', sendAsEmail: true, createMessage: false })
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body).toEqual({
+        sent: 0,
+        messagesCreated: 0,
+        total: 2,
+        errors: [
+          `Alice Smith (${uid(1)}): Invalid recipient [redacted email] (from [redacted email])`,
+          `Member (${uid(2)}): Mailbox unavailable for [redacted email]`,
+        ],
+      });
+      const serialized = JSON.stringify(body);
+      expect(serialized).not.toContain('alice@example.org');
+      expect(serialized).not.toContain('blank@example.org');
+      expect(serialized).not.toContain('postmaster@relay.test');
     });
 
     it('returns 503 when email not configured and sendAsEmail true', async () => {

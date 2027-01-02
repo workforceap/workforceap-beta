@@ -36,7 +36,7 @@ import { checkContactRateLimit } from '@/lib/rate-limit';
 function makeRequest(body: Record<string, unknown> = {}) {
   return new Request('http://localhost:3000/api/contact', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.9' },
+    headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.9' },
     body: JSON.stringify({
       first_name: 'Ada',
       last_name: 'Lovelace',
@@ -65,7 +65,7 @@ function makeNativeFormRequest(overrides: Record<string, string> = {}) {
     headers: {
       'content-type': 'application/x-www-form-urlencoded',
       accept: 'text/html,application/xhtml+xml',
-      'x-forwarded-for': '203.0.113.9',
+      'x-real-ip': '203.0.113.9',
     },
     body: fields.toString(),
   }) as any;
@@ -187,6 +187,33 @@ describe('POST /api/contact', () => {
       expect(res.status).toBe(200);
       expect(res.headers.get('location')).toBeNull();
       expect(await res.json()).toEqual({ ok: true });
+    });
+
+    it('ignores bare spoofed x-forwarded-for for rate limiting and Turnstile remoteip', async () => {
+      process.env.NEXT_PUBLIC_CAPTCHA_ENABLED = 'true';
+      process.env.TURNSTILE_SECRET_KEY = 'secret';
+      process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY = 'site';
+      const { verifyTurnstileResponse } = await import('@/lib/turnstile/verifyTurnstile');
+      resend.send.mockResolvedValueOnce({ data: { id: 'email-5' } });
+      const req = new Request('http://localhost:3000/api/contact', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': '198.51.100.99',
+        },
+        body: JSON.stringify({
+          first_name: 'Ada',
+          last_name: 'Lovelace',
+          email: 'ada@example.com',
+          topic: 'Programs',
+          message: 'How do I enroll?',
+          cf_turnstile_response: 'tok-spoof',
+        }),
+      }) as any;
+      const res = await POST(req);
+      expect(res.status).toBe(200);
+      expect(checkContactRateLimit).toHaveBeenCalledWith('unknown');
+      expect(vi.mocked(verifyTurnstileResponse)).toHaveBeenCalledWith('secret', 'tok-spoof', undefined);
     });
   });
 });
