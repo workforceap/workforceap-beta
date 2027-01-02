@@ -6,6 +6,10 @@
  * /api/admin/reports/wioa/generate.
  */
 
+import {
+  WIOA_UNASSIGNED_PROGRAM_LABEL,
+  WIOA_UNASSIGNED_PROGRAM_SLUG,
+} from '@/emails/wioa-report';
 import { canonicalizeProgramSlug } from '@/lib/content/programSlug';
 import { prisma } from '@/lib/db/prisma';
 import {
@@ -14,6 +18,8 @@ import {
   verifiedPlacementWhere,
 } from '@/lib/reporting/funderOutcomes';
 import { crossTenantOK, withTenantScope } from '@/lib/tenant/withTenantScope';
+
+export { WIOA_UNASSIGNED_PROGRAM_LABEL, WIOA_UNASSIGNED_PROGRAM_SLUG };
 
 export type WioaReportProgram = {
   programSlug: string;
@@ -36,6 +42,39 @@ export type WioaReport = {
   programs: WioaReportProgram[];
   rawJson: Record<string, unknown>;
 };
+
+/**
+ * Resolve one canonical program bucket per active member so every member in the
+ * headline count lands in exactly one row of the breakdown table (primary
+ * `CourseEnrollment` first, then legacy `User.enrolledProgram`, then
+ * `WIOA_UNASSIGNED_PROGRAM_SLUG`).
+ */
+export function resolveWioaMemberProgramSlug(member: {
+  enrolledProgram?: string | null;
+  courseEnrollments?: ReadonlyArray<{ programSlug?: string | null }>;
+}): string {
+  const enrollmentSlug = member.courseEnrollments
+    ?.find((row) => Boolean(row.programSlug?.trim()))
+    ?.programSlug?.trim();
+  const raw = enrollmentSlug || member.enrolledProgram?.trim() || '';
+  if (!raw) return WIOA_UNASSIGNED_PROGRAM_SLUG;
+  const canonical = canonicalizeProgramSlug(raw).trim();
+  return canonical || WIOA_UNASSIGNED_PROGRAM_SLUG;
+}
+
+function normalizePlacementProgramSlug(programSlug: string | null | undefined): string {
+  const raw = programSlug?.trim() || '';
+  if (!raw) return WIOA_UNASSIGNED_PROGRAM_SLUG;
+  const canonical = canonicalizeProgramSlug(raw).trim();
+  return canonical || WIOA_UNASSIGNED_PROGRAM_SLUG;
+}
+
+function compareWioaProgramSlugs(a: string, b: string): number {
+  if (a === b) return 0;
+  if (a === WIOA_UNASSIGNED_PROGRAM_SLUG) return 1;
+  if (b === WIOA_UNASSIGNED_PROGRAM_SLUG) return -1;
+  return a.localeCompare(b);
+}
 
 function getPreviousMonthRange(now = new Date()): { start: Date; end: Date } {
   const d = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -68,9 +107,47 @@ export async function generateWioaReport(
   // and board outcomes stay in lockstep.
   const userWhere = funderMemberWhere(orgId);
 
-  const totalActiveMembers = orgId
-    ? await withTenantScope(orgId, (db) => db.user.count({ where: { ...userWhere, createdAt: dateRange } }))
-    : await crossTenantOK(() => prisma.user.count({ where: { ...userWhere, createdAt: dateRange } }));
+  // Single authoritative cohort for both headline `totalActiveMembers` and the
+  // per-program `activeMembers` breakdown. Previously, the headline counted
+  // `User.createdAt` while the breakdown grouped `CourseEnrollment.enrolledAt`,
+  // causing members without a `CourseEnrollment` row (e.g. `/signup` or
+  // migration-pending programs) to disappear from the table (21 headline vs 19
+  // program rows in Dec 2026) and multi-enrollment users to double-count.
+  const activeUsers = orgId
+    ? await withTenantScope(orgId, (db) =>
+        db.user.findMany({
+          where: { ...userWhere, createdAt: dateRange },
+          select: {
+            id: true,
+            enrolledProgram: true,
+            courseEnrollments: {
+              where: { organizationId: orgId },
+              orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
+              select: { programSlug: true },
+            },
+          },
+        }),
+      )
+    : await crossTenantOK(() =>
+        prisma.user.findMany({
+          where: { ...userWhere, createdAt: dateRange },
+          select: {
+            id: true,
+            enrolledProgram: true,
+            courseEnrollments: {
+              orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
+              select: { programSlug: true },
+            },
+          },
+        }),
+      );
+
+  const totalActiveMembers = activeUsers.length;
+  const activeByProgramMap = new Map<string, number>();
+  for (const member of activeUsers) {
+    const slug = resolveWioaMemberProgramSlug(member);
+    activeByProgramMap.set(slug, (activeByProgramMap.get(slug) ?? 0) + 1);
+  }
 
   const {
     totalCompleters,
@@ -96,28 +173,14 @@ export async function generateWioaReport(
   });
   const overallAvgWage = overallAvgWageAgg._avg.salaryOffered ?? null;
 
-  // Enrollments by program in the period
-  const enrollmentsByProgram = orgId
-    ? await withTenantScope(orgId, (db) =>
-        db.courseEnrollment.groupBy({
-          by: ['programSlug'],
-          where: { enrolledAt: dateRange, organizationId: orgId, user: userWhere },
-          _count: { programSlug: true },
-        }),
-      )
-    : await crossTenantOK(() =>
-        prisma.courseEnrollment.groupBy({
-          by: ['programSlug'],
-          where: { enrolledAt: dateRange, user: userWhere },
-          _count: { programSlug: true },
-        }),
-      );
-
-  // Placements by program in the period
+  // Placements by program in the period. `_count: { _all: true }` counts rows
+  // even when `programSlug` is null (unlike `_count: { programSlug: true }`),
+  // so every verified placement is accounted for under its canonical slug or
+  // `WIOA_UNASSIGNED_PROGRAM_SLUG`.
   const placementsByProgram = await prisma.placementRecord.groupBy({
     by: ['programSlug'],
     where: verifiedInRange,
-    _count: { programSlug: true },
+    _count: { _all: true, programSlug: true },
   });
 
   // Avg wage by program in the period
@@ -127,34 +190,32 @@ export async function generateWioaReport(
     _avg: { salaryOffered: true },
   });
 
-  const programSlugs = new Set([
-    ...enrollmentsByProgram.map((e) => canonicalizeProgramSlug(e.programSlug)),
+  const placementsByProgramMap = new Map<string, number>();
+  for (const row of placementsByProgram) {
+    const countObj = row._count as { _all?: number; programSlug?: number } | undefined;
+    const count = countObj?._all ?? countObj?.programSlug ?? 0;
+    if (count <= 0) continue;
+    const slug = normalizePlacementProgramSlug(row.programSlug);
+    placementsByProgramMap.set(slug, (placementsByProgramMap.get(slug) ?? 0) + count);
+  }
+
+  const programSlugs = new Set<string>([
+    ...activeByProgramMap.keys(),
     ...completersByProgramMap.keys(),
-    ...placementsByProgram.map((p) => (p.programSlug ? canonicalizeProgramSlug(p.programSlug) : '')).filter(Boolean),
+    ...placementsByProgramMap.keys(),
   ]);
 
   const programs: WioaReportProgram[] = Array.from(programSlugs)
-    .filter((s): s is string => Boolean(s))
-    .sort()
+    .sort(compareWioaProgramSlugs)
     .map((programSlug) => {
-      const enrolledCount = enrollmentsByProgram
-        .filter((e) => canonicalizeProgramSlug(e.programSlug) === programSlug)
-        .reduce((sum, e) => sum + ((e._count as { programSlug?: number } | undefined)?.programSlug ?? 0), 0);
-      const placedRows = placementsByProgram.filter(
-        (p) => p.programSlug && canonicalizeProgramSlug(p.programSlug) === programSlug,
-      );
-      const placedCount = placedRows.reduce(
-        (sum, p) => sum + ((p._count as { programSlug?: number } | undefined)?.programSlug ?? 0),
-        0,
-      );
       const wageRow = wageByProgram.find(
-        (w) => w.programSlug && canonicalizeProgramSlug(w.programSlug) === programSlug,
+        (w) => normalizePlacementProgramSlug(w.programSlug) === programSlug && w._avg?.salaryOffered != null,
       );
       return {
         programSlug,
-        activeMembers: enrolledCount,
+        activeMembers: activeByProgramMap.get(programSlug) ?? 0,
         completers: completersByProgramMap.get(programSlug) ?? 0,
-        placements: placedCount,
+        placements: placementsByProgramMap.get(programSlug) ?? 0,
         avgWage: wageRow?._avg?.salaryOffered ?? null,
       };
     });

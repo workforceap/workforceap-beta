@@ -54,16 +54,29 @@ export async function setCourseraEnrollmentApproval(args: {
   }
 
   const now = new Date();
-  await withTenantScope(orgId, (db) =>
-    db.user.update({
+  const approvedPendingApplications = await withTenantScope(orgId, async (db) => {
+    await db.user.update({
       where: { id: memberId },
       data: {
         courseraEnrollmentApproved: approved,
         courseraEnrollmentApprovedAt: now,
         courseraEnrollmentApprovedById: actorUserId,
       },
-    }),
-  );
+    });
+    if (!approved) return 0;
+    // Mirror `clearTrainingApprovalOnClose` in `applicationReview.ts`:
+    // approving a member's paid training seat also closes any open PENDING
+    // applications so enrolled learners do not stay stuck in the pending queue.
+    const flipped = await db.application.updateMany({
+      where: {
+        userId: memberId,
+        status: 'PENDING',
+        user: { organizationId: orgId, deletedAt: null },
+      },
+      data: { status: 'APPROVED' },
+    });
+    return flipped.count;
+  });
 
   if (approved) {
     await createNotification({
@@ -80,7 +93,11 @@ export async function setCourseraEnrollmentApproval(args: {
     action: approved ? 'coursera_enrollment_approved' : 'coursera_enrollment_revoked',
     targetType: 'User',
     targetId: memberId,
-    metadata: { source: 'admin_toggle', approved },
+    metadata: {
+      source: 'admin_toggle',
+      approved,
+      ...(approvedPendingApplications > 0 ? { approvedPendingApplications } : {}),
+    },
   });
   await logAuditEvent({
     user: { id: actorUserId, role: actorRole },

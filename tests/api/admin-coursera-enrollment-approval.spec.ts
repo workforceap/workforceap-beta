@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   scopedOrg: vi.fn(),
   findUnique: vi.fn(),
   update: vi.fn(),
+  applicationUpdateMany: vi.fn(),
   createNotification: vi.fn(),
   auditLog: vi.fn(),
   logAuditEvent: vi.fn(),
@@ -54,7 +55,10 @@ vi.mock('@/lib/tenant/organization', () => ({
 vi.mock('@/lib/tenant/withTenantScope', () => ({
   withTenantScope: vi.fn(async (orgId: string, fn: (db: unknown) => unknown) => {
     h.scopedOrg(orgId);
-    return fn({ user: { findUnique: h.findUnique, update: h.update } });
+    return fn({
+      user: { findUnique: h.findUnique, update: h.update },
+      application: { updateMany: h.applicationUpdateMany },
+    });
   }),
 }));
 
@@ -114,6 +118,7 @@ describe('PATCH /api/admin/members/[id]/coursera-enrollment-approval', () => {
       profile: { isMinor: false, parentalConsentGiven: false },
     });
     h.update.mockResolvedValue({ id: MEMBER_ID });
+    h.applicationUpdateMany.mockResolvedValue({ count: 0 });
     h.createNotification.mockResolvedValue(undefined);
     h.auditLog.mockResolvedValue(undefined);
     h.logAuditEvent.mockResolvedValue(undefined);
@@ -185,6 +190,7 @@ describe('POST /api/admin/coursera/members/bulk-approve', () => {
       profile: { isMinor: false, parentalConsentGiven: false },
     });
     h.update.mockResolvedValue({ id: MEMBER_ID });
+    h.applicationUpdateMany.mockResolvedValue({ count: 0 });
     h.createNotification.mockResolvedValue(undefined);
     h.auditLog.mockResolvedValue(undefined);
     h.logAuditEvent.mockResolvedValue(undefined);
@@ -245,6 +251,7 @@ describe('setCourseraEnrollmentApproval', () => {
       profile: { isMinor: false, parentalConsentGiven: false },
     });
     h.update.mockResolvedValue({ id: MEMBER_ID });
+    h.applicationUpdateMany.mockResolvedValue({ count: 0 });
     h.createNotification.mockResolvedValue(undefined);
     h.auditLog.mockResolvedValue(undefined);
     h.logAuditEvent.mockResolvedValue(undefined);
@@ -285,7 +292,8 @@ describe('setCourseraEnrollmentApproval', () => {
     expect(h.update).not.toHaveBeenCalled();
   });
 
-  it('notifies on approve and skips notification on revoke', async () => {
+  it('notifies on approve, approves open PENDING applications, and skips both on revoke', async () => {
+    h.applicationUpdateMany.mockResolvedValueOnce({ count: 1 });
     await expect(setCourseraEnrollmentApproval({ ...args, approved: true })).resolves.toEqual({
       ok: true,
       memberId: MEMBER_ID,
@@ -300,14 +308,34 @@ describe('setCourseraEnrollmentApproval', () => {
         }),
       }),
     );
+    expect(h.applicationUpdateMany).toHaveBeenCalledWith({
+      where: {
+        userId: MEMBER_ID,
+        status: 'PENDING',
+        user: { organizationId: ORG_ID, deletedAt: null },
+      },
+      data: { status: 'APPROVED' },
+    });
+    expect(h.auditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'coursera_enrollment_approved',
+        metadata: expect.objectContaining({
+          source: 'admin_toggle',
+          approved: true,
+          approvedPendingApplications: 1,
+        }),
+      }),
+    );
     expect(h.createNotification).toHaveBeenCalledOnce();
 
     h.createNotification.mockClear();
+    h.applicationUpdateMany.mockClear();
     await expect(setCourseraEnrollmentApproval({ ...args, approved: false })).resolves.toEqual({
       ok: true,
       memberId: MEMBER_ID,
       approved: false,
     });
+    expect(h.applicationUpdateMany).not.toHaveBeenCalled();
     expect(h.createNotification).not.toHaveBeenCalled();
     expect(h.auditLog).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'coursera_enrollment_revoked' }),

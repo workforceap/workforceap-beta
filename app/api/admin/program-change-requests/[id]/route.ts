@@ -163,6 +163,16 @@ export const PATCH = withApiGuc(async (
           enrolledByAdminId: user.id,
         },
       });
+      // Program-change approval also authorizes a paid Coursera seat, so close
+      // any open PENDING applications for this member in the same transaction.
+      await tx.application.updateMany({
+        where: {
+          userId: existing.userId,
+          status: 'PENDING',
+          user: activeMember,
+        },
+        data: { status: 'APPROVED' },
+      });
     }
 
     return null;
