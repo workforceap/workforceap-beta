@@ -141,6 +141,21 @@ describe('MemberMergeClient', () => {
     await waitFor(() => expect(screen.getByText(/what will be merged/i)).toBeInTheDocument());
   }
 
+  it('warns before confirmation and hides removed approval fields', async () => {
+    await renderPreview({ ...mockPreview, seatApprovalRemoved: true,
+      scalarFieldsToMerge: ['phone', 'courseraEnrollmentApproved', 'courseraEnrollmentApprovedAt', 'courseraEnrollmentApprovedById'],
+    });
+    expect(screen.getByText('Coursera seat approval will be removed. Staff marked this member not eligible for WIOA, and the duplicate brings a program an admin assigned. Approve the seat again after the merge if it should stay.')).toBeInTheDocument();
+    expect(screen.getByText('phone')).toBeInTheDocument();
+    expect(screen.queryByText(/^courseraEnrollmentApproved/)).toBeNull();
+  });
+
+  it('shows no removal notice when approval is not removed', async () => {
+    await renderPreview({ ...mockPreview, seatApprovalRemoved: false, scalarFieldsToMerge: ['courseraEnrollmentApproved'] });
+    expect(screen.queryByText(/Coursera seat approval will be removed/)).toBeNull();
+    expect(screen.getByText('courseraEnrollmentApproved')).toBeInTheDocument();
+  });
+
   it('names a stranded certification instead of reporting a bare count', async () => {
     await renderPreview({
       ...mockPreview,

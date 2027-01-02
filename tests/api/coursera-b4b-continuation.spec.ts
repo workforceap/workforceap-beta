@@ -53,14 +53,14 @@ describe('B4B route -> durable diagnostic -> worker continuation', () => {
       return data;
     });
     mocks.findDiagnostic.mockImplementation(async ({ where }: { where: {
-      status: string;
+      status: { in: string[] };
       AND: Array<{ metadata: { equals: string } }>;
     } }) => {
-      expect(where.status).toBe('ok');
+      expect(where.status).toEqual({ in: ['ok', 'error'] });
       const [providerFilter, tenantFilter] = where.AND;
       return [...diagnostics].reverse().find((entry) => {
         const scope = entry.metadata.continuationScope as { providerOrgId?: string; organizationId?: string } | undefined;
-        return entry.status === where.status && scope?.providerOrgId === providerFilter.metadata.equals
+        return where.status.in.includes(entry.status) && scope?.providerOrgId === providerFilter.metadata.equals
           && scope?.organizationId === tenantFilter.metadata.equals;
       }) ?? null;
     });
@@ -97,15 +97,41 @@ describe('B4B route -> durable diagnostic -> worker continuation', () => {
     expect(starts).toEqual([0, 400, 800, 0]);
   });
 
-  it('retries the same window after a provider failure and after a row failure', async () => {
+  it('retries the same window after a provider failure, but advances past a bad row while returning 500', async () => {
     await run();
     rejectNextPage = true;
     expect((await run()).status).toBe(500);
+
     mocks.upsertRaw.mockRejectedValueOnce(new Error('fixture row failure'));
-    expect(await (await run()).json()).toMatchObject({ errors: 1, coverage: 'retry_required' });
+    const rowFailureRes = await run();
+    expect(rowFailureRes.status).toBe(500);
+    expect(await rowFailureRes.json()).toMatchObject({
+      ok: false,
+      errors: 1,
+      nextStart: 800,
+      coverage: 'retry_required',
+    });
     expect(diagnostics.at(-1)?.status).toBe('error');
-    expect(await (await run()).json()).toMatchObject({ errors: 0, nextStart: 800 });
-    expect(starts).toEqual([0, 400, 400, 400]);
+
+    const afterBadBatchRes = await run();
+    expect(afterBadBatchRes.status).toBe(200);
+    expect(await afterBadBatchRes.json()).toMatchObject({
+      ok: true,
+      scanned: 50,
+      errors: 0,
+      nextStart: 0,
+      coverage: 'complete',
+    });
+
+    const attempts = () => mocks.upsertRaw.mock.calls.filter(([row]) => row.courseraCourseId === 'course-400');
+    expect(attempts()).toHaveLength(1);
+    await run();
+    expect(attempts()).toHaveLength(1);
+    const retry = await run();
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({ errors: 0, nextStart: 800 });
+    expect(attempts()).toHaveLength(2);
+    expect(starts).toEqual([0, 400, 400, 800, 0, 400]);
   });
 
   it('does not advance when the log fails, or reuse another tenant/provider cursor', async () => {

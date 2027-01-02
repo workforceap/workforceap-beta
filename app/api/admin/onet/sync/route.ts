@@ -5,6 +5,7 @@ import { requireAdmin } from '@/lib/auth/roles';
 import { syncOccupation, syncTopMappedOccupations } from '@/lib/onet/sync';
 import { auditLog } from '@/lib/audit';
 import { logAuditEvent } from '@/lib/audit/log';
+import { withApiGuc } from '@/lib/db/withRequestGuc';
 
 const MAX_ONET_CODES = 50;
 
@@ -13,7 +14,7 @@ const bodySchema = z.object({
   allMapped: z.boolean().optional(),
 });
 
-export async function POST(request: NextRequest) {
+export const POST = withApiGuc(async (request: NextRequest) => {
   try {
   const user = await getUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -63,5 +64,5 @@ export async function POST(request: NextRequest) {
     console.error('/admin/onet/sync error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
-}
+});
 

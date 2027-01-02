@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MINOR_CONSENT_REQUIRED_MESSAGE } from '@/lib/admin/courseraConsentGate';
 
 import {
   ProgramChangeRequestsKit,
@@ -90,6 +91,20 @@ describe('ProgramChangeRequestsKit reviewable', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'APPROVED', adminNote: 'OK per counselor' }),
     });
+  });
+
+  it('keeps the pending review and note available when guardian consent is required', async () => {
+    fetchMock.mockResolvedValueOnce(json(409, { error: MINOR_CONSENT_REQUIRED_MESSAGE }));
+    render(<ProgramChangeRequestsKit requests={[ROWS[0]]} pendingCount={1} reviewable />);
+    const note = screen.getAllByLabelText('Admin note (optional)')[0];
+    fireEvent.change(note, { target: { value: 'Verify school packet' } });
+    fireEvent.click(firstButton('Approve Devon Hill'));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve & update enrollment' }));
+    await waitFor(() => expect(screen.getAllByRole('alert')[0]).toHaveTextContent(MINOR_CONSENT_REQUIRED_MESSAGE));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(note).toHaveValue('Verify school packet');
+    expect(firstButton('Approve Devon Hill')).toBeEnabled();
   });
 
   it('denies directly and shows a route error without refreshing', async () => {

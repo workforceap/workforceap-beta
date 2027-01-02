@@ -4,6 +4,9 @@ import { memberReportedFactors } from '@/lib/member/counselorEscalation';
 import { getLevelForPoints } from '@/lib/member/pointsConfig';
 import { interactiveTransactionsGuaranteed } from '@/lib/db/transactionPolicy';
 import { MAX_ASSESSMENT_ATTEMPTS } from '@/lib/assessment/attempts';
+import { withTenantScope } from '@/lib/tenant/withTenantScope';
+import { normalizeRoleName, ROLE_PRECEDENCE } from '@/lib/auth/roleAccess';
+import { nextCourseraEnrollmentApprovedForMerge } from './courseraConsentGate';
 import {
   MEMBER_MERGE_PREVIEW_ONLY,
   MEMBER_MERGE_REPOINT_PLAN,
@@ -14,6 +17,155 @@ import {
 } from './memberMergeRepointPlan';
 
 type TxClient = Prisma.TransactionClient;
+
+async function loadMergePair(tx: TxClient, primaryId: string, secondaryId: string) {
+  const select = {
+    id: true, role: true, isMinor: true, parentalConsentGiven: true, parentalConsentDate: true,
+    parentGuardianName: true, parentGuardianEmail: true, parentGuardianPhone: true,
+  } as const;
+  const [primary, secondary, primaryProfile, secondaryProfile] = await Promise.all([
+    tx.user.findUnique({ where: { id: primaryId } }),
+    tx.user.findUnique({
+      where: { id: secondaryId },
+      include: { _count: { select: { subgroupLeaderRows: true, subgroupsLed: true, chaptersLed: true } } },
+    }),
+    tx.profile.findUnique({ where: { userId: primaryId }, select }),
+    tx.profile.findUnique({ where: { userId: secondaryId }, select }),
+  ]);
+  if (!primary || !secondary) throw new Error('One or both members not found');
+
+  const profileToMove = primaryProfile ? null : secondaryProfile;
+  const consentLift = primaryProfile && secondaryProfile && guardianConsentLift(primaryProfile, secondaryProfile);
+  // A default adult profile is not evidence against a minor flag on the other account.
+  const profileUpdate = consentLift ?? (primaryProfile && !primaryProfile.isMinor && secondaryProfile?.isMinor
+    ? { isMinor: true } : null);
+  const survivingProfile = primaryProfile ? { ...primaryProfile, ...profileUpdate } : profileToMove;
+  // Rank the accounts before repointing their history, but copy the winner's live state, not its snapshot.
+  const { review, lastStaffDecision } = await wioaReviewForMerge(tx, primary, secondary);
+  // Match the repoint plan: only an exact programSlug collision leaves a row on the duplicate.
+  const enrollments = await withTenantScope(primary.organizationId, (db) => db.courseEnrollment.findMany({
+    where: { userId: { in: [primaryId, secondaryId] } },
+    select: { userId: true, programSlug: true, enrolledByAdminId: true },
+  }), tx);
+  const held = new Set(enrollments.filter((row) => row.userId === primaryId).map((row) => row.programSlug));
+  const incomingAdminAssignment = enrollments.some((row) =>
+    row.userId === secondaryId && row.enrolledByAdminId !== null && !held.has(row.programSlug),
+  );
+  const seat = nextCourseraEnrollmentApprovedForMerge({
+    primaryApproved: primary.courseraEnrollmentApproved,
+    secondaryApproved: secondary.courseraEnrollmentApproved,
+    incomingAdminAssignment,
+    profile: survivingProfile,
+    review: { wioaReviewStatus: review.wioaReviewStatus, lastStaffDecision },
+  });
+  return { primary, secondary, profileToMove, profileUpdate, review, seat };
+}
+
+type MergePair = Awaited<ReturnType<typeof loadMergePair>>;
+
+function mergeCourseraApprovalScalars({ primary, secondary, seat }: MergePair) {
+  if (!seat.approved) {
+    return {
+      courseraEnrollmentApproved: false,
+      courseraEnrollmentApprovedAt: seat.clearStamps ? null : primary.courseraEnrollmentApprovedAt,
+      courseraEnrollmentApprovedById: seat.clearStamps ? null : primary.courseraEnrollmentApprovedById,
+    };
+  }
+  return {
+    courseraEnrollmentApproved: true,
+    courseraEnrollmentApprovedAt: primary.courseraEnrollmentApprovedAt ?? secondary.courseraEnrollmentApprovedAt,
+    courseraEnrollmentApprovedById: primary.courseraEnrollmentApprovedById ?? secondary.courseraEnrollmentApprovedById,
+  };
+}
+
+// Match loadLastWioaStaffDecision, but keep the time for comparing the two accounts.
+const WIOA_DECISIONS = ['verified', 'needs_info', 'not_eligible'];
+
+async function latestWioaDecision(tx: TxClient, user: User) {
+  const snapshot = await tx.wioaReviewSnapshot.findFirst({
+    where: {
+      userId: user.id, organizationId: user.organizationId,
+      source: 'wioa_review', decision: { in: WIOA_DECISIONS },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { decision: true, createdAt: true },
+  });
+  if (snapshot) return snapshot;
+  // Older decisions predate snapshots. A queue state alone is not a decision.
+  if (!user.wioaReviewStatus || !WIOA_DECISIONS.includes(user.wioaReviewStatus)) return null;
+  return { decision: user.wioaReviewStatus, createdAt: user.wioaReviewedAt };
+}
+
+async function wioaReviewForMerge(tx: TxClient, primary: User, secondary: User) {
+  const [p, s] = await Promise.all([latestWioaDecision(tx, primary), latestWioaDecision(tx, secondary)]);
+  const primaryReview = { review: primary, lastStaffDecision: p?.decision ?? null };
+  const secondaryReview = { review: secondary, lastStaffDecision: s?.decision ?? null };
+  if (!p && !s) return primary.wioaReviewStatus ? primaryReview : secondaryReview;
+  if (!p) return secondaryReview;
+  if (!s) return primaryReview;
+  const primaryTime = p.createdAt?.getTime();
+  const secondaryTime = s.createdAt?.getTime();
+  if (primaryTime !== undefined && secondaryTime !== undefined && primaryTime !== secondaryTime) {
+    return secondaryTime > primaryTime ? secondaryReview : primaryReview;
+  }
+  if (p.decision !== s.decision) {
+    return WIOA_DECISIONS.indexOf(s.decision) > WIOA_DECISIONS.indexOf(p.decision) ? secondaryReview : primaryReview;
+  }
+  // Equal approvals must not reopen a pending resubmission.
+  return primary.wioaReviewStatus === 'verified' && secondary.wioaReviewStatus !== 'verified' ? secondaryReview : primaryReview;
+}
+
+function scalarMergeData(pair: MergePair) {
+  const { primary, secondary, review } = pair;
+  const courseraMerged = mergeCourseraApprovalScalars(pair);
+  const scalarFieldDefs: Array<{ key: string; merge: (p: User, s: User) => unknown }> = [
+    { key: 'phone', merge: (p, s) => p.phone ?? s.phone },
+    { key: 'programInterest', merge: (p, s) => p.programInterest ?? s.programInterest },
+    { key: 'enrolledProgram', merge: (p, s) => p.enrolledProgram ?? s.enrolledProgram },
+    { key: 'enrolledAt', merge: (p, s) => p.enrolledAt ?? s.enrolledAt },
+    { key: 'interviewEligible', merge: (p, s) => p.interviewEligible || s.interviewEligible },
+    { key: 'interviewRequestedAt', merge: (p, s) => p.interviewRequestedAt ?? s.interviewRequestedAt },
+    { key: 'interviewCompletedAt', merge: (p, s) => p.interviewCompletedAt ?? s.interviewCompletedAt },
+    { key: 'onboardingCompletedAt', merge: (p, s) => p.onboardingCompletedAt ?? s.onboardingCompletedAt },
+    { key: 'workspaceEmail', merge: (p, s) => p.workspaceEmail ?? s.workspaceEmail },
+    { key: 'wioaQualificationJson', merge: (p, s) => p.wioaQualificationJson ?? s.wioaQualificationJson },
+    { key: 'careerRecommendationJson', merge: (p, s) => p.careerRecommendationJson ?? s.careerRecommendationJson },
+    { key: 'coursesCompleted', merge: (p, s) => p.coursesCompleted ?? s.coursesCompleted },
+    { key: 'pipelineBoardStage', merge: (p, s) => p.pipelineBoardStage ?? s.pipelineBoardStage },
+    { key: 'programChangedAt', merge: (p, s) => p.programChangedAt ?? s.programChangedAt },
+    { key: 'onboardingPortal', merge: (p, s) => p.onboardingPortal ?? s.onboardingPortal },
+    { key: 'tourCompletedAt', merge: (p, s) => p.tourCompletedAt ?? s.tourCompletedAt },
+    { key: 'workspaceEmailProvisioned', merge: (p, s) => p.workspaceEmailProvisioned || s.workspaceEmailProvisioned },
+    { key: 'needsComputerSupportFollowUp', merge: (p, s) => p.needsComputerSupportFollowUp || s.needsComputerSupportFollowUp },
+    { key: 'staleTrainingDetectedAt', merge: (p, s) => p.staleTrainingDetectedAt ?? s.staleTrainingDetectedAt },
+    { key: 'lastCourseraAutoSyncAt', merge: (p, s) => p.lastCourseraAutoSyncAt ?? s.lastCourseraAutoSyncAt },
+    { key: 'lastLoginAt', merge: (p, s) => p.lastLoginAt ?? s.lastLoginAt },
+  ];
+
+  const updateData: Record<string, unknown> = {};
+  for (const { key, merge } of scalarFieldDefs) {
+    const value = merge(primary, secondary);
+    if (value !== null && value !== undefined && value !== primary[key as keyof User]) {
+      updateData[key] = value;
+    }
+  }
+  for (const key of [
+    'courseraEnrollmentApproved',
+    'courseraEnrollmentApprovedAt',
+    'courseraEnrollmentApprovedById',
+  ] as const) {
+    const value = courseraMerged[key];
+    if (value !== primary[key]) {
+      updateData[key] = value;
+    }
+  }
+
+  // Include nulls: a missing note or reviewer on the winning decision must clear the older one.
+  for (const key of ['wioaReviewStatus', 'wioaReviewedAt', 'wioaReviewedByUserId', 'wioaReviewNotes'] as const) {
+    if (review[key]?.valueOf() !== primary[key]?.valueOf()) updateData[key] = review[key];
+  }
+  return { ...updateData, ...assessmentMergeData(primary, secondary) };
+}
 
 export interface MergeConflict {
   field: string;
@@ -66,6 +218,7 @@ export interface MergePreview {
     changes: boolean;
   };
   scalarFieldsToMerge: string[];
+  seatApprovalRemoved: boolean;
 }
 
 export interface MergeResult {
@@ -600,6 +753,10 @@ async function enrollmentAgreementMergeConflict(
   return null;
 }
 
+// A profile is transferred only when the survivor lacks one. Its legacy
+// role can grant access independently of UserRole and staff persona rows.
+const PROFILE_ROLE_CONFLICT = 'The duplicate has a non-member profile role. Ask an administrator to review the accounts before merging.';
+
 /**
  * Check for unresolvable conflicts before merging.
  * Returns empty array if safe to proceed.
@@ -609,19 +766,52 @@ export async function checkMergeConflicts(
   primaryId: string,
   secondaryId: string,
 ): Promise<MergeConflict[]> {
+  return conflictsForPair(tx, await loadMergePair(tx, primaryId, secondaryId));
+}
+
+async function conflictsForPair(tx: TxClient, pair: MergePair): Promise<MergeConflict[]> {
+  const { primary, secondary, profileToMove } = pair;
+  const primaryId = primary.id;
+  const secondaryId = secondary.id;
   const conflicts: MergeConflict[] = [];
-
-  const [primary, secondary] = await Promise.all([
-    tx.user.findUnique({ where: { id: primaryId } }),
-    tx.user.findUnique({ where: { id: secondaryId } }),
-  ]);
-
-  if (!primary || !secondary) return conflicts;
 
   // Check every revision and operation fence, even when the feature UI is off.
   // Missing both rollout tables is the only backwards-compatible no-op.
   const agreementConflict = await enrollmentAgreementMergeConflict(tx, primaryId, secondaryId);
   if (agreementConflict) conflicts.push(agreementConflict);
+
+  // A draft anchors the original learner's submissions and reviews. Moving
+  // just the enrollment strands that history. Legacy signed packets also
+  // require a live member, independently of who signed them.
+  const [labWork, billingPacket] = await Promise.all([
+    tx.memberLabDraft.findFirst({
+      where: { organizationId: secondary.organizationId, userId: secondaryId },
+      select: { id: true },
+    }),
+    tx.trainingBillingPacket.findFirst({
+      where: { organizationId: secondary.organizationId, memberId: secondaryId },
+      select: { id: true },
+    }),
+  ]);
+  if (profileToMove && profileToMove.role !== 'member') {
+    conflicts.push({ field: 'profile.role', primaryValue: null, secondaryValue: true, message: PROFILE_ROLE_CONFLICT });
+  }
+  if (labWork) {
+    conflicts.push({
+      field: 'memberLabDraft.userId',
+      primaryValue: null,
+      secondaryValue: true,
+      message: 'The duplicate account has saved lab work. Contact support to preserve its drafts, submissions and reviews before merging.',
+    });
+  }
+  if (billingPacket) {
+    conflicts.push({
+      field: 'trainingBillingPacket.memberId',
+      primaryValue: null,
+      secondaryValue: true,
+      message: 'The duplicate account has a signed billing packet. Contact support to preserve the signed records before merging.',
+    });
+  }
 
   // Critical scalar conflicts
   if (primary.enrolledProgram && secondary.enrolledProgram && primary.enrolledProgram !== secondary.enrolledProgram) {
@@ -677,18 +867,53 @@ export async function checkMergeConflicts(
     });
   }
 
-  // Unique-constrained persona conflicts (both have one — can't merge)
-  const [primaryCounselor, secondaryCounselor, primaryMentor, secondaryMentor, primaryPartnerUser, secondaryPartnerUser, primaryEmployer, secondaryEmployer] =
-    await Promise.all([
-      tx.counselor.findUnique({ where: { userId: primaryId } }),
-      tx.counselor.findUnique({ where: { userId: secondaryId } }),
-      tx.mentor.findUnique({ where: { userId: primaryId } }),
-      tx.mentor.findUnique({ where: { userId: secondaryId } }),
-      tx.partnerUser.findUnique({ where: { userId: primaryId } }),
-      tx.partnerUser.findUnique({ where: { userId: secondaryId } }),
-      tx.employer.findUnique({ where: { userId: primaryId } }),
-      tx.employer.findUnique({ where: { userId: secondaryId } }),
-    ]);
+  // These assignments grant portal access independently of staff roles.
+  const leadership = [
+    ['subgroupLeader.userId', secondary._count.subgroupLeaderRows, 'subgroup'],
+    ['subgroup.leaderId', secondary._count.subgroupsLed, 'subgroup'],
+    ['chapter.leaderId', secondary._count.chaptersLed, 'chapter'],
+  ] as const;
+  for (const [field, count, group] of leadership) {
+    if (!count) continue;
+    conflicts.push({
+      field, primaryValue: null, secondaryValue: true,
+      message: `The duplicate is a ${group} leader. Keep that account as primary or reassign its leadership before merging.`,
+    });
+  }
+
+  // Unique-constrained persona conflicts. `uniqueMoves` silently copies a
+  // counselor / partner / employer / mentor row onto the survivor when only
+  // the duplicate holds it, and `userRole` repoints any roleId the primary
+  // lacks. `isCounselor` / `isPartner` / `isAdmin` then grant that portal.
+  const [
+    primaryCounselor, secondaryCounselor,
+    primaryMentor, secondaryMentor,
+    primaryPartnerUser, secondaryPartnerUser,
+    primaryEmployer, secondaryEmployer,
+    primaryRoles, secondaryRoles,
+  ] = await Promise.all([
+    tx.counselor.findUnique({ where: { userId: primaryId } }),
+    tx.counselor.findUnique({ where: { userId: secondaryId } }),
+    tx.mentor.findUnique({ where: { userId: primaryId } }),
+    tx.mentor.findUnique({ where: { userId: secondaryId } }),
+    tx.partnerUser.findUnique({ where: { userId: primaryId } }),
+    tx.partnerUser.findUnique({ where: { userId: secondaryId } }),
+    tx.employer.findUnique({ where: { userId: primaryId } }),
+    tx.employer.findUnique({ where: { userId: secondaryId } }),
+    tx.userRole.findMany({
+      where: { userId: primaryId },
+      select: { roleId: true, role: { select: { name: true } } },
+    }),
+    tx.userRole.findMany({
+      where: { userId: secondaryId },
+      select: { roleId: true, role: { select: { name: true } } },
+    }),
+  ]);
+
+  refuseOneSidedPersona(conflicts, 'counselorProfile', primaryCounselor, secondaryCounselor, 'a counselor profile');
+  refuseOneSidedPersona(conflicts, 'mentorProfile', primaryMentor, secondaryMentor, 'a mentor profile');
+  refuseOneSidedPersona(conflicts, 'partnerUser', primaryPartnerUser, secondaryPartnerUser, 'a partner user profile');
+  refuseOneSidedPersona(conflicts, 'employer', primaryEmployer, secondaryEmployer, 'an employer profile');
 
   if (primaryCounselor && secondaryCounselor) {
     conflicts.push({ field: 'counselorProfile', primaryValue: true, secondaryValue: true, message: 'Both members have counselor profiles' });
@@ -703,7 +928,57 @@ export async function checkMergeConflicts(
     conflicts.push({ field: 'employer', primaryValue: true, secondaryValue: true, message: 'Both members have employer profiles' });
   }
 
+  const primaryPrivileged = privilegedRoleNames(primaryRoles);
+  const extraPrivileged = [...privilegedRoleNames(secondaryRoles)].filter(
+    (name) => !primaryPrivileged.has(name),
+  );
+  if (extraPrivileged.length > 0) {
+    conflicts.push({
+      field: 'userRole',
+      primaryValue: [...primaryPrivileged],
+      secondaryValue: extraPrivileged,
+      message:
+        'The duplicate holds a role this member does not. Merging would grant that access to the surviving account. ' +
+        'Keep the privileged account as primary, or remove the extra role before merging.',
+    });
+  }
+
   return conflicts;
+}
+
+const PRIVILEGED_ROLE_NAMES = new Set<string>(
+  ROLE_PRECEDENCE.filter((name) => name !== 'member'),
+);
+
+function privilegedRoleNames(
+  rows: Array<{ role?: { name?: string } | null }>,
+): Set<string> {
+  const names = new Set<string>();
+  for (const row of rows) {
+    const name = normalizeRoleName(row.role?.name);
+    if (PRIVILEGED_ROLE_NAMES.has(name)) names.add(name);
+  }
+  return names;
+}
+
+function refuseOneSidedPersona(
+  conflicts: MergeConflict[],
+  field: string,
+  primaryHas: unknown,
+  secondaryHas: unknown,
+  noun: string,
+) {
+  if (secondaryHas && !primaryHas) {
+    conflicts.push({
+      field,
+      primaryValue: false,
+      secondaryValue: true,
+      message:
+        `The duplicate has ${noun} this member does not. ` +
+        'Merging would grant that access to the surviving account. ' +
+        'Keep the staff account as primary, or remove the extra profile before merging.',
+    });
+  }
 }
 
 /**
@@ -714,16 +989,9 @@ export async function buildMergePreview(
   primaryId: string,
   secondaryId: string,
 ): Promise<MergePreview> {
-  const [primary, secondary] = await Promise.all([
-    tx.user.findUnique({ where: { id: primaryId } }),
-    tx.user.findUnique({ where: { id: secondaryId } }),
-  ]);
-
-  if (!primary || !secondary) {
-    throw new Error('One or both members not found');
-  }
-
-  const conflicts = await checkMergeConflicts(tx, primaryId, secondaryId);
+  const pair = await loadMergePair(tx, primaryId, secondaryId);
+  const { primary, secondary } = pair;
+  const conflicts = await conflictsForPair(tx, pair);
 
   // Count relations that would be repointed (read-only check)
   const relationsToRepoint: MergePreview['relationsToRepoint'] = [];
@@ -789,47 +1057,9 @@ export async function buildMergePreview(
     changes: primaryTotal !== mergedTotal,
   };
 
-  // Scalar fields that would be merged
-  const scalarFieldsToMerge: string[] = [];
-  const scalarCandidates = [
-    'phone',
-    'programInterest',
-    'enrolledProgram',
-    'enrolledAt',
-    'interviewEligible',
-    'interviewRequestedAt',
-    'interviewCompletedAt',
-    'onboardingCompletedAt',
-    'workspaceEmail',
-    'wioaQualificationJson',
-    'careerRecommendationJson',
-    'coursesCompleted',
-    'courseraEnrollmentApproved',
-    'courseraEnrollmentApprovedAt',
-    'courseraEnrollmentApprovedById',
-    'wioaReviewStatus',
-    'wioaReviewedAt',
-    'wioaReviewedByUserId',
-    'wioaReviewNotes',
-    'pipelineBoardStage',
-    'programChangedAt',
-    'onboardingPortal',
-    'tourCompletedAt',
-    'workspaceEmailProvisioned',
-    'needsComputerSupportFollowUp',
-    'staleTrainingDetectedAt',
-    'lastCourseraAutoSyncAt',
-    'lastLoginAt',
-  ] as const;
-
-  for (const key of scalarCandidates) {
-    const pVal = primary[key as keyof User];
-    const sVal = secondary[key as keyof User];
-    if (pVal == null && sVal != null) {
-      scalarFieldsToMerge.push(key);
-    }
-  }
-  scalarFieldsToMerge.push(...Object.keys(assessmentMergeData(primary, secondary)));
+  const scalarFieldsToMerge = Object.keys(scalarMergeData(pair)).filter(
+    (field) => !pair.seat.clearStamps || !field.startsWith('courseraEnrollmentApproved'),
+  );
 
   return {
     points,
@@ -852,6 +1082,36 @@ export async function buildMergePreview(
     conflicts,
     relationsToRepoint,
     scalarFieldsToMerge,
+    seatApprovalRemoved: primary.courseraEnrollmentApproved && !pair.seat.approved,
+  };
+}
+
+type ProfileConsentRow = {
+  isMinor?: boolean | null;
+  parentalConsentGiven?: boolean | null;
+  parentalConsentDate?: Date | null;
+  parentGuardianName?: string | null;
+  parentGuardianEmail?: string | null;
+  parentGuardianPhone?: string | null;
+};
+
+/**
+ * Copy a completed guardian-consent record onto the surviving profile when
+ * the primary already has a profile. Does not overwrite consent the
+ * primary already holds.
+ */
+function guardianConsentLift(
+  primary: ProfileConsentRow,
+  secondary: ProfileConsentRow,
+) {
+  if (!secondary.parentalConsentGiven || primary.parentalConsentGiven) return null;
+  return {
+    parentalConsentGiven: true,
+    parentalConsentDate: secondary.parentalConsentDate ?? null,
+    parentGuardianName: secondary.parentGuardianName ?? primary.parentGuardianName ?? null,
+    parentGuardianEmail: secondary.parentGuardianEmail ?? primary.parentGuardianEmail ?? null,
+    parentGuardianPhone: secondary.parentGuardianPhone ?? primary.parentGuardianPhone ?? null,
+    isMinor: Boolean(primary.isMinor || secondary.isMinor),
   };
 }
 
@@ -896,38 +1156,34 @@ export async function executeMemberMerge(
   secondaryId: string,
   actorUserId: string,
 ): Promise<MergeResult> {
-  const [primary, secondary] = await Promise.all([
-    tx.user.findUnique({ where: { id: primaryId } }),
-    tx.user.findUnique({ where: { id: secondaryId } }),
-  ]);
+  // Only pin the expected tenant here. A writer can still commit before we acquire the locks.
+  const scope = await tx.user.findUnique({ where: { id: primaryId }, select: { organizationId: true } });
+  if (!scope) throw new Error('One or both members not found');
 
-  if (!primary || !secondary) {
-    throw new Error('One or both members not found');
-  }
-  if (primary.deletedAt || secondary.deletedAt) {
-    throw new Error('Cannot merge deleted members');
-  }
-  if (primary.organizationId !== secondary.organizationId) {
+  // Bound questionnaires call consumeTokenizedLink before lockEligibilityMember.
+  // persistGuardianConsent also claims the link first, then may need a user lock to insert a profile.
+  await tx.$queryRaw(Prisma.sql`
+    SELECT id FROM tokenized_link WHERE subject_user_id IN (${Prisma.join([primaryId, secondaryId])})
+    ORDER BY id FOR UPDATE
+  `);
+  await assertNoCourseraOwnershipForMemberMerge(tx, primaryId, secondaryId, scope.organizationId);
+  // Consent can change on the profile without updating the user row.
+  await tx.$queryRaw(Prisma.sql`
+    SELECT id FROM profiles WHERE user_id IN (${Prisma.join([primaryId, secondaryId])})
+    ORDER BY user_id FOR UPDATE
+  `);
+  // Keep assignment and collision keys stable between the seat decision and the repoint.
+  await tx.$queryRaw(Prisma.sql`
+    SELECT id FROM course_enrollments WHERE user_id IN (${Prisma.join([primaryId, secondaryId])})
+    ORDER BY id FOR UPDATE
+  `);
+  const pair = await loadMergePair(tx, primaryId, secondaryId);
+  const { primary, secondary, profileToMove, profileUpdate } = pair;
+  if (primary.deletedAt || secondary.deletedAt) throw new Error('Cannot merge deleted members');
+  if (primary.organizationId !== scope.organizationId || secondary.organizationId !== scope.organizationId) {
     throw new Error('Cannot merge members from different organizations');
   }
-
-  await assertNoCourseraOwnershipForMemberMerge(
-    tx,
-    primaryId,
-    secondaryId,
-    primary.organizationId,
-  );
-
-  // The initial reads precede the row locks. A submission/authorization that
-  // won the lock first must be reflected in the attempt count and history.
-  const [lockedPrimary, lockedSecondary] = await Promise.all([
-    tx.user.findUnique({ where: { id: primaryId } }),
-    tx.user.findUnique({ where: { id: secondaryId } }),
-  ]);
-  if (!lockedPrimary || !lockedSecondary) throw new Error('One or both members not found');
-  const assessmentUpdates = assessmentMergeData(lockedPrimary, lockedSecondary);
-
-  const conflicts = await checkMergeConflicts(tx, primaryId, secondaryId);
+  const conflicts = await conflictsForPair(tx, pair);
   if (conflicts.length > 0) {
     throw new Error(
       `Merge blocked by ${conflicts.length} conflict(s): ${conflicts.map((c) => c.message).join('; ')}`,
@@ -1038,8 +1294,20 @@ export async function executeMemberMerge(
   if (mergedRollups > 0) repointed.push(`memberProgramProgress(${mergedRollups})`);
 
   // 4. Unique-constrained relations — move only if primary lacks one
+  if (profileToMove) {
+    // A concurrent role change must roll the whole merge back, not move
+    // a different role than the one just checked.
+    const moved = await tx.profile.updateMany({
+      where: { id: profileToMove.id, userId: secondaryId, role: 'member' },
+      data: { userId: primaryId },
+    });
+    if (moved.count !== 1) throw new Error('The profile changed during the merge. Review both accounts again.');
+    repointed.push('profile(1)');
+  } else if (profileUpdate) {
+    await tx.profile.update({ where: { userId: primaryId }, data: profileUpdate });
+    repointed.push('parentalConsentGiven' in profileUpdate ? 'profile.guardianConsent(lifted)' : 'profile.isMinor');
+  }
   const uniqueMoves: Array<{ model: string; field: string; name: string }> = [
-    { model: 'profile', field: 'userId', name: 'profile' },
     { model: 'memberPoints', field: 'userId', name: 'memberPoints' },
     { model: 'counselor', field: 'userId', name: 'counselor' },
     { model: 'mentor', field: 'userId', name: 'mentor' },
@@ -1097,48 +1365,9 @@ export async function executeMemberMerge(
     );
   }
 
-  // 5. Merge scalar fields (secondary fills gaps where primary is null)
-  const scalarFieldDefs: Array<{ key: string; merge: (p: User, s: User) => unknown }> = [
-    { key: 'phone', merge: (p, s) => p.phone ?? s.phone },
-    { key: 'programInterest', merge: (p, s) => p.programInterest ?? s.programInterest },
-    { key: 'enrolledProgram', merge: (p, s) => p.enrolledProgram ?? s.enrolledProgram },
-    { key: 'enrolledAt', merge: (p, s) => p.enrolledAt ?? s.enrolledAt },
-    { key: 'interviewEligible', merge: (p, s) => p.interviewEligible || s.interviewEligible },
-    { key: 'interviewRequestedAt', merge: (p, s) => p.interviewRequestedAt ?? s.interviewRequestedAt },
-    { key: 'interviewCompletedAt', merge: (p, s) => p.interviewCompletedAt ?? s.interviewCompletedAt },
-    { key: 'onboardingCompletedAt', merge: (p, s) => p.onboardingCompletedAt ?? s.onboardingCompletedAt },
-    { key: 'workspaceEmail', merge: (p, s) => p.workspaceEmail ?? s.workspaceEmail },
-    { key: 'wioaQualificationJson', merge: (p, s) => p.wioaQualificationJson ?? s.wioaQualificationJson },
-    { key: 'careerRecommendationJson', merge: (p, s) => p.careerRecommendationJson ?? s.careerRecommendationJson },
-    { key: 'coursesCompleted', merge: (p, s) => p.coursesCompleted ?? s.coursesCompleted },
-    { key: 'courseraEnrollmentApproved', merge: (p, s) => p.courseraEnrollmentApproved || s.courseraEnrollmentApproved },
-    { key: 'courseraEnrollmentApprovedAt', merge: (p, s) => p.courseraEnrollmentApprovedAt ?? s.courseraEnrollmentApprovedAt },
-    { key: 'courseraEnrollmentApprovedById', merge: (p, s) => p.courseraEnrollmentApprovedById ?? s.courseraEnrollmentApprovedById },
-    { key: 'wioaReviewStatus', merge: (p, s) => p.wioaReviewStatus ?? s.wioaReviewStatus },
-    { key: 'wioaReviewedAt', merge: (p, s) => p.wioaReviewedAt ?? s.wioaReviewedAt },
-    { key: 'wioaReviewedByUserId', merge: (p, s) => p.wioaReviewedByUserId ?? s.wioaReviewedByUserId },
-    { key: 'wioaReviewNotes', merge: (p, s) => p.wioaReviewNotes ?? s.wioaReviewNotes },
-    { key: 'pipelineBoardStage', merge: (p, s) => p.pipelineBoardStage ?? s.pipelineBoardStage },
-    { key: 'programChangedAt', merge: (p, s) => p.programChangedAt ?? s.programChangedAt },
-    { key: 'onboardingPortal', merge: (p, s) => p.onboardingPortal ?? s.onboardingPortal },
-    { key: 'tourCompletedAt', merge: (p, s) => p.tourCompletedAt ?? s.tourCompletedAt },
-    { key: 'workspaceEmailProvisioned', merge: (p, s) => p.workspaceEmailProvisioned || s.workspaceEmailProvisioned },
-    { key: 'needsComputerSupportFollowUp', merge: (p, s) => p.needsComputerSupportFollowUp || s.needsComputerSupportFollowUp },
-    { key: 'staleTrainingDetectedAt', merge: (p, s) => p.staleTrainingDetectedAt ?? s.staleTrainingDetectedAt },
-    { key: 'lastCourseraAutoSyncAt', merge: (p, s) => p.lastCourseraAutoSyncAt ?? s.lastCourseraAutoSyncAt },
-    { key: 'lastLoginAt', merge: (p, s) => p.lastLoginAt ?? s.lastLoginAt },
-  ];
-
-  const updateData: Record<string, unknown> = {};
-  for (const { key, merge } of scalarFieldDefs) {
-    const value = merge(primary, secondary);
-    if (value !== null && value !== undefined && value !== primary[key as keyof User]) {
-      updateData[key] = value;
-      mergedFields.push(key);
-    }
-  }
-  Object.assign(updateData, assessmentUpdates);
-  mergedFields.push(...Object.keys(assessmentUpdates));
+  // 5. Use the same reconciliation as preview, based on the locked rows.
+  const updateData = scalarMergeData(pair);
+  mergedFields.push(...Object.keys(updateData));
 
   if (Object.keys(updateData).length > 0) {
     await tx.user.update({ where: { id: primaryId }, data: updateData });

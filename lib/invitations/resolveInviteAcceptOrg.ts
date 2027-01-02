@@ -20,6 +20,21 @@ export function chooseInviteAcceptOrganizationId(
 
 export type InviteAcceptExistingAffiliationDecision = 'assign' | 'keep' | 'refuse';
 
+export type InviteAcceptPartnerProvisioningDecision = 'skip' | 'link' | 'refuse';
+
+/**
+ * Partner invites must mint a `partner_users` row. `isPartner()` and the
+ * partner layout only look at that row; stamping `profiles.role=partner`
+ * without it traps the account off the member dashboard and off `/partner`.
+ */
+export function decideInviteAcceptPartnerProvisioning(args: {
+  invitationRole: string;
+  subgroupPartnerId: string | null | undefined;
+}): InviteAcceptPartnerProvisioningDecision {
+  if (args.invitationRole !== 'partner') return 'skip';
+  return args.subgroupPartnerId ? 'link' : 'refuse';
+}
+
 /**
  * PartnerUser.userId is unique: one person is one partner. Admin partner-invite
  * already refuses a cross-tenant relink; public invite-accept must not silently

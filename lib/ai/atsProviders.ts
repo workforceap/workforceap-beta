@@ -7,7 +7,7 @@
  */
 
 import { sanitizeScrapedJobText } from '@/lib/ai/parseJob';
-import { safeFetch, UnsafeUrlError } from '@/lib/http/safeOutboundFetch';
+import { assertPublicHttpUrl, safeFetch, UnsafeUrlError } from '@/lib/http/safeOutboundFetch';
 
 export interface ATSJob {
   title: string;
@@ -414,7 +414,7 @@ function ashbyJobToATS(posting: Record<string, unknown>, company: string): ATSJo
 // Tier 2: Generic HTML Fetch + Parse
 // ────────────────────────────────────────────────────────────
 
-async function fetchGenericPage(url: string): Promise<{ text: string; isJSRendered: boolean } | null> {
+async function fetchGenericPage(url: string): Promise<{ text: string; isJSRendered: boolean } | 'unsafe' | null> {
   try {
     // SSRF guard + 2 MB body cap + 15s timeout. `url` is supplied by an
     // authenticated user (member or employer) via the job-import form,
@@ -437,7 +437,7 @@ async function fetchGenericPage(url: string): Promise<{ text: string; isJSRender
     return { text: extracted.text, isJSRendered: false };
   } catch (err) {
     if (err instanceof UnsafeUrlError) {
-      console.warn('[atsProviders] fetchGenericPage rejected unsafe URL', err.message);
+      return 'unsafe';
     }
     return null;
   }
@@ -474,6 +474,13 @@ export type FetchPageError = {
 };
 
 async function fetchWithFirecrawl(url: string, options?: { waitFor?: number }): Promise<{ text: string } | null> {
+  try {
+    url = assertPublicHttpUrl(url).toString();
+  } catch (err) {
+    if (err instanceof UnsafeUrlError) return null;
+    throw err;
+  }
+
   const apiKey = process.env.FIRECRAWL_API_KEY;
   if (!apiKey) {
     console.warn('[Firecrawl] FIRECRAWL_API_KEY not set — skipping scrape (use paste or direct job URLs)');
@@ -564,6 +571,7 @@ export async function importJobsFromUrl(url: string): Promise<ATSParseResult> {
       // Try plain fetch for single job pages (sometimes SSR)
       if (!detected.isJobList && detected.jobId) {
         const page = await fetchGenericPage(url);
+        if (page === 'unsafe') return { provider: detected.provider, jobs: [], errors: ['Provide a valid public job posting URL.'] };
         if (page && !page.isJSRendered && page.text.length > 200) {
           return {
             provider: detected.provider,
@@ -600,6 +608,7 @@ export async function importJobsFromUrl(url: string): Promise<ATSParseResult> {
 
   // Tier 2: Generic HTML fetch
   const page = await fetchGenericPage(url);
+  if (page === 'unsafe') return { provider: 'generic', jobs: [], errors: ['Provide a valid public job posting URL.'] };
   if (page && !page.isJSRendered && page.text.length > 200) {
     return {
       provider: 'generic',
@@ -650,6 +659,7 @@ export async function fetchPageText(
 ): Promise<{ text: string; source: 'direct' | 'firecrawl' } | FetchPageError> {
   // Try direct fetch first
   const page = await fetchGenericPage(url);
+  if (page === 'unsafe') return { error: 'fetch_failed' };
 
   if (page && !page.isJSRendered) {
     const quality = checkContentQuality(page.text);
@@ -689,6 +699,7 @@ export async function fetchSubJobPageText(
 ): Promise<{ text: string; source: 'direct' | 'firecrawl' } | FetchPageError> {
   // 1. Try direct fetch — many ATS job detail pages are server-rendered
   const page = await fetchGenericPage(url);
+  if (page === 'unsafe') return { error: 'fetch_failed' };
   if (page && !page.isJSRendered) {
     const quality = checkContentQuality(page.text);
     if (quality.isUsable) {

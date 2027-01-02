@@ -30,7 +30,7 @@ import { cookies, headers } from 'next/headers';
  */
 export type ActOnBehalfResolution =
   | { ok: true; subjectUserId: string; isOnBehalf: false; actorUserId: string; actorName: string | null }
-  | { ok: true; subjectUserId: string; isOnBehalf: true; actorUserId: string; actorName: string | null }
+  | { ok: true; subjectUserId: string; isOnBehalf: true; actorUserId: string; actorName: string | null; actorRole?: 'super_admin' | 'admin' | 'counselor' }
   | { ok: false; status: 401 | 403 | 404 | 503; error: string; code?: string };
 
 type StaffMfaFailure = Extract<ActOnBehalfResolution, { ok: false }>;
@@ -121,6 +121,7 @@ export async function resolveActOnBehalf(
       isOnBehalf: true,
       actorUserId,
       actorName: actor?.fullName ?? null,
+      actorRole: 'super_admin',
     };
   }
   if (adminUser && subject.organizationId && (await isAdminInOrg(actorUserId, subject.organizationId))) {
@@ -130,6 +131,7 @@ export async function resolveActOnBehalf(
       isOnBehalf: true,
       actorUserId,
       actorName: actor?.fullName ?? null,
+      actorRole: 'admin',
     };
   }
 
@@ -156,5 +158,6 @@ export async function resolveActOnBehalf(
     isOnBehalf: true,
     actorUserId,
     actorName: actor?.fullName ?? null,
+    actorRole: 'counselor',
   };
 }

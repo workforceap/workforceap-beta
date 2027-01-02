@@ -46,6 +46,101 @@ describe('safeFetch outbound caps', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    'localhost.', 'LOCALHOST.', 'metadata.google.internal.', 'foo.internal.', 'localhost..', '.',
+    '[::1]', '[::ffff:169.254.169.254]',
+  ])('refuses %s before the first request', async (host) => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('unexpected request'));
+    await expect(safeFetch(`http://${host}/`)).rejects.toBeInstanceOf(UnsafeUrlError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['example.com', 'example.com.', 'jobs.example.com.'])('checks the allowlist without rewriting %s', async (host) => {
+    const url = `https://${host}/jobs?open=true`;
+    const response = new Response('job');
+    vi.mocked(fetch).mockResolvedValueOnce(response);
+    expect(await safeFetch(url, { allowHosts: ['example.com'] })).toBe(response);
+    expect(fetch).toHaveBeenCalledWith(url, expect.anything());
+  });
+
+  it.each([
+    ['http://169.254.169.254/latest/meta-data', {}],
+    ['//localhost/secret', {}],
+    ['http://localhost./secret', {}],
+    ['https://outside.test/jobs', { allowHosts: ['example.com'] }],
+    ['http://jobs.example.com/list', { httpsOnly: true }],
+    ['file:///job', {}],
+    ['https://[', {}],
+    ['https://user@jobs.example.com/list', {}],
+    ['', {}],
+    [null, {}],
+  ] as const)('cancels and refuses redirect %s before another request', async (target, policy) => {
+    const cancel = vi.fn();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(chunkedBody([], cancel), {
+      status: 302, headers: target === null ? {} : { Location: target },
+    }));
+    await expect(safeFetch('https://jobs.example.com/start', policy)).rejects.toBeInstanceOf(UnsafeUrlError);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('resolves relative hops against the current public URL with a single timeout', async () => {
+    const cancel = vi.fn();
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(chunkedBody([], cancel), {
+        status: 301, headers: { Location: 'https://cdn.example.com/jobs/list' },
+      }))
+      .mockResolvedValueOnce(new Response(chunkedBody([], cancel), { status: 303, headers: { Location: './42' } }))
+      .mockResolvedValueOnce(new Response('job'));
+    const result = await safeFetch('https://example.com/start', {
+      timeoutMs: 5000, allowHosts: ['example.com'], httpsOnly: true, redirect: 'follow', maxBytes: 3,
+      headers: { Authorization: 'fixture', Cookie: 'fixture', Accept: 'text/html' },
+    });
+    expect(await result.text()).toBe('job');
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(timeout).toHaveBeenCalledOnce();
+    const calls = vi.mocked(fetch).mock.calls;
+    expect(calls.map(([url]) => url)).toEqual([
+      'https://example.com/start', 'https://cdn.example.com/jobs/list', 'https://cdn.example.com/jobs/42',
+    ]);
+    for (const [, init] of calls) {
+      expect(init?.redirect).toBe('manual');
+      expect(init?.signal).toBe(timeout.mock.results[0].value);
+    }
+    const forwarded = new Headers(calls[1][1]?.headers);
+    expect(forwarded.has('authorization')).toBe(false);
+    expect(forwarded.has('cookie')).toBe(false);
+    expect(forwarded.get('accept')).toBe('text/html');
+  });
+
+  it('preserves HEAD across five hops and stops a loop before the sixth hop', async () => {
+    const redirect = () => new Response(null, { status: 308, headers: { Location: '/loop' } });
+    const stub = vi.mocked(fetch).mockImplementation(async () => redirect());
+    for (let i = 0; i < 5; i++) stub.mockResolvedValueOnce(redirect());
+    stub.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    expect((await safeFetch('https://example.com/', { method: 'HEAD' })).status).toBe(204);
+    expect(stub).toHaveBeenCalledTimes(6);
+    expect(stub.mock.calls.every(([, init]) => init?.method === 'HEAD')).toBe(true);
+    stub.mockClear();
+    await expect(safeFetch('https://example.com/loop')).rejects.toBeInstanceOf(UnsafeUrlError);
+    expect(stub).toHaveBeenCalledTimes(6);
+  });
+
+  it('does not replay POST or convert it to a GET', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 303, headers: { Location: '/next' } }));
+    await expect(safeFetch('https://example.com/job', { method: 'POST' })).rejects.toBeInstanceOf(UnsafeUrlError);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('caps the final response after a redirect', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(null, { status: 307, headers: { Location: '/next' } }))
+      .mockResolvedValueOnce(new Response('large'));
+    await expect(safeFetch('https://example.com/job', { maxBytes: 4 })).rejects.toThrow('Response exceeded 4 bytes');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('throws and cancels the body when the response exceeds maxBytes', async () => {
     let cancelled = false;
     vi.mocked(fetch).mockResolvedValue(new Response(chunkedBody(

@@ -11,6 +11,7 @@ import { interactiveTransactionsGuaranteed } from '@/lib/db/transactionPolicy';
 import { recordWioaReviewSnapshot } from '@/lib/wioa/reviewSnapshot';
 
 const bodySchema = z.object({
+  expectedEnrollmentId: z.string({ required_error: 'Reload the member before saving.' }).trim().min(1).nullable(),
   fundingSource: z.nativeEnum(FundingSource).optional().nullable(),
   fundingNotes: z.string().max(8000).optional().nullable(),
   workspaceEmail: z.string().email().max(320).optional().nullable(),
@@ -59,6 +60,11 @@ export const POST = withApiGuc(async (request: NextRequest, { params }: Props) =
         where: { userId: memberId, organizationId: orgId, isPrimary: true },
         select: { id: true, fundingSource: true, fundingNotes: true },
       });
+      // A serializable transaction cannot detect a primary switch that happened
+      // before this request. An explicit null means the form saw no primary.
+      if ((enrollment?.id ?? null) !== d.expectedEnrollmentId) {
+        throw new Error('ENROLLMENT_FUNDING_CONFLICT');
+      }
       if (!enrollment && Boolean(d.fundingSource || d.fundingNotes?.trim())) {
         return { missingEnrollment: true, enrollmentFundingSaved: false };
       }

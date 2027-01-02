@@ -235,7 +235,7 @@ describe('AdminMemberEnrollmentFundingForm controls', () => {
       <AdminMemberEnrollmentFundingForm
         memberId="member-1"
         initial={{ fundingSource: 'GRANT', fundingNotes: 'WIOA cohort 4', workspaceEmail: '', workspaceEmailProvisioned: false }}
-        hasPrimaryEnrollment
+        enrollmentId="primary-a"
       />,
     );
     expectNoLegacyName(container);

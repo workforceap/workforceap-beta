@@ -57,7 +57,7 @@ export default function InviteForm({ subgroups, programs, partners, onClose }: P
         body: JSON.stringify({
           email: email.trim().toLowerCase(),
           role,
-          subgroupId: role === 'partner' && subgroupId ? subgroupId : null,
+          subgroupId: role === 'partner' ? subgroupId || null : null,
           partnerId: role === 'counselor' && counselorAffiliation === 'partner' && partnerId ? partnerId : null,
           counselorAffiliation: role === 'counselor' ? counselorAffiliation : null,
           programSlug: role === 'member' && programSlug ? programSlug : null,
@@ -262,18 +262,19 @@ export default function InviteForm({ subgroups, programs, partners, onClose }: P
               </div>
             )}
 
-            {role === 'partner' && subgroups.length > 0 && (
+            {role === 'partner' && (
               <div style={{ marginBottom: '1rem' }}>
                 <label htmlFor="invite-subgroup" style={labelStyle}>
                   Subgroup (for partners)
                 </label>
                 <select
                   id="invite-subgroup"
+                  required
                   value={subgroupId}
                   onChange={(e) => setSubgroupId(e.target.value)}
                   style={inputStyle}
                 >
-                  <option value="">None</option>
+                  <option value="">Select a subgroup</option>
                   {subgroups.map((sg) => (
                     <option key={sg.id} value={sg.id}>
                       {sg.name}

@@ -593,6 +593,107 @@ describe('public invitation acceptance identity boundary', () => {
     expect(prisma.partnerUser.create).not.toHaveBeenCalled();
   });
 
+  it('accepts a linked subgroup invite and provisions its partner for the signed-in invitee', async () => {
+    const subgroupId = '550e8400-e29b-41d4-a716-446655440010';
+    vi.mocked(prisma.invitation.findFirst).mockResolvedValue({
+      id: 'inv-1', email, role: 'partner', invitedById: 'inviter-1',
+      subgroupId, partnerId: null, counselorAffiliation: null,
+      programSlug: null, status: 'pending', expiresAt: new Date('2999-01-01'),
+    } as never);
+    vi.mocked(getUser).mockResolvedValue({ id: otherAuthId, email } as never);
+    vi.mocked(prisma.subgroup.findUnique).mockResolvedValue({ partnerId: 'partner-a' } as never);
+
+    const response = await POST(inviteRequest());
+
+    expect(response.status).toBe(200);
+    expect(authAdmin.createUser).not.toHaveBeenCalled();
+    expect(prisma.invitation.updateMany).toHaveBeenCalledOnce();
+    expect(prisma.partnerUser.create).toHaveBeenCalledWith({
+      data: { userId: otherAuthId, partnerId: 'partner-a' },
+    });
+    expect(prisma.memberSubgroup.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ memberId: otherAuthId, subgroupId }),
+    });
+  });
+
+  it('does not stamp a partner profile when the invite has no partner subgroup', async () => {
+    vi.mocked(prisma.invitation.findFirst).mockResolvedValue({
+      id: 'inv-1', email, role: 'partner', invitedById: 'inviter-1',
+      subgroupId: null, partnerId: null, counselorAffiliation: null,
+      programSlug: null, status: 'pending', expiresAt: new Date('2999-01-01'),
+    } as never);
+    vi.mocked(prisma.user.findMany).mockResolvedValue([{
+      id: appUserId, fullName: 'Invitee', email, enrolledProgram: null, courseEnrollments: [],
+    }] as never);
+    authAdmin.getUserById.mockResolvedValue({ data: { user: { id: appUserId, email } }, error: null });
+
+    const response = await POST(inviteRequest());
+    const body = await response.json() as { code?: string };
+
+    expect(response.status).toBe(400);
+    expect(body.code).toBe('PARTNER_LINK_REQUIRED');
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.userRole.upsert).not.toHaveBeenCalled();
+    expect(prisma.memberSubgroup.create).not.toHaveBeenCalled();
+    expect(authAdmin.updateUserById).not.toHaveBeenCalled();
+    expect(prisma.invitation.updateMany).not.toHaveBeenCalled();
+    expect(prisma.profile.create).not.toHaveBeenCalled();
+    expect(prisma.profile.update).not.toHaveBeenCalled();
+    expect(prisma.partnerUser.create).not.toHaveBeenCalled();
+    expect(authAdmin.createUser).not.toHaveBeenCalled();
+  });
+
+  it('does not mint Auth when a new partner invitee has no partner subgroup', async () => {
+    vi.mocked(prisma.invitation.findFirst).mockResolvedValue({
+      id: 'inv-1', email, role: 'partner', invitedById: 'inviter-1',
+      subgroupId: null, partnerId: null, counselorAffiliation: null,
+      programSlug: null, status: 'pending', expiresAt: new Date('2999-01-01'),
+    } as never);
+    vi.mocked(prisma.user.findMany).mockResolvedValue([]);
+
+    const response = await POST(inviteRequest());
+    const body = await response.json() as { code?: string };
+
+    expect(response.status).toBe(400);
+    expect(body.code).toBe('PARTNER_LINK_REQUIRED');
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.userRole.upsert).not.toHaveBeenCalled();
+    expect(prisma.memberSubgroup.create).not.toHaveBeenCalled();
+    expect(authAdmin.updateUserById).not.toHaveBeenCalled();
+    expect(authAdmin.createUser).not.toHaveBeenCalled();
+    expect(prisma.invitation.updateMany).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(prisma.profile.create).not.toHaveBeenCalled();
+  });
+
+  it('does not stamp a partner profile when the subgroup has no partner', async () => {
+    const subgroupId = '550e8400-e29b-41d4-a716-446655440010';
+    vi.mocked(prisma.invitation.findFirst).mockResolvedValue({
+      id: 'inv-1', email, role: 'partner', invitedById: 'inviter-1',
+      subgroupId, partnerId: null, counselorAffiliation: null,
+      programSlug: null, status: 'pending', expiresAt: new Date('2999-01-01'),
+    } as never);
+    vi.mocked(prisma.user.findMany).mockResolvedValue([{
+      id: appUserId, fullName: 'Invitee', email, enrolledProgram: null, courseEnrollments: [],
+    }] as never);
+    authAdmin.getUserById.mockResolvedValue({ data: { user: { id: appUserId, email } }, error: null });
+    vi.mocked(prisma.subgroup.findUnique).mockResolvedValue({ partnerId: null } as never);
+
+    const response = await POST(inviteRequest());
+    const body = await response.json() as { code?: string };
+
+    expect(response.status).toBe(400);
+    expect(body.code).toBe('PARTNER_LINK_REQUIRED');
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.userRole.upsert).not.toHaveBeenCalled();
+    expect(prisma.memberSubgroup.create).not.toHaveBeenCalled();
+    expect(authAdmin.updateUserById).not.toHaveBeenCalled();
+    expect(prisma.invitation.updateMany).not.toHaveBeenCalled();
+    expect(prisma.profile.create).not.toHaveBeenCalled();
+    expect(prisma.profile.update).not.toHaveBeenCalled();
+    expect(prisma.partnerUser.create).not.toHaveBeenCalled();
+  });
+
   it('does not move an existing counselor onto another partner', async () => {
     vi.mocked(prisma.invitation.findFirst).mockResolvedValue({
       id: 'inv-1', email, role: 'counselor', invitedById: 'inviter-1',

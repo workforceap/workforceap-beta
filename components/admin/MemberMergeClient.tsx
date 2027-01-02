@@ -20,6 +20,7 @@ type Preview = {
     stranded?: { noun: string; plural: string; weight: 'state' | 'review' };
   }[];
   scalarFieldsToMerge: string[];
+  seatApprovalRemoved: boolean;
 };
 
 type PreviewRelation = {
@@ -52,6 +53,9 @@ export default function MemberMergeClient() {
   const [primary, setPrimary] = useState<Suggestion | null>(null);
   const [secondary, setSecondary] = useState<Suggestion | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const filledFields = preview?.scalarFieldsToMerge.filter(
+    (field) => !preview.seatApprovalRemoved || !field.startsWith('courseraEnrollmentApproved'),
+  ) ?? [];
   /** Relations that will actually leave something behind, by how much it matters. */
   const strandedByWeight = (weight: 'state' | 'review'): PreviewRelation[] =>
     (preview?.relationsToRepoint ?? []).filter(
@@ -312,11 +316,11 @@ export default function MemberMergeClient() {
           <div style={cardStyle}>
             <div style={{ fontWeight: 700, fontSize: '0.9375rem', marginBottom: '0.75rem' }}>What will be merged</div>
 
-            {preview.scalarFieldsToMerge.length > 0 && (
+            {filledFields.length > 0 && (
               <div style={{ marginBottom: '1rem' }}>
                 <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--color-on-surface-variant)', marginBottom: '0.375rem' }}>Fields filled from duplicate</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem' }}>
-                  {preview.scalarFieldsToMerge.map((f) => (
+                  {filledFields.map((f) => (
                     <span key={f} style={{ fontSize: '0.8125rem', padding: '0.15rem 0.5rem', borderRadius: '9999px', background: 'rgba(74,155,79,0.1)', color: '#166534', fontWeight: 600 }}>{f}</span>
                   ))}
                 </div>
@@ -379,7 +383,14 @@ export default function MemberMergeClient() {
               </div>
             )}
 
-            {preview.scalarFieldsToMerge.length === 0 && preview.relationsToRepoint.length === 0 && (
+            {preview.seatApprovalRemoved && (
+              <div data-merge-seat-approval-removed style={{ fontSize: '0.8125rem', color: 'var(--color-on-surface-variant)' }}>
+                Coursera seat approval will be removed. Staff marked this member not eligible for WIOA, and the
+                duplicate brings a program an admin assigned. Approve the seat again after the merge if it should stay.
+              </div>
+            )}
+
+            {!preview.seatApprovalRemoved && filledFields.length === 0 && preview.relationsToRepoint.length === 0 && (
               <div style={{ fontSize: '0.875rem', color: 'var(--color-on-surface-variant)' }}>No differences detected — the duplicate appears empty.</div>
             )}
           </div>

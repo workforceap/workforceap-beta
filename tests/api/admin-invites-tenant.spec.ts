@@ -167,6 +167,30 @@ describe('POST /api/admin/invites', () => {
     expect(mocks.findFirst).not.toHaveBeenCalled();
   });
 
+  it('returns 400 when a partner invite has no subgroup, without writing', async () => {
+    const res = await POST(postReq({ email: 'partner@example.test', role: 'partner' }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: 'Partner invites need a subgroup linked to a partner. Invite from the partner page instead.',
+    });
+    expect(mocks.subgroupFindUnique).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 when a partner-role subgroup has no partner, without writing', async () => {
+    mocks.subgroupFindUnique.mockResolvedValue({
+      id: SUBGROUP,
+      partnerId: null,
+      leader: { organizationId: ORG },
+    });
+    const res = await POST(postReq({ email: 'partner@example.test', role: 'partner', subgroupId: SUBGROUP }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: 'Partner invites need a subgroup linked to a partner. Invite from the partner page instead.',
+    });
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
   it('returns 400 when a partner-role subgroup belongs to another org, without writing', async () => {
     mocks.subgroupFindUnique.mockResolvedValue({
       id: SUBGROUP,

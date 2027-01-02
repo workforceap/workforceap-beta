@@ -18,8 +18,8 @@
  *  3. tests/rls/*.mjs — RLS proofs (skipped unless RLS_PROOF_DATABASE_URL is set).
  *  4. The node:test suites the default lane skips as `realDb`, with TEST_REAL_DB=1.
  *  5. Demo acceptance journal and owned-row proofs, with TEST_REAL_DB=1.
- *  6. Vitest PostgreSQL SLO aggregates and operational queue predicates,
- *     using connection-local temporary fixtures with TEST_REAL_DB=1.
+ *  6. Vitest PostgreSQL SLO, queue and assignment predicates, and member
+ *     merge interactions with program approval and funding (TEST_REAL_DB=1).
  */
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
@@ -92,6 +92,10 @@ run('real-database node:test suites', 'node', ['scripts/test-unit.mjs', ...REAL_
 run('real-database demo acceptance journal', 'node', ['scripts/demo-acceptance-journal.realdb.mjs'], { ...prismaEnv, TEST_REAL_DB: '1' });
 run('real-database demo acceptance owned rows', 'node', ['--import', 'tsx', 'scripts/demo-acceptance-owned-rows.realdb.ts'], { ...prismaEnv, TEST_REAL_DB: '1' });
 
-run('real-database email SLO, operational queue and assignment predicates', 'npm', ['exec', '--', 'vitest', 'run', 'tests/lib/slo-email-realdb.spec.ts', 'tests/api/cron-operational-queues-realdb.spec.ts', 'tests/lib/current-program-assignment-realdb.spec.ts'], { ...prismaEnv, TEST_REAL_DB: '1' });
+run('real-database email SLO, operational queues, assignments and member merge seats', 'npm', [
+  'exec', '--', 'vitest', 'run', '--maxWorkers=4',
+  'tests/lib/slo-email-realdb.spec.ts', 'tests/api/cron-operational-queues-realdb.spec.ts',
+  'tests/lib/current-program-assignment-realdb.spec.ts', 'tests/api/member-merge-seats-realdb.spec.ts',
+], { ...prismaEnv, TEST_REAL_DB: '1' });
 
 console.log('\n✔ database contract lane passed');

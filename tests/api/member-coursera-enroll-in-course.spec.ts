@@ -116,6 +116,36 @@ describe('member Coursera enrollment and independent progress refresh', () => {
     mocks.sync.mockResolvedValue({ ok: true, mapped: { courseProgressUpserted: 0 } });
   });
 
+  it('refuses an approved minor without guardian consent before any Coursera operation', async () => {
+    mocks.findUser.mockResolvedValue({ ...member, profile: { isMinor: true, parentalConsentGiven: false } });
+    const response = await POST(request());
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      code: 'MINOR_CONSENT_REQUIRED',
+      error: expect.stringMatching(/guardian consent/i),
+    });
+    expect(mocks.findUser).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ profile: { select: { isMinor: true, parentalConsentGiven: true } } }),
+    }));
+    expect(mocks.listUsersByEmail).not.toHaveBeenCalled();
+    expect(mocks.invite).not.toHaveBeenCalled();
+    expect(mocks.createMembership).not.toHaveBeenCalled();
+    expect(mocks.enroll).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+    expect(mocks.after).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: 'a minor with guardian consent', profile: { isMinor: true, parentalConsentGiven: true } },
+    { label: 'an adult without guardian consent', profile: { isMinor: false, parentalConsentGiven: false } },
+  ])('enrolls $label with prior approval', async ({ profile }) => {
+    mocks.findUser.mockResolvedValue({ ...member, profile });
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'enrolled' });
+    expect(mocks.enroll).toHaveBeenCalledOnce();
+  });
+
   it('enrolls a selected secondary program using its stored curriculum and provider program', async () => {
     mocks.findUser.mockResolvedValue({ ...member, courseEnrollments: [...member.courseEnrollments, {
       id: 'secondary', programSlug: 'program-two', curriculumVersion: 'legacy-v1', isPrimary: false, enrolledAt: new Date(),

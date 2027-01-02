@@ -10,6 +10,7 @@ import {
   chooseInviteAcceptOrganizationId,
   decideInviteAcceptExistingCounselorLink,
   decideInviteAcceptExistingPartnerLink,
+  decideInviteAcceptPartnerProvisioning,
   decideInviteAcceptExistingProfileRole,
   InviteAcceptExistingProfileError,
   profileRoleForInvitation,
@@ -173,6 +174,50 @@ async function ensureProfileRow(
 
 class InviteAcceptAlreadyAffiliatedError extends Error {
   readonly code = 'ALREADY_AFFILIATED' as const;
+}
+
+class InviteAcceptPartnerLinkMissingError extends Error {
+  readonly code = 'PARTNER_LINK_REQUIRED' as const;
+}
+
+function refusePartnerInviteWithoutLink() {
+  return NextResponse.json(
+    {
+      error:
+        'This partner invitation is missing a partner organisation. Ask an admin to send a new invite from the partner page.',
+      code: 'PARTNER_LINK_REQUIRED',
+    },
+    { status: 400 },
+  );
+}
+
+async function requirePartnerInviteTarget(
+  tx: InviteTx,
+  invitation: Pick<AcceptInvitation, 'role' | 'subgroupId'>,
+): Promise<string | null> {
+  if (invitation.role !== 'partner') return null;
+  const subgroup = invitation.subgroupId
+    ? await tx.subgroup.findUnique({
+        where: { id: invitation.subgroupId },
+        select: { partnerId: true },
+      })
+    : null;
+  const decision = decideInviteAcceptPartnerProvisioning({
+    invitationRole: invitation.role,
+    subgroupPartnerId: subgroup?.partnerId,
+  });
+  switch (decision) {
+    case 'skip':
+      return null;
+    case 'link':
+      return subgroup?.partnerId ?? null;
+    case 'refuse':
+      throw new InviteAcceptPartnerLinkMissingError();
+    default: {
+      const _exhaustive: never = decision;
+      throw new Error(`Unhandled partner invite provisioning: ${_exhaustive}`);
+    }
+  }
 }
 
 async function ensurePartnerUserLink(tx: InviteTx, userId: string, partnerId: string) {
@@ -474,6 +519,23 @@ async function ensureCounselorRow(
         }));
         return NextResponse.json({ error: 'Invitation has expired' }, { status: 400 });
       }
+      if (invitation.role === 'partner') {
+        const subgroupId = invitation.subgroupId;
+        const subgroup = subgroupId
+          ? await prisma.$transaction((tx) => tx.subgroup.findUnique({
+              where: { id: subgroupId },
+              select: { partnerId: true },
+            }))
+          : null;
+        if (
+          decideInviteAcceptPartnerProvisioning({
+            invitationRole: invitation.role,
+            subgroupPartnerId: subgroup?.partnerId,
+          }) === 'refuse'
+        ) {
+          return refusePartnerInviteWithoutLink();
+        }
+      }
       if (
         invitation.role === 'member'
         && isCurriculumMigrationPending(invitation.programSlug)
@@ -595,25 +657,20 @@ async function acceptExistingUser(
       }
 
       _txStep = 'resolve_existing_affiliation';
-      if (invitation.role === 'partner' && invitation.subgroupId) {
-        const partner = await tx.subgroup.findUnique({
-          where: { id: invitation.subgroupId },
+      const partnerTargetId = await requirePartnerInviteTarget(tx, invitation);
+      if (partnerTargetId) {
+        const existingLink = await tx.partnerUser.findFirst({
+          where: { userId: user.id },
           select: { partnerId: true },
         });
-        if (partner?.partnerId) {
-          const existingLink = await tx.partnerUser.findFirst({
-            where: { userId: user.id },
-            select: { partnerId: true },
-          });
-          if (
-            decideInviteAcceptExistingPartnerLink({
-              invitationRole: 'partner',
-              targetPartnerId: partner.partnerId,
-              existingPartnerId: existingLink?.partnerId ?? null,
-            }) === 'refuse'
-          ) {
-            throw new InviteAcceptAlreadyAffiliatedError();
-          }
+        if (
+          decideInviteAcceptExistingPartnerLink({
+            invitationRole: 'partner',
+            targetPartnerId: partnerTargetId,
+            existingPartnerId: existingLink?.partnerId ?? null,
+          }) === 'refuse'
+        ) {
+          throw new InviteAcceptAlreadyAffiliatedError();
         }
       }
       if (invitation.role === 'counselor') {
@@ -667,16 +724,9 @@ async function acceptExistingUser(
         }
       }
 
-      if (invitation.role === 'partner' && invitation.subgroupId) {
-        _txStep = 'load_partner_subgroup_existing';
-        const partner = await tx.subgroup.findUnique({
-          where: { id: invitation.subgroupId },
-          select: { partnerId: true },
-        });
-        if (partner?.partnerId) {
-          _txStep = 'ensure_partner_user_existing';
-          await ensurePartnerUserLink(tx, user.id, partner.partnerId);
-        }
+      if (invitation.role === 'partner' && invitation.subgroupId && partnerTargetId) {
+        _txStep = 'ensure_partner_user_existing';
+        await ensurePartnerUserLink(tx, user.id, partnerTargetId);
         _txStep = 'ensure_member_subgroup_existing';
         await ensureMemberSubgroupLink(tx, user.id, invitation.subgroupId, invitation.invitedById);
       }
@@ -745,6 +795,9 @@ async function acceptExistingUser(
         { error: 'Already linked to another partner. Changes require admin.', code: 'ALREADY_AFFILIATED' },
         { status: 409 },
       );
+    }
+    if (dbError instanceof InviteAcceptPartnerLinkMissingError) {
+      return refusePartnerInviteWithoutLink();
     }
     if (dbError instanceof InviteAcceptExistingProfileError) {
       return refuseExistingProfileRole();
@@ -950,6 +1003,9 @@ async function finishNewUserDbSetup(
       }
       const assignProgram = programDecision === 'assign' && Boolean(invitation.programSlug);
 
+      _txStep = 'assert_partner_provisioning';
+      const partnerTargetId = await requirePartnerInviteTarget(tx, invitation);
+
       _txStep = 'claim_invitation';
       await claimPendingInvitationForAccept(tx, invitation.id, authUserId);
 
@@ -1015,17 +1071,10 @@ async function finishNewUserDbSetup(
         }
       }
 
-      if (invitation.role === 'partner' && invitation.subgroupId) {
-        _txStep = 'load_partner_subgroup';
+      if (invitation.role === 'partner' && invitation.subgroupId && partnerTargetId) {
+        _txStep = 'ensure_partner_user';
         inviteAcceptLog('tx:partner_subgroup', { invitationId });
-        const subgroup = await tx.subgroup.findUnique({
-          where: { id: invitation.subgroupId },
-          select: { partnerId: true },
-        });
-        if (subgroup?.partnerId) {
-          _txStep = 'ensure_partner_user';
-          await ensurePartnerUserLink(tx, authUserId, subgroup.partnerId);
-        }
+        await ensurePartnerUserLink(tx, authUserId, partnerTargetId);
         _txStep = 'ensure_member_subgroup';
         await ensureMemberSubgroupLink(tx, authUserId, invitation.subgroupId, invitation.invitedById);
       }
@@ -1057,6 +1106,9 @@ async function finishNewUserDbSetup(
         { error: 'Already linked to another partner. Changes require admin.', code: 'ALREADY_AFFILIATED' },
         { status: 409 },
       );
+    }
+    if (dbError instanceof InviteAcceptPartnerLinkMissingError) {
+      return refusePartnerInviteWithoutLink();
     }
     if (dbError instanceof InviteAcceptExistingProfileError) {
       return refuseExistingProfileRole();
