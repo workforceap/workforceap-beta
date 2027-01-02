@@ -1,9 +1,17 @@
 #!/usr/bin/env node
 /**
  * One-off operational backfill: approve `Application` rows that are still
- * `PENDING` even though the active member is already enrolled in a program
- * (has a `CourseEnrollment` row, `User.courseraEnrollmentApproved = true`, or
- * a non-empty legacy `User.enrolledProgram`).
+ * `PENDING` even though the active member already has independent proof of
+ * staff approval or active training:
+ *   1. `User.courseraEnrollmentApproved === true`, OR
+ *   2. a `CourseEnrollment` row assigned by staff (`enrolledByAdminId != null`), OR
+ *   3. recorded active training progress (`CourseProgress`, non-removed
+ *      `CourseraCourseProgress`, or `CourseraBadgeProgress`).
+ *
+ * Strictly EXCLUDES bare Day-0 `/apply` stubs (`User.enrolledProgram` and/or
+ * `CourseEnrollment` with `enrolledByAdminId = null`, `courseraEnrollmentApproved = false`,
+ * and zero course/Coursera/badge progress) as well as non-enrolled applicants,
+ * so fresh unreviewed applicants are NEVER auto-approved out of the review queue.
  *
  * Dry run by default; nothing is written without `--apply`.
  *
@@ -19,15 +27,13 @@
  *   --help, -h      Show usage and exit 0.
  *
  * Safety & idempotency:
- *   - Strictly excludes non-enrolled PENDING applicants (`courseEnrollments`
- *     empty, `courseraEnrollmentApproved = false`, and `enrolledProgram` blank).
  *   - Strictly excludes staff, partner, employer, dogfood, and fixture accounts
  *     (`MEMBER_ONLY_WHERE`) as well as soft-deleted users (`deletedAt != null`).
  *   - Never touches `APPROVED`, `DENIED`, or `NEEDS_INFO` applications.
  *   - Re-checks `status: PENDING`, `deletedAt: null`, `MEMBER_ONLY_WHERE`, and
- *     enrollment predicates atomically inside `application.updateMany` so a
- *     concurrent staff decision (e.g. DENIED or NEEDS_INFO) or revocation
- *     between scan and apply is never overwritten.
+ *     the exact staff-approval / active-training predicates atomically inside
+ *     `application.updateMany` so a concurrent staff decision (e.g. `DENIED` /
+ *     `NEEDS_INFO`) or seat revocation between scan and apply is never overwritten.
  *   - Re-running `--apply` after completion matches 0 rows and performs 0 writes.
  */
 
@@ -42,10 +48,12 @@ export const BACKFILL_ACTION = 'backfill_enrolled_pending_applications' as const
 export const DEFAULT_SAMPLE_LIMIT = 20;
 const BATCH_SIZE = 200;
 
-export type EnrollmentReason =
-  | 'course_enrollment'
+export type QualificationReason =
   | 'coursera_approved'
-  | 'legacy_enrolled_program';
+  | 'admin_enrolled'
+  | 'course_progress'
+  | 'coursera_course_progress'
+  | 'coursera_badge_progress';
 
 export type BackfillOptions = {
   apply: boolean;
@@ -64,7 +72,10 @@ export type PendingApplicationSnapshot = {
     deletedAt: Date | null;
     enrolledProgram: string | null;
     courseraEnrollmentApproved: boolean;
-    courseEnrollments: ReadonlyArray<{ programSlug: string }>;
+    courseEnrollments: ReadonlyArray<{ programSlug: string; enrolledByAdminId: string | null }>;
+    courseProgress: ReadonlyArray<{ id: string }>;
+    courseraCourseProgress: ReadonlyArray<{ id: string; isRemovedFromProgram: boolean }>;
+    courseraBadgeProgress: ReadonlyArray<{ id: string }>;
   };
 };
 
@@ -74,15 +85,16 @@ export type BackfillCandidate = {
   organizationId: string;
   programSlug: string | null;
   submittedAt: string | null;
-  reasons: EnrollmentReason[];
+  reasons: QualificationReason[];
 };
 
 export type BackfillPlan = {
   scannedPending: number;
   candidates: BackfillCandidate[];
+  skippedUnapprovedDay0Signup: number;
   skippedNonEnrolled: number;
   skippedDeletedUser: number;
-  byReason: Record<EnrollmentReason, number>;
+  byReason: Record<QualificationReason, number>;
 };
 
 export type BackfillSummary = {
@@ -91,12 +103,13 @@ export type BackfillSummary = {
   userId: string | null;
   scannedPending: number;
   matched: number;
+  skippedUnapprovedDay0Signup: number;
   skippedNonEnrolled: number;
   skippedDeletedUser: number;
   skippedConcurrent: number;
   updated: number;
   auditLogsWritten: number;
-  byReason: Record<EnrollmentReason, number>;
+  byReason: Record<QualificationReason, number>;
   sampleCandidates: BackfillCandidate[];
 };
 
@@ -121,11 +134,13 @@ export type BackfillDbClient = {
   $transaction<T>(fn: (tx: BackfillTxClient) => Promise<T>): Promise<T>;
 };
 
-function emptyReasonCounts(): Record<EnrollmentReason, number> {
+function emptyReasonCounts(): Record<QualificationReason, number> {
   return {
-    course_enrollment: 0,
     coursera_approved: 0,
-    legacy_enrolled_program: 0,
+    admin_enrolled: 0,
+    course_progress: 0,
+    coursera_course_progress: 0,
+    coursera_badge_progress: 0,
   };
 }
 
@@ -174,25 +189,42 @@ export function parseBackfillArgs(argv: readonly string[]): BackfillOptions {
 }
 
 /**
- * Determine which enrollment signals qualify a PENDING application for backfill.
- * Returns an empty list for soft-deleted users or non-enrolled applicants.
+ * Determine which independent staff-approval or active-training signals
+ * qualify a PENDING application for backfill.
+ *
+ * Returns an empty list for soft-deleted users, non-enrolled applicants, and
+ * unapproved Day-0 `/apply` stubs (`enrolledProgram` / `CourseEnrollment` with
+ * `enrolledByAdminId = null`, `courseraEnrollmentApproved = false`, and zero
+ * recorded training progress).
  */
 export function classifyPendingApplication(
   row: PendingApplicationSnapshot,
-): EnrollmentReason[] {
+): QualificationReason[] {
   if (row.user.deletedAt !== null) return [];
 
-  const reasons: EnrollmentReason[] = [];
-  if (row.user.courseEnrollments.length > 0) {
-    reasons.push('course_enrollment');
-  }
+  const reasons: QualificationReason[] = [];
   if (row.user.courseraEnrollmentApproved === true) {
     reasons.push('coursera_approved');
   }
-  if (Boolean(row.user.enrolledProgram?.trim())) {
-    reasons.push('legacy_enrolled_program');
+  if (row.user.courseEnrollments.some((ce) => ce.enrolledByAdminId !== null)) {
+    reasons.push('admin_enrolled');
+  }
+  if (row.user.courseProgress.length > 0) {
+    reasons.push('course_progress');
+  }
+  if (row.user.courseraCourseProgress.some((ccp) => ccp.isRemovedFromProgram === false)) {
+    reasons.push('coursera_course_progress');
+  }
+  if (row.user.courseraBadgeProgress.length > 0) {
+    reasons.push('coursera_badge_progress');
   }
   return reasons;
+}
+
+function hasUnapprovedDay0SignupStub(row: PendingApplicationSnapshot): boolean {
+  return (
+    row.user.courseEnrollments.length > 0 || Boolean(row.user.enrolledProgram?.trim())
+  );
 }
 
 export function planEnrolledPendingApplicationBackfill(
@@ -201,6 +233,7 @@ export function planEnrolledPendingApplicationBackfill(
   const plan: BackfillPlan = {
     scannedPending: rows.length,
     candidates: [],
+    skippedUnapprovedDay0Signup: 0,
     skippedNonEnrolled: 0,
     skippedDeletedUser: 0,
     byReason: emptyReasonCounts(),
@@ -213,7 +246,11 @@ export function planEnrolledPendingApplicationBackfill(
     }
     const reasons = classifyPendingApplication(row);
     if (reasons.length === 0) {
-      plan.skippedNonEnrolled += 1;
+      if (hasUnapprovedDay0SignupStub(row)) {
+        plan.skippedUnapprovedDay0Signup += 1;
+      } else {
+        plan.skippedNonEnrolled += 1;
+      }
       continue;
     }
 
@@ -241,8 +278,10 @@ export function planEnrolledPendingApplicationBackfill(
 
 /**
  * Atomic WHERE predicate reused during `--apply` so a concurrent staff decision
- * (`DENIED` / `NEEDS_INFO`), user soft-delete, or enrollment removal between
- * scan and write prevents the row from being flipped.
+ * (`DENIED` / `NEEDS_INFO`), user soft-delete, or approval revocation between
+ * scan and write prevents the row from being flipped. Matches the exact same
+ * independent staff-approval / active-training criteria as
+ * `classifyPendingApplication`.
  */
 export function buildAtomicApproveWhere(
   batchIds: readonly string[],
@@ -256,9 +295,11 @@ export function buildAtomicApproveWhere(
       deletedAt: null,
       ...(options.organizationId ? { organizationId: options.organizationId } : {}),
       OR: [
-        { courseEnrollments: { some: {} } },
         { courseraEnrollmentApproved: true },
-        { AND: [{ enrolledProgram: { not: null } }, { enrolledProgram: { not: '' } }] },
+        { courseEnrollments: { some: { enrolledByAdminId: { not: null } } } },
+        { courseProgress: { some: {} } },
+        { courseraCourseProgress: { some: { isRemovedFromProgram: false } } },
+        { courseraBadgeProgress: { some: {} } },
       ],
     },
   };
@@ -272,6 +313,7 @@ export async function runEnrolledPendingApplicationBackfill(
   const allCandidates: BackfillCandidate[] = [];
   const byReason = emptyReasonCounts();
   let scannedPending = 0;
+  let skippedUnapprovedDay0Signup = 0;
   let skippedNonEnrolled = 0;
   let skippedDeletedUser = 0;
 
@@ -303,7 +345,19 @@ export async function runEnrolledPendingApplicationBackfill(
             courseraEnrollmentApproved: true,
             courseEnrollments: {
               orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
-              select: { programSlug: true },
+              select: { programSlug: true, enrolledByAdminId: true },
+            },
+            courseProgress: {
+              select: { id: true },
+              take: 1,
+            },
+            courseraCourseProgress: {
+              where: { isRemovedFromProgram: false },
+              select: { id: true, isRemovedFromProgram: true },
+              take: 1,
+            },
+            courseraBadgeProgress: {
+              select: { id: true },
               take: 1,
             },
           },
@@ -315,9 +369,10 @@ export async function runEnrolledPendingApplicationBackfill(
 
     const batchPlan = planEnrolledPendingApplicationBackfill(rows);
     scannedPending += batchPlan.scannedPending;
+    skippedUnapprovedDay0Signup += batchPlan.skippedUnapprovedDay0Signup;
     skippedNonEnrolled += batchPlan.skippedNonEnrolled;
     skippedDeletedUser += batchPlan.skippedDeletedUser;
-    for (const reason of Object.keys(byReason) as EnrollmentReason[]) {
+    for (const reason of Object.keys(byReason) as QualificationReason[]) {
       byReason[reason] += batchPlan.byReason[reason];
     }
     allCandidates.push(...batchPlan.candidates);
@@ -382,7 +437,7 @@ export async function runEnrolledPendingApplicationBackfill(
         skippedConcurrent += batch.length - batchOutcome;
       }
       log(
-        `  batch ${batchIndex}: updated ${batchOutcome}/${batch.length} enrolled pending application(s).`,
+        `  batch ${batchIndex}: updated ${batchOutcome}/${batch.length} qualified pending application(s).`,
       );
     }
   }
@@ -393,6 +448,7 @@ export async function runEnrolledPendingApplicationBackfill(
     userId: options.userId,
     scannedPending,
     matched: allCandidates.length,
+    skippedUnapprovedDay0Signup,
     skippedNonEnrolled,
     skippedDeletedUser,
     skippedConcurrent,
@@ -408,7 +464,7 @@ async function main(): Promise<void> {
   const prisma = new PrismaClient();
 
   console.log(
-    `${options.apply ? 'APPLY' : 'DRY RUN'}: backfill enrolled-but-pending applications` +
+    `${options.apply ? 'APPLY' : 'DRY RUN'}: backfill staff-approved / active-training pending applications` +
       (options.organizationId ? ` (org ${options.organizationId})` : ' (all tenants)') +
       (options.userId ? ` (user ${options.userId})` : ''),
   );
@@ -424,15 +480,18 @@ async function main(): Promise<void> {
     await prisma.$disconnect();
   }
 
-  console.log(`  scanned pending (active members): ${summary.scannedPending}`);
-  console.log(`  excluded non-enrolled pending:    ${summary.skippedNonEnrolled}`);
+  console.log(`  scanned pending (active members):         ${summary.scannedPending}`);
+  console.log(`  excluded unapproved Day-0 /apply stubs:   ${summary.skippedUnapprovedDay0Signup}`);
+  console.log(`  excluded non-enrolled pending:            ${summary.skippedNonEnrolled}`);
   if (summary.skippedDeletedUser > 0) {
-    console.log(`  excluded soft-deleted users:      ${summary.skippedDeletedUser}`);
+    console.log(`  excluded soft-deleted users:              ${summary.skippedDeletedUser}`);
   }
-  console.log(`  matched enrolled-but-pending:     ${summary.matched}`);
-  console.log(`    has CourseEnrollment:           ${summary.byReason.course_enrollment}`);
-  console.log(`    courseraEnrollmentApproved:     ${summary.byReason.coursera_approved}`);
-  console.log(`    legacy enrolledProgram set:     ${summary.byReason.legacy_enrolled_program}`);
+  console.log(`  matched (approved / active training):     ${summary.matched}`);
+  console.log(`    courseraEnrollmentApproved:             ${summary.byReason.coursera_approved}`);
+  console.log(`    admin-enrolled (enrolledByAdminId):     ${summary.byReason.admin_enrolled}`);
+  console.log(`    CourseProgress rows:                    ${summary.byReason.course_progress}`);
+  console.log(`    CourseraCourseProgress (active):        ${summary.byReason.coursera_course_progress}`);
+  console.log(`    CourseraBadgeProgress rows:             ${summary.byReason.coursera_badge_progress}`);
 
   if (summary.sampleCandidates.length > 0) {
     console.log(`  sample candidate id(s) (first ${summary.sampleCandidates.length} of ${summary.matched}):`);
@@ -457,6 +516,7 @@ async function main(): Promise<void> {
       scannedPending: summary.scannedPending,
       matched: summary.matched,
       updated: summary.updated,
+      skippedUnapprovedDay0Signup: summary.skippedUnapprovedDay0Signup,
       skippedNonEnrolled: summary.skippedNonEnrolled,
       skippedConcurrent: summary.skippedConcurrent,
       auditLogsWritten: summary.auditLogsWritten,
