@@ -256,6 +256,9 @@ type MockTxExtras = {
   user: {
     findUnique: (args: { where: Record<string, unknown> }) => Promise<ReturnType<typeof makeMockUser> | null>;
   };
+  wioaReviewSnapshot: {
+    findFirst: (args: { where: { userId?: string } }) => Promise<{ decision: string; createdAt: Date } | null>;
+  };
 };
 
 afterEach(() => vi.unstubAllEnvs());
@@ -1159,6 +1162,44 @@ describe('WIOA review reconciliation', () => {
     expect(data).toMatchObject({ wioaReviewStatus: nextStatus, wioaReviewNotes: null, wioaReviewedByUserId: null });
     if (date !== nextDate) expect(data.wioaReviewedAt).toBe(nextDate?.toISOString() ?? null);
     expect(preview.scalarFieldsToMerge).toContain('wioaReviewStatus');
+    expect(result.mergedFields).toEqual(preview.scalarFieldsToMerge);
+  });
+
+  it('keeps a pending resubmission on the survivor when the duplicate has a newer verified snapshot', async () => {
+    const tx = makeMockTx();
+    const extras = tx as unknown as MockTxExtras;
+    const snapshots: Record<string, { decision: string; createdAt: Date }> = {
+      primary: { decision: 'verified', createdAt: new Date('2026-01-01') },
+      secondary: { decision: 'verified', createdAt: new Date('2026-01-10') },
+    };
+    extras.wioaReviewSnapshot.findFirst = async ({ where }) => snapshots[String(where.userId)] ?? null;
+    extras.user.findUnique = async ({ where }) => makeMockUser({
+      id: String(where.id),
+      ...(where.id === 'primary'
+        ? {
+            wioaReviewStatus: 'pending',
+            wioaReviewedAt: null,
+            wioaReviewNotes: null,
+            wioaReviewedByUserId: null,
+            wioaQualificationJson: { version: 2, submittedAt: '2026-01-15' },
+          }
+        : {
+            wioaReviewStatus: 'verified',
+            wioaReviewedAt: new Date('2026-01-10'),
+            wioaReviewNotes: 'Duplicate verified',
+            wioaReviewedByUserId: 'admin-2',
+            courseraEnrollmentApproved: true,
+          }),
+    });
+    const preview = await buildMergePreview(tx, 'primary', 'secondary');
+    const result = await executeMemberMerge(tx, 'primary', 'secondary', 'admin-1');
+    const write = extras.calls.find((call) => call.startsWith('user.update({"where":{"id":"primary"}'));
+    expect(write).toBeDefined();
+    const { data } = JSON.parse(write!.slice('user.update('.length, -1));
+    expect(data.wioaReviewStatus).not.toBe('verified');
+    expect(data.wioaReviewedAt ?? null).toBeNull();
+    expect(data.wioaReviewNotes ?? null).toBeNull();
+    expect(preview.scalarFieldsToMerge).not.toContain('wioaReviewStatus');
     expect(result.mergedFields).toEqual(preview.scalarFieldsToMerge);
   });
 });

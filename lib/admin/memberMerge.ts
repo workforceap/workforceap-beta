@@ -96,23 +96,45 @@ async function latestWioaDecision(tx: TxClient, user: User) {
   return { decision: user.wioaReviewStatus, createdAt: user.wioaReviewedAt };
 }
 
+function isOpenResubmission(
+  user: User,
+  staffDecision: { decision: string; createdAt: Date | null } | null,
+): boolean {
+  return Boolean(
+    staffDecision
+    && (user.wioaReviewStatus === 'pending' || user.wioaReviewStatus === 'in_review'),
+  );
+}
+
 async function wioaReviewForMerge(tx: TxClient, primary: User, secondary: User) {
   const [p, s] = await Promise.all([latestWioaDecision(tx, primary), latestWioaDecision(tx, secondary)]);
   const primaryReview = { review: primary, lastStaffDecision: p?.decision ?? null };
   const secondaryReview = { review: secondary, lastStaffDecision: s?.decision ?? null };
-  if (!p && !s) return primary.wioaReviewStatus ? primaryReview : secondaryReview;
-  if (!p) return secondaryReview;
-  if (!s) return primaryReview;
-  const primaryTime = p.createdAt?.getTime();
-  const secondaryTime = s.createdAt?.getTime();
-  if (primaryTime !== undefined && secondaryTime !== undefined && primaryTime !== secondaryTime) {
-    return secondaryTime > primaryTime ? secondaryReview : primaryReview;
+  let picked = primaryReview;
+  if (!p && !s) picked = primary.wioaReviewStatus ? primaryReview : secondaryReview;
+  else if (!p) picked = secondaryReview;
+  else if (!s) picked = primaryReview;
+  else {
+    const primaryTime = p.createdAt?.getTime();
+    const secondaryTime = s.createdAt?.getTime();
+    if (primaryTime !== undefined && secondaryTime !== undefined && primaryTime !== secondaryTime) {
+      picked = secondaryTime > primaryTime ? secondaryReview : primaryReview;
+    } else if (p.decision !== s.decision) {
+      picked = WIOA_DECISIONS.indexOf(s.decision) > WIOA_DECISIONS.indexOf(p.decision) ? secondaryReview : primaryReview;
+    } else {
+      // Equal approvals must not reopen a pending resubmission.
+      picked = primary.wioaReviewStatus === 'verified' && secondary.wioaReviewStatus !== 'verified'
+        ? secondaryReview
+        : primaryReview;
+    }
   }
-  if (p.decision !== s.decision) {
-    return WIOA_DECISIONS.indexOf(s.decision) > WIOA_DECISIONS.indexOf(p.decision) ? secondaryReview : primaryReview;
+  // Snapshot time is the last staff decision, not the live queue. A newer
+  // verified snapshot on the duplicate would otherwise stamp the survivor's
+  // unreviewed screening as already verified.
+  if (isOpenResubmission(primary, p) && picked.review.id !== primary.id) {
+    return { review: primary, lastStaffDecision: picked.lastStaffDecision };
   }
-  // Equal approvals must not reopen a pending resubmission.
-  return primary.wioaReviewStatus === 'verified' && secondary.wioaReviewStatus !== 'verified' ? secondaryReview : primaryReview;
+  return picked;
 }
 
 function scalarMergeData(pair: MergePair) {
