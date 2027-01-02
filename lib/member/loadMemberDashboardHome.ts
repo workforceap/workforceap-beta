@@ -11,7 +11,7 @@ import {
 import { getCounselorStarterProfileReview, getStarterProfileFieldLabels } from './starterProfileReview';
 import { prisma } from '@/lib/db/prisma';
 import { withDbRetry } from '@/lib/db/withDbRetry';
-import { getProgramBySlug } from '@/lib/content/programs';
+import { getProgramBySlug, usesStaticCoursesForUnpinnedProgress } from '@/lib/content/programs';
 import { programDisplayTitle } from '@/lib/content/programTitle';
 import {
   canonicalizeProgramSlug,
@@ -1040,7 +1040,7 @@ function shapeHome(args: {
   const pinnedCurriculumVersion = home.pinnedEnrollment?.curriculumVersion;
   const validatedCourses = program && pinnedCurriculumVersion
     ? getProgramCoursesForCurriculumVersion(program, pinnedCurriculumVersion)
-    : program?.syllabus && !program.curriculumMigrationPending
+    : program && usesStaticCoursesForUnpinnedProgress(program)
       ? program.courses
       : courseDbRows.length > 0
         ? courseDbRows.map((course) => ({

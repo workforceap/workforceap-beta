@@ -1,6 +1,8 @@
 /**
  * Canonical transcription of the 12 TWC program syllabi supplied July 2026,
- * including the three EDvera-approved amendments received August 27, 2026.
+ * with the August 27 EDvera amendments and the December 26, 2026 WAP PMP revision.
+ * Coursera identifiers are supplemental catalog metadata, not proof of enterprise
+ * licensing or access.
  *
  * This module is dependency-free so both the Next portal and Astro marketing
  * build consume the same regulatory source. Preserve source wording exactly;
@@ -277,8 +279,8 @@ export const PROGRAM_SYLLABI = {
   "project-management-professional-certificate-microsoft": {
     "slug": "project-management-professional-certificate-microsoft",
     "title": "Project Management Professional Certificate (Microsoft)",
-    "providers": "Microsoft & Google via Coursera",
-    "providerLine": "Powered by Microsoft & Google via Coursera   |   Delivery Format: Hybrid, Self-Paced",
+    "providers": "Microsoft & AI CERTs via Coursera",
+    "providerLine": "Powered by Microsoft & AI CERTs via Coursera   |   Delivery Format: Hybrid, Self-Paced",
     "deliveryFormat": "Hybrid, Self-Paced",
     "totalHours": 160,
     "totalHoursLabel": "160 Hours (160 Clock)",
@@ -286,61 +288,93 @@ export const PROGRAM_SYLLABI = {
     "labHours": 0,
     "costLabel": "$7500 = $7500 tuition and fees",
     "tuitionAndFees": 7500,
-    "description": "This 10-course certificate program prepares students for a successful career in project management and supports those seeking PMP® certification. Through real-world examples, Agile and hybrid methodologies, and exam prep, students develop practical project leadership skills and familiarity with PMI project standards.",
+    "description": "This 11-course certificate follows Microsoft’s PMP preparation pathway on Coursera with no repeated content, aligned to PMI’s 2026 PMP Exam Content Outline (People, Process and Business Environment) and its predictive, agile and hybrid approaches. Learners master fundamentals, leadership, stakeholder engagement, PMBOK principles and performance domains, process groups, earned value formulas, agile and hybrid delivery, PMO governance and organizational change, and AI, then complete PMP application support and a full practice exam. The program far exceeds the 35 hours of project management education PMI requires to apply for the PMP.",
     "courses": [
       {
         "name": "Project Management Fundamentals",
         "hours": 16,
-        "description": "Introduction to key concepts such as scope, schedule, and risk in managing successful projects."
+        "description": "Introduction to key concepts such as scope, schedule, and risk in managing successful projects.",
+        "courseraCourseId": "lgy789C8Ee6SjxKHxThXWw",
+        "courseraSlug": "project-management-fundamentals-microsoft"
       },
       {
         "name": "Team Building and Leadership in Project Management",
         "hours": 14,
-        "description": "Covers leadership styles, motivation, and strategies for building and managing strong project teams."
+        "description": "Covers leadership styles, motivation, and strategies for building and managing strong project teams.",
+        "courseraCourseId": "ETzWTdC9Ee6SjxKHxThXWw",
+        "courseraSlug": "team-building-and-leadership-in-project-management"
       },
       {
         "name": "Project Manager Engagement with Stakeholders",
         "hours": 12,
-        "description": "Identify stakeholders and build effective communication and engagement strategies."
-      },
-      {
-        "name": "Process Groups and Processes in Project Management",
-        "hours": 15,
-        "description": "Details PMI's five process groups and their roles in organizing and executing project activities."
-      },
-      {
-        "name": "PMP Formulas",
-        "hours": 16,
-        "description": "Focus on quantitative PMP exam formulas including cost and schedule performance metrics."
+        "description": "Identify stakeholders and build effective communication and engagement strategies.",
+        "courseraCourseId": "YbrDRtC9Ee6SjxKHxThXWw",
+        "courseraSlug": "project-manager-engagement-with-stakeholders"
       },
       {
         "name": "Project Management Principles",
         "hours": 14,
-        "description": "Reviews ethical and foundational principles that guide decision-making and project leadership."
-      },
-      {
-        "name": "PM4R Agile: Agile Mindset in Development Projects",
-        "hours": 21,
-        "description": "Introduces Agile values and tools in international development and nonprofit project environments."
-      },
-      {
-        "name": "PM4R Agile: 5 Steps for Hybrid Management of Projects",
-        "hours": 19,
-        "description": "Teaches a hybrid methodology for blending traditional and Agile practices across sectors."
+        "description": "Applies the 12 PMBOK principles, including value, stewardship and ethics, to project decisions.",
+        "courseraCourseId": "vuAsldC-Ee6P2wphYfoNOQ",
+        "courseraSlug": "project-management-principles"
       },
       {
         "name": "Project Management Performance Domains",
         "hours": 14,
-        "description": "Explores PMI-defined domains such as planning, delivery, and stakeholder engagement."
+        "description": "Integrates the PMI performance domains across the life cycle, linking projects to business value.",
+        "courseraCourseId": "u3rsKNC_Ee6SjxKHxThXWw",
+        "courseraSlug": "project-management-performance-domains"
+      },
+      {
+        "name": "Process Groups and Processes in Project Management",
+        "hours": 15,
+        "description": "Details PMI's five process groups for running predictive projects from start to close.",
+        "courseraCourseId": "KQ6GstDAEe6P2wphYfoNOQ",
+        "courseraSlug": "process-groups-and-processes-in-project-management"
+      },
+      {
+        "name": "PMP Formulas",
+        "hours": 16,
+        "description": "Masters earned value, cost and schedule metrics, and ROI calculations for the exam.",
+        "courseraCourseId": "MLjf49C-Ee6SjxKHxThXWw",
+        "courseraSlug": "pmp-formulas"
+      },
+      {
+        "name": "Agile and Hybrid Approaches in a Project Environment",
+        "hours": 13,
+        "description": "Applies Agile methods and hybrid delivery, which make up most of the current PMP exam.",
+        "courseraCourseId": "lg3RTdDAEe6SjxKHxThXWw",
+        "courseraSlug": "agile-and-hybrid-approaches-in-a-project-environment"
+      },
+      {
+        "name": "High Performing PMOs",
+        "hours": 19,
+        "description": "Covers governance, strategy, benefits realization and change for the Business Environment domain.",
+        "courseraCourseId": "4nqamY-rEe-QNwr_wLmrww",
+        "courseraSlug": "high-performing-pmos"
+      },
+      {
+        "name": "Managing Projects with AI",
+        "hours": 12,
+        "description": "Uses AI responsibly for planning, scheduling, risk and reporting, a theme of the 2026 exam.",
+        "courseraCourseId": "6hIsy9dqEfCkhw6mjDRd4w",
+        "courseraSlug": "managing-projects-with-ai"
       },
       {
         "name": "PMP Application Process and Practice Exam",
-        "hours": 19,
-        "description": "Provides step-by-step application support and includes a full-length practice PMP® exam."
+        "hours": 15,
+        "description": "Guides the PMI application and exam strategy, ending with a full-length practice PMP® exam.",
+        "courseraCourseId": "ByqSENDBEe6SjxKHxThXWw",
+        "courseraSlug": "pmp-application-process-and-practice-exam"
       }
     ],
-    "sourceDocument": "4-Project_Management_Professional_Certificate_Microsoft.docx",
-    "sourceSha256": "d8cf4a5b52674f3c025115b29f59d49b4460eafbdab120e31a35ca395ba4539f"
+    "sourceDocument": "5-(New) Project_Management_Professional_Certificate_Microsoft_PMP_Focused.pdf",
+    "sourceSha256": "403b73db0e85d8e5dbb7126e7be785911b670da3f12c975e1c0f36c51e9afdfe",
+    "sourceNotes": [
+      "WAP December 26, 2026 revision: High Performing PMOs is transcribed at the PDF's 19 clock hours (not the rounded 20h in the accompanying email) so all 11 courses sum to 160 hours.",
+      "TWC/EDvera approval of the December 26, 2026 revision is not stated in the source mail; confirm filing status with the program owner before relying on this record as a TWC-filed amendment.",
+      "Coursera course IDs and slugs are supplemental catalog metadata and do not prove WorkforceAP Enterprise licensing or learning-path availability."
+    ]
   },
   "ai-practitioner-professional-certificate-aws": {
     "slug": "ai-practitioner-professional-certificate-aws",

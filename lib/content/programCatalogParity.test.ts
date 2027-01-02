@@ -15,7 +15,7 @@ import { programFundingRequiresConfirmation, publicProgramFundingCopy, publicPro
  * member dashboard).
  *
  * Both catalogs must expose the same slugs, titles, duration labels and
- * estimated-hour totals. Active course lists must also agree. The two amended
+ * estimated-hour totals. Active course lists must also agree. The amended
  * programs below retain frozen operational keys for existing learner progress;
  * their public course lists must instead match the supplied approved syllabus,
  * and new assignments must remain paused. This source comparison does not
@@ -30,6 +30,7 @@ const appBySlug = new Map(APP_PROGRAMS.map((p) => [p.slug, p]));
 const marketingBySlug = new Map(MARKETING_PROGRAMS.map((p) => [p.slug, p]));
 const sharedSlugs = [...marketingBySlug.keys()];
 const FROZEN_OPERATIONAL_PROGRAMS = new Set([
+  'project-management-professional-certificate-microsoft',
   'data-analytics-professional-certificate-google',
   'data-science-professional-certificate-ibm',
 ]);

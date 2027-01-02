@@ -1,5 +1,5 @@
 import type { Program, ProgramCourse } from '@/lib/content/programs';
-import { getProgramBySlug, PROGRAMS } from '@/lib/content/programs';
+import { getProgramBySlug, PROGRAMS, usesStaticCoursesForUnpinnedProgress } from '@/lib/content/programs';
 import { DISCOVERED_COURSERA_PROGRAMS } from '@/lib/content/courseraDiscoveredCatalog';
 import {
   canonicalizeProgramSlug,
@@ -199,7 +199,7 @@ function buildValidatedProgramCourseList(args: {
   const hasImmutableCurriculumManifest = hasPinnedCurriculum && Boolean(
     getProgramCurriculumManifest(canonicalProgramSlug, curriculumVersion),
   );
-  const useSyllabus = Boolean(program.syllabus) && !program.curriculumMigrationPending;
+  const useSyllabus = usesStaticCoursesForUnpinnedProgress(program);
   const source: ValidatedProgramCourseList['source'] = hasPinnedCurriculum
     ? 'curriculum_assignment'
     : useSyllabus
