@@ -66,6 +66,33 @@ export function decideInviteAcceptExistingCounselorLink(args: {
   return (args.existingPartnerId ?? null) === (args.targetPartnerId ?? null) ? 'keep' : 'refuse';
 }
 
+export type InviteAcceptExistingTenantDecision = 'accept' | 'refuse';
+
+/**
+ * Existing invitees keep `users.organizationId`, so a staff role takes
+ * effect in that home tenant (`isAdmin` / `isCounselor` / `isPartner`).
+ * A tenant admin must not promote a member of another organization.
+ * Admin partner-invite already 409s this case at create time.
+ */
+export function decideInviteAcceptExistingTenant(args: {
+  inviteeOrganizationId: string | null | undefined;
+  inviterOrganizationId: string | null | undefined;
+}): InviteAcceptExistingTenantDecision {
+  const invitee = args.inviteeOrganizationId?.trim() ?? '';
+  const inviter = args.inviterOrganizationId?.trim() ?? '';
+  if (!invitee) return 'accept';
+  if (!inviter) return 'refuse';
+  return invitee === inviter ? 'accept' : 'refuse';
+}
+
+export class InviteAcceptWrongOrganizationError extends Error {
+  readonly code = 'WRONG_ORGANIZATION';
+  constructor() {
+    super('WRONG_ORGANIZATION');
+    this.name = 'InviteAcceptWrongOrganizationError';
+  }
+}
+
 /** Fields written onto an existing invitee. Must never include organizationId. */
 export function buildInviteAcceptExistingUserUpdate(fields: {
   fullName: string;

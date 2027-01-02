@@ -8,6 +8,7 @@ import {
   decideInviteAcceptPartnerProvisioning,
   decideInviteAcceptExistingProfileRole,
   decideInviteAcceptExistingProgram,
+  decideInviteAcceptExistingTenant,
 } from './resolveInviteAcceptOrg';
 
 const INVITER_ORG = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -164,6 +165,53 @@ test('invite-accept refuses to move an existing counselor onto another partner',
       existingPartnerId: 'partner-a',
     }),
     'refuse',
+  );
+});
+
+test('invite-accept keeps an existing user in the inviter tenant', () => {
+  assert.equal(
+    decideInviteAcceptExistingTenant({
+      inviteeOrganizationId: INVITER_ORG,
+      inviterOrganizationId: INVITER_ORG,
+    }),
+    'accept',
+  );
+});
+
+test('invite-accept refuses an existing user from another organization', () => {
+  assert.equal(
+    decideInviteAcceptExistingTenant({
+      inviteeOrganizationId: REQUEST_ORG,
+      inviterOrganizationId: INVITER_ORG,
+    }),
+    'refuse',
+  );
+});
+
+test('invite-accept refuses when the inviter organization cannot be compared', () => {
+  assert.equal(
+    decideInviteAcceptExistingTenant({
+      inviteeOrganizationId: REQUEST_ORG,
+      inviterOrganizationId: null,
+    }),
+    'refuse',
+  );
+  assert.equal(
+    decideInviteAcceptExistingTenant({
+      inviteeOrganizationId: REQUEST_ORG,
+      inviterOrganizationId: '   ',
+    }),
+    'refuse',
+  );
+});
+
+test('invite-accept skips the tenant check when there is no existing user row', () => {
+  assert.equal(
+    decideInviteAcceptExistingTenant({
+      inviteeOrganizationId: null,
+      inviterOrganizationId: INVITER_ORG,
+    }),
+    'accept',
   );
 });
 
