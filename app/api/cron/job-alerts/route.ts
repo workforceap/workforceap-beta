@@ -48,13 +48,18 @@ async function handle(_request: Request) {
     where: {
       deletedAt: null,
       ...MEMBER_ONLY_WHERE,
-      enrolledProgram: { not: null },
-      OR: [
-        { savedJobs: { some: {} } },
-        { jobPostingApplications: { some: {} } },
-        { aiJobMatches: { some: {} } },
-      ],
       AND: [
+        // Enrolled via either canonical CourseEnrollment rows or legacy
+        // User.enrolledProgram; CourseEnrollment-only / multi-program members
+        // may have only the former.
+        { OR: [{ enrolledProgram: { not: null } }, { courseEnrollments: { some: {} } }] },
+        {
+          OR: [
+            { savedJobs: { some: {} } },
+            { jobPostingApplications: { some: {} } },
+            { aiJobMatches: { some: {} } },
+          ],
+        },
         {
           OR: [
             { placementRecord: null },
@@ -70,6 +75,11 @@ async function handle(_request: Request) {
       enrolledProgram: true,
       organizationId: true,
       notificationsUpdates: true,
+      courseEnrollments: {
+        orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
+        take: 1,
+        select: { programSlug: true },
+      },
     },
     take: 1000,
   });
@@ -113,7 +123,11 @@ async function handle(_request: Request) {
   let emailsSkipped = 0;
   let emailFailures = 0;
   for (const member of candidates) {
-    const programSlug = member.enrolledProgram?.trim().toLowerCase();
+    const programSlug = (
+      member.courseEnrollments?.[0]?.programSlug?.trim() ||
+      member.enrolledProgram?.trim() ||
+      ''
+    ).toLowerCase();
     if (!programSlug || !member.organizationId) continue;
     try {
       const jobs = await loadJobs(member.organizationId, programSlug);

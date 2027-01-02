@@ -91,6 +91,8 @@ function member(overrides: Record<string, unknown> = {}) {
     fullName: 'Ada Lovelace',
     enrolledProgram: 'Cyber',
     organizationId: 'org-a',
+    notificationsUpdates: true,
+    courseEnrollments: [],
     ...overrides,
   };
 }
@@ -135,22 +137,36 @@ describe('GET /api/cron/job-alerts', () => {
       where: {
         deletedAt: null,
         ...MEMBER_ONLY_WHERE,
-        enrolledProgram: { not: null },
-        OR: [
-          { savedJobs: { some: {} } },
-          { jobPostingApplications: { some: {} } },
-          { aiJobMatches: { some: {} } },
+        AND: [
+          { OR: [{ enrolledProgram: { not: null } }, { courseEnrollments: { some: {} } }] },
+          {
+            OR: [
+              { savedJobs: { some: {} } },
+              { jobPostingApplications: { some: {} } },
+              { aiJobMatches: { some: {} } },
+            ],
+          },
+          // Placed members are not job searching, unless that job ended.
+          {
+            OR: [
+              { placementRecord: null },
+              { placementRecord: { OR: [{ retentionStatus: 'separated' }, { retentionDecision: 'not_retained' }] } },
+            ],
+          },
         ],
-        // Placed members are not job searching, unless that job ended.
-        AND: [{
-          OR: [
-            { placementRecord: null },
-            { placementRecord: { OR: [{ retentionStatus: 'separated' }, { retentionDecision: 'not_retained' }] } },
-          ],
-        }],
       },
       select: {
-        id: true, email: true, fullName: true, enrolledProgram: true, organizationId: true, notificationsUpdates: true,
+        id: true,
+        email: true,
+        fullName: true,
+        enrolledProgram: true,
+        organizationId: true,
+        notificationsUpdates: true,
+        courseEnrollments: {
+          orderBy: [{ isPrimary: 'desc' }, { enrolledAt: 'desc' }],
+          take: 1,
+          select: { programSlug: true },
+        },
       },
       take: 1000,
     });
@@ -357,5 +373,46 @@ describe('GET /api/cron/job-alerts', () => {
     });
     expect(mocks.notify).toHaveBeenCalledTimes(3);
     expect(json.notificationsCreated).toBe(3);
+  });
+
+  it('alerts a member enrolled only through CourseEnrollment on their primary program', async () => {
+    mocks.userFindMany.mockResolvedValue([
+      member({
+        id: 'ce-only',
+        enrolledProgram: null,
+        courseEnrollments: [{ programSlug: 'Data-Analytics' }],
+      }),
+    ]);
+    mocks.jobFindMany.mockResolvedValue([job()]);
+
+    const json = await (await GET(request())).json();
+
+    expect(mocks.jobFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ suggestedPrograms: { has: 'data-analytics' } }),
+      }),
+    );
+    expect(mocks.notify).toHaveBeenCalledTimes(1);
+    expect(mocks.email).toHaveBeenCalledTimes(1);
+    expect(json).toMatchObject({ notificationsCreated: 1, emailsAccepted: 1 });
+  });
+
+  it('prefers the primary CourseEnrollment slug over a stale legacy enrolledProgram pointer', async () => {
+    mocks.userFindMany.mockResolvedValue([
+      member({
+        id: 'multi-prog',
+        enrolledProgram: 'old-legacy-program',
+        courseEnrollments: [{ programSlug: 'AI-Practitioner' }],
+      }),
+    ]);
+    mocks.jobFindMany.mockResolvedValue([job()]);
+
+    await GET(request());
+
+    expect(mocks.jobFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ suggestedPrograms: { has: 'ai-practitioner' } }),
+      }),
+    );
   });
 });

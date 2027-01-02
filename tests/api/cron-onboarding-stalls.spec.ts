@@ -442,4 +442,16 @@ describe('GET /api/cron/onboarding-stalls wiring', () => {
     expect(body.memberNudges.sent).toEqual({ interview: 0, no_program: 1, wioa: 0 });
     expect(body.memberNudges.skippedNoTemplate).toBe(2);
   });
+
+  it('the interview bucket never includes a learner already enrolled in a program', async () => {
+    seedBuckets();
+    await GET(new Request('http://localhost/api/cron/onboarding-stalls'));
+    const interviewWhere = prismaMock.user.findMany.mock.calls[0]?.[0]?.where;
+    expect(interviewWhere).toMatchObject({
+      interviewEligible: true,
+      interviewCompletedAt: null,
+      enrolledProgram: null,
+      courseEnrollments: { none: {} },
+    });
+  });
 });

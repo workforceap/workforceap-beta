@@ -38,7 +38,6 @@ describe('GET /api/cron/stale-training-check', () => {
       newlyFlagged: 3,
       cleared: 1,
       unchangedStale: 4,
-      reStamped: 4,
     });
 
     const response = await GET(request());
@@ -48,7 +47,6 @@ describe('GET /api/cron/stale-training-check', () => {
       newlyFlagged: 3,
       cleared: 1,
       unchangedStale: 4,
-      reStamped: 4,
     });
     expect(setCronRecordsProcessed).toHaveBeenCalledWith(3);
     expect(logCronRun).toHaveBeenCalledWith(
