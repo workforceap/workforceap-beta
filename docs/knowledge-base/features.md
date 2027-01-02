@@ -222,6 +222,10 @@ for confirmed repairs and the report's outdated or intentional controls.
 - [Partner signup intake](../../app/admin/partner-signups/page.tsx) exposes the original unassociated request fields only to platform admins, with 25-row paging and contextual links from both Partners views. It performs no email/name joins or conversion actions. Organization-scoped partner detail shows the already-copied organization type, with missing values explicit.
 - [Staff audit receipt](../audits/staff-reporting-audit-2026-10-15.md) records the qualified findings, preserved contracts and verification boundary.
 
+## Offline curriculum review and practice
+
+The [offline analytics pilot](../innovation/README.md) builds separate learner and staff kits with Spreadsheet Detective, Payment desk and a practice workbook. A learner reconciles invoices, briefs a manager, receives a private review, corrects missed decisions and exports a printable work sample. The facilitator comparison keeps first attempts separate from corrections. [Curriculum Watch](../innovation/curriculum-watch.md) and the [exam audit](../innovation/credential-lifecycle.md) supply a local staff example. These tools do not write enrollments, attendance, learner evidence or public guidance to the platform.
+
 ## Shared files with a wide change impact
 
 The generated [reference summary](generated/summary.json) identifies heavily imported files. Prisma, authentication, role resolution, request GUC helpers, the program catalog and tenant resolution sit on many paths. Review reverse references before changing their return values, failure behavior or defaults.

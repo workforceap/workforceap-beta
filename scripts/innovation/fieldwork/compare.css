@@ -1,0 +1,19 @@
+#cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:1.5rem; }
+#cards article { border-top:2px solid var(--wa-accent); margin-top:1rem; padding-top:.75rem; }
+#cards h3 { font-size:1.23rem; }
+#cards dl { margin-bottom:0; }
+#cards dl div { display:flex; justify-content:space-between; border-top:1px solid var(--wa-border); padding:.45rem 0; gap:.3em; }
+#cards dd { margin:0; font-weight:650; }
+.instructions { margin-bottom:1.5rem; }
+.check { margin-bottom:0; }
+#reading { margin:2rem 0; max-width:76ch; }
+@media print {
+  .instructions, #reading, footer p { display:none; }
+  #cards { grid-template-columns:repeat(3,1fr); gap:.65rem; }
+  #cards article { break-inside:avoid; }
+  #cards dl div { padding:.3rem 0; }
+  #cards h3 { font-size:12pt; }
+  .panel { border:0; padding:0; }
+  h1 { font-size:18pt; }
+  .headline { margin-top:0; }
+}

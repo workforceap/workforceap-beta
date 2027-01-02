@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Payment desk pilot worksheet | WorkforceAP</title>
+<style>
+:root { --accent:#ad2c4d; --ink:#1a1a1a; --muted:#595451; --paper:#faf8f6; --rule:#cec8c4; --wash:#f3eeea; }
+* { box-sizing:border-box; }
+body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.43 "Segoe UI",sans-serif; font-variant-numeric:tabular-nums; }
+main { width:min(92%,60rem); margin:1.8rem auto 3rem; }
+header,.rates,.choices { display:flex; align-items:baseline; flex-wrap:wrap; gap:.4em 1em; }
+header { justify-content:space-between; border-bottom:2px solid var(--accent); padding-bottom:.55em; }
+header span { color:var(--muted); margin-inline:.5em; }
+header strong,h2 span,.flow b { color:var(--accent); }
+h1,h2 { line-height:1.15; letter-spacing:-.025em; }
+h1 { margin:.55em 0 .3em; font-size:clamp(1.7rem,4vw,2.5rem); }
+h2 { margin:1.1em 0 .42em; font-size:1.28rem; }
+h2 span { margin-right:.35em; }
+p { margin:.4em 0 .65em; }
+.note,footer { color:var(--muted); }
+.box { display:inline-block; border:1.3px solid currentColor; width:1.05em; height:1.05em; vertical-align:-.1em; margin-right:.28em; }
+.flow { display:grid; grid-template-columns:1fr 1fr; border-top:1px solid var(--rule); }
+.flow div { display:grid; grid-template-columns:1.25em 1fr 3.5em; gap:.25em; align-items:center; padding:.6em .4em; border-bottom:1px solid var(--rule); }
+.flow div:nth-child(odd) { border-right:1px solid var(--rule); padding-right:.9em; }
+.flow div:nth-child(even) { padding-left:.9em; }
+.line { display:inline-block; border-bottom:1px solid var(--muted); min-height:1.36em; }
+.rates { justify-content:space-between; margin:.7em 0 .4em; }
+.rates .line { width:3.1em; margin-inline:.35em .18em; }
+.rates span { white-space:nowrap; }
+.scroll { overflow-x:auto; }
+.scroll:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+table { width:100%; border-collapse:collapse; font-size:.95em; table-layout:fixed; }
+td,th { border:1px solid var(--rule); padding:.5em .65em; text-align:left; }
+thead th { background:var(--wash); line-height:1.23; }
+thead tr > :first-child { width:32%; }
+thead tr > :nth-child(2) { width:12%; }
+tbody td { background:white; height:2.8em; }
+tbody th { font-weight:600; }
+tbody tr:nth-child(3) > * { border-top:1.5px solid var(--muted); }
+.choices { margin:.6em 0; }
+.choices span { white-space:nowrap; }
+footer { margin-top:1em; padding-top:.7em; border-top:1px solid var(--accent); font-size:.94em; }
+@media screen and (max-width:47rem) {
+  .flow { grid-template-columns:1fr; }
+  .flow div:nth-child(n) { border-right:0; padding-inline:0; }
+  .rates { flex-direction:column; align-items:stretch; }
+  .rates span { display:flex; align-items:baseline; }
+  .rates .line { margin-left:auto; }
+  table { min-width:42rem; }
+  .scroll { padding-bottom:.5em; }
+}
+@page { size:letter; margin:.48in .52in; }
+@media print {
+  body { font-size:10pt; line-height:1.24; background:white; }
+  main { margin:0; width:100%; }
+  header { padding-bottom:.44em; }
+  h1 { font-size:19pt; margin-top:.48em; }
+  h2 { font-size:12pt; margin:.87em 0 .42em; }
+  .flow div { padding-block:.5em; min-height:3.3em; }
+  .rates { margin-top:.48em; }
+  .scroll { overflow:visible; }
+  tbody td { height:2.95em; }
+  th,td { padding:.42em .55em; }
+  .choices { gap:.3em 1.25em; }
+  footer { margin-top:.8em; }
+  h2 { break-after:avoid; }
+  tr,footer { break-inside:avoid; }
+}
+</style>
+</head>
+<body>
+<main>
+<header><b>WorkforceAP <span>/</span> SkillLab</b><strong>Staff only · Optional evaluation</strong></header>
+<h1>Payment desk pilot worksheet</h1>
+<p><span class="box" aria-hidden="true"></span><b>Permission confirmed.</b> Explain the tally and get permission first. Anyone who declines can still practice. Use one sheet per group. No names, IDs, dates or quotes.</p>
+
+<section aria-labelledby="session">
+<h2 id="session"><span>1</span> Count people once at each step</h2>
+<p>Include starters who stop during practice. Count independent completions regardless of score or help.</p>
+<div class="flow">
+<div><b>S</b><span>Started Payment desk</span><span class="line"></span></div>
+<div><b>C</b><span>Finished Independent: seven decisions, release amount and both messages</span><span class="line"></span></div>
+<div><b>K</b><span>Of C, received counselor feedback on the independent case</span><span class="line"></span></div>
+<div><b>P</b><span>Of K, downloaded the revised independent work sample</span><span class="line"></span></div>
+<div><b>R</b><span>Of C, returned to start Follow-up in a later session, observed by staff</span><span class="line"></span></div>
+<div><b>F</b><span>Of R, finished both Follow-up messages under staff observation</span><span class="line"></span></div>
+</div>
+<div class="rates">
+<span><b>Completion</b> C ÷ S <i class="line"></i>%</span>
+<span><b>Feedback</b> K ÷ C <i class="line"></i>%</span>
+<span><b>Return</b> R ÷ C <i class="line"></i>%</span>
+</div>
+<p class="note"><b>Proposed completion goal: at least 75%.</b> Multiply ratios by 100. Use N/A for a zero denominator or unobserved step. Try Follow-up in one to two weeks. Only count returns staff observe live. Files alone cannot confirm a return.</p>
+</section>
+
+<section aria-labelledby="decisions">
+<h2 id="decisions"><span>2</span> Tally first decisions before corrections</h2>
+<p>Use <b>First decisions</b> or <b>Compare attempts</b>. Count the first completed attempt per case only. Exclude guided practice. Separate cases with reported or uncertain outside help.</p>
+<div class="scroll" role="region" tabindex="0" aria-label="First decision tallies">
+<table aria-label="Group totals by case and help reported">
+<thead><tr><th scope="col">Case and outside help</th><th scope="col">Cases<br>N</th><th scope="col">Decisions matched · D</th><th scope="col">Amounts matched · A</th><th scope="col">Mistaken releases · M</th></tr></thead>
+<tbody>
+<tr><th scope="row">Independent · None reported</th><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Independent · Yes or unsure</th><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Follow-up · None reported</th><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Follow-up · Yes or unsure</th><td></td><td></td><td></td><td></td></tr>
+</tbody>
+</table>
+</div>
+<p><b>Per case:</b> add 1 to N, 0–7 matching decisions to D and 1 to A for an exact release amount. Add 1 to M for each invoice wrongly released (0–4), even if the amount matches.</p>
+<p class="note"><b>Check:</b> Independent N counts sum to C. Follow-up N counts sum to F. Per row, decision accuracy = D ÷ (7 × N). Amount accuracy = A ÷ N. Keep M as a count. Mark missing evidence N/A.</p>
+</section>
+
+<section aria-labelledby="feedback">
+<h2 id="feedback"><span>3</span> Ask what made the task harder</h2>
+<p>Mark the recurring issues learners describe. Circle one to address before the next session.</p>
+<div class="choices"><span><i class="box"></i>Payment rules</span><span><i class="box"></i>Calculations</span><span><i class="box"></i>Manager reply</span><span><i class="box"></i>File exchange</span><span><i class="box"></i>Revision</span><span><i class="box"></i>Access</span></div>
+</section>
+<footer>Human and AI agreement is not applicable. Only counselors rate the work. Cases and returning groups can differ. These counts cannot verify learning gains or attendance.</footer>
+</main>
+</body>
+</html>

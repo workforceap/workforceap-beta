@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" data-portal-role="member">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Compare attempts · WorkforceAP SkillLab</title>
+<style>/* styles */</style>
+</head>
+<body data-surface="warm">
+<header><div class="bar wrap">
+  <b>WorkforceAP <span class="slash">/</span> SkillLab</b>
+  <div class="tools"><button id="print" disabled>Print comparison</button><button id="clear">Clear files</button></div>
+</div></header>
+<main class="wrap">
+  <div class="headline"><p class="faint">Payment desk · Facilitator</p><h1>Compare first decisions</h1></div>
+  <div class="instructions">
+    <p class="lead">Choose private review or feedback files from <b>one learner</b>. Select one file per case, together. A new selection replaces the report.</p>
+    <div class="tools">
+      <button id="choose" class="primary">Choose JSON files</button>
+      <input id="files" type="file" multiple hidden accept=".json,application/json" aria-label="Select review files from one learner">
+      <label class="check"><input type="checkbox" id="same"> I checked that these files belong to the same learner.</label>
+    </div>
+    <p id="error" class="error" role="alert"></p>
+  </div>
+  <section class="panel" aria-labelledby="headline">
+    <h2 id="headline" tabindex="-1">No files selected</h2>
+    <p id="observation" role="status">Choose an independent check and follow-up to compare them. Guided practice is optional.</p>
+    <div id="cards"></div>
+  </section>
+  <section id="reading"><h2>What to look for</h2>
+    <p><b>Start with mistaken releases.</b> A learner can reach the correct total by paying the wrong invoice. Ask which vendor, invoice number and purchase order support each decision.</p>
+    <p>Compare only the two cases without hints. Outside help is self-reported. Files are editable and do not establish identity, elapsed time or learning gains.</p>
+  </section>
+  <footer><b id="pathway"></b>
+    <p>Use with permission. The report reads the selected files locally, omits written responses and ratings, and clears on reload. Downloaded and printed copies remain on your device.</p>
+  </footer>
+</main>
+<script>/* pilot */</script>
+</body></html>
