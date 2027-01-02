@@ -247,7 +247,14 @@ export async function completeMemberCourse(args: {
       console.error('[course-completion] partner email failed:', error);
     }
 
-    if (dbUser.notificationsUpdates !== false) {
+    // The final course of a program is celebrated once, by the program
+    // certificate email from /api/cron/milestone-celebration (next morning,
+    // with the +25 points). Sending "You completed <course>" as well would
+    // double-email for the same event. Earlier courses still receive their
+    // per-course email. Both honor "Updates from WorkforceAP".
+    const programCelebrationFollows =
+      Boolean(program) && milestoneTransitions.includes('program_completed');
+    if (dbUser.notificationsUpdates !== false && !programCelebrationFollows) {
       try {
         const memberDelivery = await runBulkEmailOperation(() => sendCourseCompletedEmail({
           to: dbUser.email,

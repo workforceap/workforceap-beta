@@ -68,7 +68,7 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
 
     const result = await runStaleCourseraTrainingCheck();
 
-    expect(result).toMatchObject({ cleared: 1, newlyFlagged: 0, reStamped: 0 });
+    expect(result).toMatchObject({ cleared: 1, newlyFlagged: 0 });
     expect(mocks.rollupFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -111,7 +111,7 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
 
     const result = await runStaleCourseraTrainingCheck();
 
-    expect(result).toMatchObject({ newlyFlagged: 1, cleared: 0, reStamped: 0 });
+    expect(result).toMatchObject({ newlyFlagged: 1, cleared: 0 });
     expect(mocks.userUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: { staleTrainingDetectedAt: expect.any(Date) },
@@ -226,16 +226,9 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
         cleared: 0,
         newlyFlagged: 0,
         unchangedStale: 1,
-        reStamped: 1,
       });
-      expect(mocks.userUpdateMany).toHaveBeenCalledTimes(1);
-      expect(mocks.userUpdateMany).toHaveBeenCalledWith({
-        where: {
-          id: { in: [USER_ID] },
-          staleTrainingDetectedAt: { not: null },
-        },
-        data: { staleTrainingDetectedAt: expect.any(Date) },
-      });
+      // First detection date is preserved — never re-stamped daily so daysStale >= 14 triggers.
+      expect(mocks.userUpdateMany).not.toHaveBeenCalled();
     },
   );
 
@@ -279,7 +272,6 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
       enrollmentsChecked: 501,
       newlyFlagged: 501,
       cleared: 0,
-      reStamped: 0,
     });
     expect(mocks.enrollmentFindMany).toHaveBeenCalledTimes(2);
     expect(mocks.enrollmentFindMany.mock.calls[0]?.[0]).toEqual(
@@ -295,6 +287,64 @@ describe('runStaleCourseraTrainingCheck completion truth', () => {
         orderBy: { id: 'asc' },
         cursor: { id: 'enrollment-0499' },
         skip: 1,
+      }),
+    );
+  });
+
+  it('never flags an unapproved enrollment even with old activity, and clears a pre-existing stale flag', async () => {
+    mocks.enrollmentFindMany.mockResolvedValue([
+      {
+        id: 'enrollment-unapproved',
+        userId: USER_ID,
+        programSlug: CANONICAL_PROGRAM,
+        curriculumVersion: LEGACY_CURRICULUM_VERSION,
+        user: { courseraEnrollmentApproved: false },
+      },
+    ]);
+    mocks.rollupFindMany.mockResolvedValue([]);
+    mocks.progressGroupBy.mockResolvedValue([
+      {
+        userId: USER_ID,
+        programSlug: CANONICAL_PROGRAM,
+        _max: { lastActivityAt: new Date('2026-01-01T00:00:00.000Z') },
+      },
+    ]);
+    mocks.userFindMany.mockResolvedValue([
+      { id: USER_ID, staleTrainingDetectedAt: new Date('2026-08-01T00:00:00.000Z') },
+    ]);
+
+    const result = await runStaleCourseraTrainingCheck();
+
+    expect(result).toEqual({
+      enrollmentsChecked: 1,
+      newlyFlagged: 0,
+      cleared: 1,
+      unchangedStale: 0,
+    });
+    expect(mocks.userUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.userUpdateMany).toHaveBeenCalledWith({
+      where: { id: { in: [USER_ID] }, staleTrainingDetectedAt: { not: null } },
+      data: { staleTrainingDetectedAt: null },
+    });
+  });
+
+  it('ignores removed Coursera report rows when checking active Coursera study', async () => {
+    mocks.rollupFindMany.mockResolvedValue([]);
+    mocks.userFindMany.mockResolvedValue([
+      { id: USER_ID, staleTrainingDetectedAt: null },
+    ]);
+    mocks.courseraGroupBy.mockResolvedValue([
+      { userId: USER_ID, _max: { lastActivityTime: new Date(), completionTime: null } },
+    ]);
+
+    const result = await runStaleCourseraTrainingCheck();
+
+    expect(result).toMatchObject({ newlyFlagged: 0, cleared: 0, unchangedStale: 0 });
+    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.courseraGroupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        by: ['userId'],
+        where: { userId: { in: [USER_ID] }, isRemovedFromProgram: false },
       }),
     );
   });
